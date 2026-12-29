@@ -131,9 +131,6 @@ impl AgentFactory {
     ) -> Result<Self, AgentError> {
         let paths = crate::storage::StoragePaths::new(global_root, &working_dir)
             .map_err(|error| AgentError::Other(Box::new(error)))?;
-        paths
-            .migrate()
-            .map_err(|error| AgentError::Other(Box::new(error)))?;
         let settings = Settings::load(Some(&paths.global.join("config.toml")), &|key| {
             std::env::var(key).ok()
         })
@@ -180,11 +177,8 @@ impl AgentFactory {
         let compaction_config = settings.compression.to_sdk();
 
         // All runtime data lives globally; canonical project identity isolates sessions.
-        let file_catalog = session::FileSessionCatalog::new(&paths.state);
-        file_catalog
-            .adopt_legacy()
-            .map_err(|error| AgentError::Other(Box::new(error)))?;
-        let session_catalog: Arc<dyn SessionCatalog> = Arc::new(file_catalog);
+        let session_catalog: Arc<dyn SessionCatalog> =
+            Arc::new(session::FileSessionCatalog::new(&paths.state));
 
         // The curator's separate model (V2-C): only if `[memory]` configures curator_* do we build a separate config,
         // otherwise `None` (falls back to the main model). Defaults inherit the main config's stream / thinking fields.
@@ -865,55 +859,6 @@ mod tests {
     }
 
     #[test]
-    fn global_storage_restores_legacy_sessions_and_project_memory() {
-        let root =
-            std::env::temp_dir().join(format!("shirley-global-migration-{}", std::process::id()));
-        let workspace = root.join("repo");
-        let legacy = workspace.join(".shirley");
-        std::fs::create_dir_all(legacy.join("sessions")).unwrap();
-        std::fs::create_dir_all(legacy.join("memory/facts")).unwrap();
-        let message = Message::User {
-            content: "existing conversation".into(),
-        };
-        std::fs::write(
-            legacy.join("sessions/existing.jsonl"),
-            format!("{}\n", serde_json::to_string(&message).unwrap()),
-        )
-        .unwrap();
-        std::fs::write(legacy.join("sessions/existing.title"), "Existing title").unwrap();
-        std::fs::write(legacy.join("memory/facts/project.md"), "---\nid: fact-project\ntype: fact\ndomain: project\nsubject: project\ncreated_at: 2026-10-16\nstatus: active\nconfidence: high\nsource:\n  - session: existing.jsonl#turn:1\n---\n\nExisting project fact.\n").unwrap();
-        let factory =
-            AgentFactory::assemble_at(workspace.clone(), Vec::new(), root.join("global")).unwrap();
-        let sessions = factory.session_catalog.list().unwrap();
-        assert_eq!(sessions.len(), 1);
-        assert_eq!(sessions[0].label, "Existing title");
-        assert_eq!(sessions[0].preview, "existing conversation");
-        assert!(factory.sessions_dir().starts_with(root.join("global")));
-        assert!(
-            factory
-                .memory_store()
-                .list_entries()
-                .unwrap()
-                .iter()
-                .any(|(_, entry)| entry.id == "fact-project")
-        );
-        let messages = factory
-            .session_catalog
-            .open("existing")
-            .unwrap()
-            .load()
-            .unwrap();
-        assert_eq!(
-            serde_json::to_value(messages).unwrap(),
-            serde_json::to_value(vec![message]).unwrap()
-        );
-        assert!(!legacy.exists());
-        let _ = AgentFactory::assemble_at(workspace, Vec::new(), root.join("global")).unwrap();
-        assert!(!legacy.exists());
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
     fn grep_and_read_are_registered_and_available_to_children() {
         let manager = assemble_tools(&ArtifactStore::new(std::env::temp_dir()));
         let names: Vec<String> = manager
@@ -1250,5 +1195,33 @@ mod tests {
             None
         );
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    // ---- benchmark harness -------------------------------------------------
+    // Run: cargo test -p Shirley --features server --lib bench_ -- --ignored --nocapture
+
+    /// What used to block window creation: the whole `AgentFactory::assemble_at` (settings, skills
+    /// discovery, embedder, catalog) plus the eager runtime build. Startup now only loads the
+    /// project registry, and the runtime is assembled lazily on first use.
+    #[test]
+    #[ignore]
+    fn bench_assemble_cost() {
+        let root =
+            std::env::temp_dir().join(format!("shirley-bench-assemble-{}", std::process::id()));
+        let workspace = root.join("repo");
+        let global = root.join("global");
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::create_dir_all(&global).unwrap();
+
+        let t0 = std::time::Instant::now();
+        let factory =
+            AgentFactory::assemble_at(workspace.clone(), Vec::new(), global.clone()).unwrap();
+        println!(
+            "[bench] AgentFactory::assemble_at (was on the startup critical path): {:.2} ms",
+            t0.elapsed().as_secs_f64() * 1000.0
+        );
+        drop(factory);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

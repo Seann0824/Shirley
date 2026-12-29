@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shirley 桌面端启动初始化与会话加载 — 问题报告与优化方案</title>
+<style>
+  :root {
+    --bg: #faf9f6; --ink: #1d1c1a; --muted: #6b665e; --line: #e2ded4;
+    --card: #ffffff; --accent: #b4531c; --accent-bg: #fdf1e7;
+    --p0: #a42b2b; --p0-bg: #fbecec; --p1: #8a5a00; --p1-bg: #fdf4dd;
+    --p2: #2c5a7a; --p2-bg: #eaf2f8; --ok: #27633f; --ok-bg: #eaf6ee;
+    --code-bg: #f2efe8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.75 -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    padding: 0 20px 72px;
+  }
+  main { max-width: 880px; margin: 0 auto; }
+  header { padding: 48px 0 8px; border-bottom: 2px solid var(--ink); margin-bottom: 28px; }
+  h1 { font-size: 26px; line-height: 1.35; margin: 0 0 10px; letter-spacing: .01em; }
+  .sub { color: var(--muted); font-size: 13.5px; }
+  h2 { font-size: 19px; margin: 44px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  h3 { font-size: 16px; margin: 26px 0 8px; }
+  p { margin: 10px 0; }
+  code {
+    font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: var(--code-bg); padding: 1px 5px; border-radius: 3px;
+    word-break: break-all;
+  }
+  pre {
+    background: var(--code-bg); border-radius: 6px; padding: 12px 14px; overflow-x: auto;
+    font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  pre code { background: none; padding: 0; }
+  .src { color: var(--muted); font-size: 12px; }
+  .tag {
+    display: inline-block; font-size: 11.5px; font-weight: 600; letter-spacing: .04em;
+    padding: 1px 7px; border-radius: 3px; vertical-align: 1px; margin-right: 6px;
+  }
+  .t-p0 { color: var(--p0); background: var(--p0-bg); }
+  .t-p1 { color: var(--p1); background: var(--p1-bg); }
+  .t-p2 { color: var(--p2); background: var(--p2-bg); }
+  .t-ok { color: var(--ok); background: var(--ok-bg); }
+  .t-accent { color: var(--accent); background: var(--accent-bg); }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    padding: 14px 18px; margin: 14px 0;
+  }
+  .card.problem { border-left: 3px solid var(--p0); }
+  .card.problem.mid { border-left-color: #c98a1a; }
+  .card.problem.low { border-left-color: #5b86a8; }
+  .card.fix { border-left: 3px solid var(--ok); }
+  .card h3 { margin-top: 0; }
+  .kv { font-size: 13.5px; color: var(--muted); margin: 4px 0 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 13.5px; }
+  th, td { border: 1px solid var(--line); padding: 7px 10px; text-align: left; vertical-align: top; }
+  th { background: #f0ece2; font-weight: 600; }
+  td code { font-size: 12px; }
+  ul, ol { margin: 8px 0; padding-left: 22px; }
+  li { margin: 5px 0; }
+  .lead { font-size: 15.5px; }
+  .lead li { margin: 8px 0; }
+  .note { font-size: 13px; color: var(--muted); border-top: 1px dashed var(--line); margin-top: 40px; padding-top: 14px; }
+  .chain { font: 12.5px/1.7 ui-monospace, Menlo, monospace; color: var(--muted); }
+  .chain b { color: var(--ink); font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+
+<header>
+  <h1>Shirley 桌面端：启动初始化与会话加载<br>问题报告 + 优化方案</h1>
+  <div class="sub">
+    代码基线：<code>crates/shirley/src</code>（Rust）+ <code>interface/desktop/web/src</code>（React/TS）<br>
+    证据等级：全部为一手证据，均来自仓库源码逐行核对，标注 <span class="src">文件:行</span>。<br>
+    未做运行时实测（启动耗时数字需要额外基准，文中涉及体感的判断都标明了推断链）。
+  </div>
+</header>
+
+<h2>一、三句话结论</h2>
+<ol class="lead">
+  <li><b>不是"所有会话都被读一遍内容"，但"所有会话都被反复扫一遍元数据"。</b>会话正文只在真正切到该会话时才从磁盘读（<code>SessionManager::switch_to</code>）。但侧边栏对<b>每个项目每 1.5 秒</b>调一次 <code>agent_list_sessions</code>，每次都重新 <code>read_dir</code> + 逐文件 stat + 逐个读 <code>.title</code>，且正在写的那个会话因为 mtime 变了会被<b>整份 jsonl 逐行重读</b>。首次启动（index.json 缺失/版本不符）会把所有会话文件整份读一遍。</li>
+  <li><b>启动是同步阻塞在"建运行时"上的。</b><code>shell.rs::run</code> 里 <code>block_on(add_project(working_dir))</code>，而 <code>add_project</code> 注释写明 <i>assembles its runtime eagerly</i>：它要跑完 settings 加载、存储迁移、skills 扫描、会话目录全量扫描，并把"最近一个会话"的整份日志读进内存、建好 Agent，然后窗口才出现。</li>
+  <li><b>"会话加载时的空白/闪屏"几乎全是前端状态机的锅，不是后端慢。</b>骨架屏本来是为了"先给反馈"，但现在：命中缓存也会闪骨架、切项目会先闪一屏欢迎页、<b>订阅失败时错误被渲染分支吞掉，用户只看到一页空白欢迎页</b>。这几处都是几十行内可改的。</li>
+</ol>
+
+<h2>二、启动时到底初始化了哪些数据</h2>
+
+<h3>2.1 Rust 侧（窗口创建之前，同步）</h3>
+<p class="chain">
+  <b>shell.rs::run</b> <span class="src">shell.rs:801</span>
+  → <code>ProjectRegistry::load_default()</code> 读 <code>~/.shirley/projects.json</code> <span class="src">shell.rs:805</span><br>
+  → <code>block_on(manager.add_project(working_dir, None))</code> <span class="src">shell.rs:815-816</span>，即<b>整个 runtime 装配完成才建窗口</b><br>
+  &nbsp;&nbsp;→ <code>build_runtime</code> → <code>AgentFactory::assemble_at</code> <span class="src">bootstrap.rs:127</span><br>
+  &nbsp;&nbsp;&nbsp;&nbsp;· <code>StoragePaths::new</code> + <code>paths.migrate()</code>（磁盘迁移） <span class="src">bootstrap.rs:132-136</span><br>
+  &nbsp;&nbsp;&nbsp;&nbsp;· <code>Settings::load</code>（config.toml + 环境变量） <span class="src">bootstrap.rs:137</span><br>
+  &nbsp;&nbsp;&nbsp;&nbsp;· <code>FileSessionCatalog::adopt_legacy()</code>（老单文件会话迁移；<b>内部会调一次 <code>list()</code></b>） <span class="src">bootstrap.rs:184-187 / session.rs:503</span><br>
+  &nbsp;&nbsp;&nbsp;&nbsp;· <code>SkillCatalog::discover(working_dir, user_home)</code>（扫 skills 目录） <span class="src">bootstrap.rs:197</span><br>
+  &nbsp;&nbsp;&nbsp;&nbsp;· <code>build_embedder</code>（记忆检索用向量客户端） <span class="src">bootstrap.rs:195</span><br>
+  &nbsp;&nbsp;→ <code>runtime_from_factory</code> <span class="src">runtime/mod.rs:1065</span><br>
+  &nbsp;&nbsp;&nbsp;&nbsp;· <code>catalog.list()</code> —— <b>全量扫会话目录</b> <span class="src">runtime/mod.rs:1068</span><br>
+  &nbsp;&nbsp;&nbsp;&nbsp;· 取最新一条 → <code>catalog.open</code> → <code>store.load()</code> —— <b>把最近一个会话整份日志读进内存</b> <span class="src">runtime/mod.rs:1071-1079</span><br>
+  &nbsp;&nbsp;&nbsp;&nbsp;· <code>factory.build_agent(log)</code>：注册全部工具、TodoStore、MemoryRuntime、SkillRuntime、SubagentManager <span class="src">bootstrap.rs:289-366</span><br>
+  → <code>remote::start_sync_worker</code>（后台同步线程） <span class="src">lib.rs:150</span>
+</p>
+
+<h3>2.2 前端（窗口打开后，串行四跳）</h3>
+<p class="chain">
+  <b>启动 effect</b> <span class="src">App.tsx:741-753</span><br>
+  → <code>agentBridge()</code> + <code>capabilities()</code><br>
+  → <code>reloadProjects()</code> → <code>agent_list_projects</code>（纯内存，很快）<br>
+  → <code>setActiveProject(first)</code><br>
+  → <code>await bridge.modelName(first)</code> <span class="src">App.tsx:749</span><br>
+  → <code>await bridge.currentSession(first)</code> <span class="src">App.tsx:750</span><br>
+  → <code>openSession(first, name)</code> → <code>agent_subscribe</code> <span class="src">App.tsx:751 / 630</span><br>
+  <b>并行</b>：<code>SessionSidebar</code> 启动即开始「每 1.5 秒 × 全部项目」轮询 <code>listSessions</code> <span class="src">SessionSidebar.tsx:277-310</span><br>
+  <b>并行</b>：<code>status://event</code> 长订阅 <span class="src">App.tsx:476-493</span>；每次 subscribe 后端还会 spawn 一个 1 秒心跳的 pump <span class="src">shell.rs:382</span>
+</p>
+
+<h3>2.3 数据清单（谁在何时被读）</h3>
+<table>
+  <tr><th>数据</th><th>大小/来源</th><th>何时被读</th><th>是否阻塞 UI</th></tr>
+  <tr><td><code>projects.json</code></td><td>项目注册表</td><td>启动（<code>load_default</code>）；<b>之后每次 <code>ensure_runtime</code> 命中都 <code>touch</code> 重写一次</b> <span class="src">project.rs:384-388</span></td><td>启动时是</td></tr>
+  <tr><td><code>config.toml</code> + env</td><td>全局配置</td><td>启动（每项目装配时都要读一次）</td><td>启动时是</td></tr>
+  <tr><td>skills 目录</td><td>SKILL.md frontmatter</td><td>启动 <code>SkillCatalog::discover</code></td><td>启动时是</td></tr>
+  <tr><td>会话目录 <code>*.jsonl</code> 的文件名/mtime/title</td><td>N 个文件</td><td><b>启动 + 每 1.5 秒 × 每个项目</b></td><td>放入 <code>spawn_blocking</code>，不卡主线程但持续耗 I/O</td></tr>
+  <tr><td>会话 <code>preview</code>/<code>turns</code></td><td>index.json 缓存命中则复用；未命中读整份 jsonl <span class="src">session.rs:558-564 / 731</span></td><td>启动（index 缺失/版本变）；正在写的会话每 1.5 秒</td><td>同上</td></tr>
+  <tr><td><b>会话正文（messages）</b></td><td>单个 jsonl 全文</td><td>仅：① 启动时的"最近一个" ② <code>switch_to</code> 切到某个会话时 <span class="src">session/mod.rs:1011-1013</span></td><td><code>agent_switch_session</code> 内同步</td></tr>
+  <tr><td>模型目录</td><td>可能走网络</td><td>打开 model picker 时按需</td><td>启动不读</td></tr>
+  <tr><td>memory 库</td><td>core.md / index.md / 向量</td><td>按需（每次请求注入时）</td><td>—</td></tr>
+</table>
+
+<h2>三、是否存在「所有会话在打开时被读取」</h2>
+<div class="card">
+  <p><span class="tag t-ok">结论</span><b>正文不是全量读，元数据是全量扫且被高频重复扫。</b></p>
+  <ul>
+    <li><b>没有全量读正文</b>：<code>store.load()</code> 只在 <code>switch_to</code>（真正切到那个会话）和启动的 <code>runtime_from_factory</code>（只读"最近一个"）里被调。点开 N 个会话前，磁盘上其余 N-1 个日志不会被解析成 <code>Message</code>。这一点你的直觉和现状一致，可以放心。</li>
+    <li><b>但元数据是全量的，而且被反复扫</b>：<code>SessionSidebar</code> 对 <code>chat 伪项目 + 全部项目 + pinned 项目</code> 每 1500ms 并发调一次 <code>listSessions</code> <span class="src">SessionSidebar.tsx:296-298</span>（<code>Promise.allSettled</code>），每次进后端 <code>ensure_runtime</code> → <code>registry.touch()</code>（写盘）→ <code>catalog.list()</code>：<code>read_dir</code> + 每个文件 stat + 每个会话读一次 <code>.title</code>；只要文件名集合或 mtime/preview/turns 有变化就 <code>write_index</code> 重写 index.json。<b>正在聊天的那个会话文件 mtime 每写一行就变，所以它每 1.5 秒被整份逐行反序列化一次</b>（<code>summary_of</code>，<span class="src">session.rs:731-751</span>）。文件越大越贵，这条是随"聊得越久越卡"的隐性放大器。</li>
+    <li><b>首次启动 / index.json 失效 = 真·全量读</b>：<code>load_index</code> 在文件缺失、JSON 损坏或 <code>index.version != INDEX_VERSION</code> 时返回空 map <span class="src">session.rs:452-461</span>，于是每个会话都走 <code>summary_of</code>，把所有 jsonl 整份读一遍。只有读 preview/turns，不会进内存成 Message，但 I/O 量等于会话总量。</li>
+    <li><b>窗口期还没有懒加载</b>：<code>add_project</code> 的注释就是 <i>assembles its runtime eagerly</i> <span class="src">runtime/mod.rs:237</span>，默认项目在窗口出现前就把 runtime 建好，包括读最近会话全文。<code>ensure_runtime</code> 只对<b>其他项目</b>才是懒的 <span class="src">runtime/mod.rs:167-196</span>。</li>
+    <li><b>「按需」目前只到"会话级别"</b>，没到"消息级别"：<code>store.load()</code> 是一次性整份读入内存 + 全量重建 <code>items</code>，没有分页/只读尾部。一个几千轮的会话切进去就是整份解析。</li>
+  </ul>
+</div>
+
+<h2>四、问题清单（按对"打开体验"的伤害排序）</h2>
+
+<div class="card problem">
+  <h3><span class="tag t-p0">P0-1</span>加载失败 → 用户看到一页空白欢迎页，错误被渲染分支吞掉</h3>
+  <p class="kv">位置：<span class="src">App.tsx:639-647（失败分支）｜App.tsx:1459-1463（isNewChat）｜App.tsx:1797-1803（error 渲染）</span></p>
+  <p>订阅失败时前端把 <code>loading:false</code> + <code>error</code> 写进视图，但 <code>messages</code> 仍然是空的。于是 <code>isNewChat</code> 成立（<code>!loading &amp;&amp; messages.length===0 &amp;&amp; !busy</code>）→ 走"新会话欢迎页"那一支；而 <code>error</code> 的渲染被包在 <code>{!isNewChat &amp;&amp; (...)}</code> 里面 → <b>不看</b>。用户点了一个有历史的会话，看到的是一页 hero + 居中的空输入框，没有任何错误提示，也点不出重试。这是"空白状态体验差"最直接的一条。</p>
+</div>
+
+<div class="card problem">
+  <h3><span class="tag t-p0">P0-2</span>命中缓存也强制置 loading → 切回已看过的会话照样被骨架盖住</h3>
+  <p class="kv">位置：<span class="src">App.tsx:590-608（beginSessionLoad）｜App.tsx:1721-1725（渲染先判 view.loading）</span></p>
+  <pre><code>const loading = !silent;          // ← 无论命中缓存与否都是 true
+if (existing &amp;&amp; existing.messages.length &gt; 0) {
+  return { ...prev, [key]: { ...existing, loading } };  // 注释说"reuse without flashing a skeleton"，实际把 loading 置回 true
+}</code></pre>
+  <p>注释写的语义是"有缓存就别闪骨架"，代码没做到。渲染处第一分支就是 <code>view.loading ? &lt;AiConversationSkeleton /&gt;</code>，所以已经加载过、内存里就有消息的会话，切回来仍然整屏换成骨架，等一次 IPC（<code>agent_subscribe</code>）往返才恢复。<b>加上 P1-3 的单订阅模型，每次切换都会经历"内容→骨架→内容"。</b></p>
+</div>
+
+<div class="card problem">
+  <h3><span class="tag t-p0">P0-3</span>切项目 / 启动时有"欢迎页 → 骨架 → 内容"三段跳</h3>
+  <p class="kv">位置：<span class="src">App.tsx:712-735（selectProject）｜App.tsx:1441-1444（view 兜底）｜App.tsx:1446-1449</span></p>
+  <p><code>selectProject</code> 一开始就 <code>setSessionName(null)</code>，而 <code>view</code> 的取值是 <code>views[key] ?? emptyView()</code>，<code>emptyView()</code> 的 <code>loading=false</code>、<code>messages=[]</code>。此时 <code>isNewChat</code> 因为 <code>sessionName</code> 为空而为 false → 走进 <code>AiConversationTranscript</code>，它的 <code>emptyContent</code> 是 <code>heroNode</code> → <b>先整屏闪一下欢迎页</b>；等 <code>modelName</code> + <code>currentSession</code> 两跳返回后才 <code>openSession</code> → <b>再闪一屏骨架</b> → 最后出内容。同理，冷启动第一帧也是这个欢迎页。切换项目这种高频操作每次都要看两次无关的屏，体感就是"空白/抖动"。</p>
+</div>
+
+<div class="card problem">
+  <h3><span class="tag t-p0">P0-4</span>单订阅模型 + 1 秒心跳 pump：后台会话一切都得从头再来</h3>
+  <p class="kv">位置：<span class="src">App.tsx:625（subRef.current?.unsubscribe()）｜shell.rs:382（agent_subscribe spawn pump，旧 pump 被 abort）｜shell.rs:481</span></p>
+  <p>前端只有一个 <code>subRef</code>，切换会话时先把旧会话 unsubscribe（后端 abort 掉那个 pump 任务），新会话再 subscribe、重新拿一次全量 snapshot。直接后果：① 切换成本 = 一次 IPC + 一次全量 snapshot 序列化，会话越大越慢，骨架停留越久；② <b>同一时刻只有一个会话能收到事件</b>，后台会话跑着的内容不会进入前端视图（只有 1 秒一次的 status 快照），切回去必须重新 snapshot —— 这与注释里"background sessions keep accumulating"的设计意图是矛盾的；③ 每次 subscribe 都会起一个 1 秒定时 tick 的常驻任务，反复切换就是反复建/杀任务。</p>
+</div>
+
+<div class="card problem mid">
+  <h3><span class="tag t-p1">P1-1</span>侧边栏 1.5 秒全项目轮询，且每轮都写盘</h3>
+  <p class="kv">位置：<span class="src">SessionSidebar.tsx:277-310（setInterval 1500）｜runtime/mod.rs:325-341（list_sessions）｜runtime/mod.rs:167-176（ensure_runtime → registry.touch）｜project.rs:384-389（save）</span></p>
+  <p>三个叠加代价：① 每 1.5 s 对 <b>全部项目</b>（含 <code>__chat__</code> 伪项目、pinned 项目）各做一次目录扫描 + 每文件 stat + 每会话读 <code>.title</code>；② <code>ensure_runtime</code> 命中缓存时还会 <code>registry.touch(project)</code> → <code>entry.last_opened_ms = now_ms(); save()</code>，即<b>每 1.5 秒把 projects.json 重写一遍 × 项目数</b>；③ 没有 <code>document.hidden</code> / 窗口失焦 / 最小化守卫，窗口在后台照样轮询。另外这轮询让 <code>last_opened_ms</code> 语义失真（不再等于"用户打开的最近时间"，等于"轮询时间"），会干扰按最近打开排序。</p>
+</div>
+
+<div class="card problem mid">
+  <h3><span class="tag t-p1">P1-2</span>正在写的会话每 1.5 秒被整份重读</h3>
+  <p class="kv">位置：<span class="src">domain/session.rs:558-564（mtime 变了就 summary_of）｜731-751（summary_of 逐行 serde 反序列化）</span></p>
+  <p>preview/turns 的缓存键是文件 mtime；正在聊天的会话每追加一行 mtime 就变，于是每 1.5 秒对这个文件做一次完整逐行 <code>serde_json::from_str::&lt;Message&gt;</code>（只为了取第一句 user 文本 + 数 user 轮数）。会话越长，这个 1.5 秒循环越贵 —— 这是"聊得越久越卡"的一条确切来源，和 P1-1 共用同一个触发器。</p>
+</div>
+
+<div class="card problem mid">
+  <h3><span class="tag t-p1">P1-3</span>窗口要等"装配 + 读最近会话全文"完成才出现</h3>
+  <p class="kv">位置：<span class="src">shell.rs:815-816（block_on add_project）｜runtime/mod.rs:237（eagerly assemble）｜runtime/mod.rs:1068-1083</span></p>
+  <p>启动链条里没有一步是"可以延后"的：窗口创建被排在 <code>block_on(add_project)</code> 之后，而 <code>add_project</code> 又把 settings、存储迁移、skills 扫描、会话目录全量扫描、<b>最近会话整份日志读入内存</b>、<code>build_agent</code> 全都串起来做完。项目目录大 / 会话多 / 最近会话很长时，用户看到的就是"点了图标，等很久窗口才出来"。而且这个"最近一个会话"不一定就是用户上次打开的那个（<code>runtime_from_factory</code> 按 <code>catalog.list()</code> 的 mtime 序取第一条 <span class="src">runtime/mod.rs:1068-1072</span>）。</p>
+</div>
+
+<div class="card problem">
+  <h3><span class="tag t-p2">P2-1</span>骨架形状固定，跳变明显</h3>
+  <p class="kv">位置：<span class="src">AiConversationSkeleton.tsx:16-45</span></p>
+  <p>骨架固定是"1 个右对齐用户气泡 + 2 条助手回复 × 4 行"。真实会话是空 / 很长时，骨架→内容的布局跳变很明显，视觉上像"页面崩了一下"。空会话更夸张：骨架 → 欢迎页再跳一次。</p>
+</div>
+
+<div class="card problem">
+  <h3><span class="tag t-p2">P2-2</span>index.json 版本一变就整表重算</h3>
+  <p class="kv">位置：<span class="src">domain/session.rs:452-461 / 471-490</span></p>
+  <p><code>INDEX_VERSION</code> 不匹配直接返回空 map，历史上任何一次字段调整都会让所有用户下一次启动做一次全量重扫 + 读全部会话文件。没有字段级兼容/迁移。</p>
+</div>
+
+<h2>五、优化方案</h2>
+<p>按"改动小、收益确定"排序。P0 四条都是前端 <code>App.tsx</code> 内的局部改动，不动后端契约；P1 是消除轮询风暴和启动阻塞；P2 是架构层面的清理。</p>
+
+<div class="card fix">
+  <h3><span class="tag t-ok">A · 对 P0-1</span>让失败可见：错误逃出 isNewChat 分支</h3>
+  <ol>
+    <li>把 <code>error</code> 那一段从 <code>{!isNewChat &amp;&amp; (...)}</code>（<span class="src">App.tsx:1797-1803</span>）提出来，放到下方底部栈的顶层，无条件渲染。</li>
+    <li><code>isNewChat</code> 增加 <code>&amp;&amp; !view.error</code>，并给失败态一个独立分支：错误文案 + "重试"按钮（重新 <code>openSession(project, session)</code>）。</li>
+    <li>把"真实空会话"和"加载失败"分开表达（一个是欢迎页，一个是错误卡片）。</li>
+  </ol>
+  <p class="kv">改动量：~25 行。收益：消灭最扎眼的一类"空白页"。</p>
+</div>
+
+<div class="card fix">
+  <h3><span class="tag t-ok">B · 对 P0-2</span>缓存命中不置 loading（stale-while-revalidate）</h3>
+  <ol>
+    <li><code>beginSessionLoad</code> 里把两个语义拆开：<code>loading</code>（没有任何内容可显示，才显示骨架）与 <code>refreshing</code>（有旧内容，后台刷新）。命中缓存分支只置 <code>refreshing</code>，不遮内容。</li>
+    <li>渲染处相应改为：<code>view.loading ? 骨架 : 有内容就照常渲染（可选顶部细进度条）</code>。</li>
+    <li>只有 <code>messages.length===0</code> 的首次打开才给骨架。</li>
+  </ol>
+  <p class="kv">改动量：~20 行（含 <code>SessionView</code> 加一个字段）。收益：已访问会话零闪屏，切换变成瞬时。</p>
+</div>
+
+<div class="card fix">
+  <h3><span class="tag t-ok">C · 对 P0-3</span>消灭"欢迎页 → 骨架 → 内容"三段跳</h3>
+  <ol>
+    <li><code>selectProject</code> 里不要先 <code>setSessionName(null)</code>；改成在本地保存"上一帧的 <code>(project, session)</code>"，切项目时视图先沿用旧内容并置 <code>refreshing</code>，等新 snapshot 到达再整体替换（视觉上等于"原地刷新"，而不是先清空再填）。</li>
+    <li>或者更小：给 <code>emptyView()</code> 加一个 <code>pendingOpen: true</code> 标记，渲染处看到它就显示骨架而不是欢迎页。<code>isNewChat</code> 要求 <code>!pendingOpen</code>。</li>
+    <li><code>emptyContent={heroNode}</code> 只应该喂给"确实是空会话"的场景，不要用它兜住"还没加载完"。</li>
+    <li>启动首帧：在第一个 <code>setActiveProject</code> 之前不要渲染欢迎页 —— 直接给骨架或保留 splash。</li>
+  </ol>
+  <p class="kv">改动量：~30 行。收益：切项目不再有两次无关屏。</p>
+</div>
+
+<div class="card fix">
+  <h3><span class="tag t-ok">D · 对 P0-4</span>订阅模型：从"单订阅"到"每会话独立订阅"</h3>
+  <ol>
+    <li><b>最小改动</b>：把 <code>subRef</code> 从"一个"改成 <code>Map&lt;key, Sub&gt;</code>，切会话时不 unsubscribe 旧会话，保留订阅（后端 pump 继续推、<code>applyEvent</code> 继续累积到对应 <code>views[key]</code>）。加一个上限（比如同时订阅 ≤ 5 个），超了按最久未访问淘汰。</li>
+    <li>活跃度守卫：<code>document.hidden</code> 时暂存事件，重新可见时丢给 <code>applyEvent</code> 或直接重新 snapshot 一次（视事件量决定）。</li>
+    <li>后端：pump 的 1 秒 status tick 改成<b>事件驱动 + 最长间隔</b>（例如仅在有运行中会话时 tick；空闲时降频到 5 秒或停），避免空转。</li>
+    <li>配套：切回来命中已订阅会话时，直接 <code>view</code> 里就已有最新内容，<code>loading</code> 不置 true（与 B 一起生效），切回变成零等待。</li>
+  </ol>
+  <p class="kv">改动量：前端 ~60 行；后端 pump tick 策略 ~20 行。收益：后台会话实时、切回零等待、骨架基本消失。</p>
+</div>
+
+<div class="card fix">
+  <h3><span class="tag t-ok">E · 对 P1-1</span>停掉 1.5 秒全项目轮询，改事件驱动</h3>
+  <ol>
+    <li><b>后端发"会话集合变了"事件</b>：在 <code>SessionManager</code> 现有的落盘 / 建会话 / 删会话 / 改标题 / turn 结束这几个点，往一个新的 <code>session://changed</code> 频道发一个 <code>{ project }</code>（或者复用现有 broadcast）。前端侧边栏收到后只刷新对应项目一次。</li>
+    <li>过渡方案（如果不想动后端）：把轮询从 1500ms 拉到 5000ms，且<b>只轮询当前 active 项目 + 之前失败过的项目</b>，其余按需（点开项目分组时再拉一次）；加 <code>visibilitychange</code> 守卫，窗口隐藏时暂停。</li>
+    <li><b><code>touch()</code> 不要再每次命中都写盘</b>（<span class="src">project.rs:384</span>）：只在 <code>last_opened_ms</code> 与上次写入相差超过一个阈值（如 60 秒），或显式用户切换项目时才 <code>save()</code>。否则它现在在做的事是"把 projects.json 当心跳文件写"。</li>
+    <li><code>ensure_runtime</code> 里把 <code>touch</code> 从"读路径"挪出去 —— 一个只读查询做写盘副作用本身就该拆掉。</li>
+  </ol>
+  <p class="kv">改动量：后端 ~60 行（事件 + touch 收窄）+ 前端 ~40 行。收益：常驻 I/O 从"每 1.5s × 项目数 次全目录扫描 + 同次数写盘"降到"事件触发一次"。</p>
+</div>
+
+<div class="card fix">
+  <h3><span class="tag t-ok">F · 对 P1-2</span>preview/turns 不要靠"重读整个文件"维护</h3>
+  <ol>
+    <li><b>增量写 sidecar</b>：会话持久化本来就经过应用层（<code>Session::apply_event</code> → <code>store.append</code>）。追加 user 消息时顺手更新一个 meta sidecar（<code>{preview, turns}</code>），<code>list()</code> 直接读它，彻底不用 <code>summary_of</code>。</li>
+    <li><b>退一步</b>：<code>summary_of</code> 只读文件头部 + 尾部各一段（前 8 KiB 找第一条 user，尾部数换行 / 用一个常量量级的 turns 估计），避免整份逐行反序列化。</li>
+    <li><b>去抖</b>：对 mtime 在最近 5 秒内还在变的文件（正在写的会话），<code>list()</code> 直接沿用上一次缓存的 preview/turns，不要重算。</li>
+    <li><code>INDEX_VERSION</code> 从"整表作废"改成"缺失字段补算"（见 P2-2）。</li>
+  </ol>
+  <p class="kv">改动量：~50 行。收益：长会话不再每 1.5 秒被反序列化一次。</p>
+</div>
+
+<div class="card fix">
+  <h3><span class="tag t-ok">G · 对 P1-3</span>启动不要阻塞在装配上</h3>
+  <ol>
+    <li><code>shell.rs::run</code> 里的 <code>block_on(add_project(working_dir))</code>（<span class="src">shell.rs:815-816</span>）改成：只 <code>registry.register</code> + <code>registry.ensure_default</code>（纯内存/小文件），runtime 留到前端第一次调 <code>agent_subscribe</code> 时由 <code>ensure_runtime</code> 懒建。<b>窗口立刻出现</b>，前端像现在一样先显示骨架。</li>
+    <li><code>add_project</code> 里的 eager assemble 只在 <code>agent_add_project</code>（用户显式加项目）时保留 —— 那里等几百毫秒是有意义的（用户刚选了文件夹）。启动默认项目走懒路径。</li>
+    <li><code>runtime_from_factory</code> 里"读最近会话全文"（<span class="src">runtime/mod.rs:1071-1079</span>）挪出构造函数：runtime 只建会话壳（name + store 句柄），正文等第一次 <code>switch_to</code>/<code>snapshot</code> 再 <code>load()</code>。这样建 runtime 变成纯配置/目录操作。</li>
+    <li>顺带修语义：启动恢复的会话应该是"上次真正打开的会话"（<code>projects.json</code> 里记一个 <code>last_session</code>），而不是"mtime 最新的会话" —— 现在两者不等价（后台跑过的会话 mtime 更新，会抢走焦点）。</li>
+  </ol>
+  <p class="kv">改动量：~40 行。收益：窗口出现时间从"装配 + 读最近会话"降到"读一个 json + 建一个窗口"。</p>
+</div>
+
+<div class="card fix">
+  <h3><span class="tag t-ok">H · 对 P2-1 / P2-2</span>骨架与索引的小修</h3>
+  <ol>
+    <li>骨架改成按上次（该会话上次可见时的消息条数，存 <code>localStorage</code> 或内存 cache）决定高度，或者干脆只留一行 "正在加载会话…" 的轻提示 —— 在 A~D 落地后，骨架只会出现在"会话很多、第一次切进去"的场景，不需要那么重的占位。</li>
+    <li><code>INDEX_VERSION</code> 不匹配时先尝试用旧 map 里 name 相同且 mtime 相同的条目，缺失的再重算；只有 JSON 解析失败才整表重算。</li>
+  </ol>
+</div>
+
+<h2>六、建议落地顺序</h2>
+<table>
+  <tr><th>批次</th><th>包含</th><th>改动面</th><th>预期</th></tr>
+  <tr>
+    <td>第 1 批（一次 PR 可完成）</td>
+    <td>A + B + C</td>
+    <td>只改 <code>App.tsx</code>（~75 行）</td>
+    <td>失败不再变空白；切回已看过的会话不闪；切项目不再三段跳。<b>"空白状态体验差"的用户吐槽基本消掉</b></td>
+  </tr>
+  <tr>
+    <td>第 2 批</td>
+    <td>E + F</td>
+    <td>后端 <code>project.rs</code> / <code>session.rs</code> / 侧边栏</td>
+    <td>常驻轮询风暴消失（读写都降 1~2 个量级）；<code>last_opened_ms</code> 语义恢复</td>
+  </tr>
+  <tr>
+    <td>第 3 批</td>
+    <td>D</td>
+    <td>订阅模型（前后端都要动）</td>
+    <td>后台会话实时、切回零等待；切会话的 IPC 成本从"每次一次 snapshot"降到"只在首次"</td>
+  </tr>
+  <tr>
+    <td>第 4 批</td>
+    <td>G + H</td>
+    <td>启动路径 + 骨架</td>
+    <td>窗口秒开；启动恢复"上次打开的会话"而不是"mtime 最新的会话"</td>
+  </tr>
+</table>
+
+<h2>七、证据索引</h2>
+<table>
+  <tr><th>主张</th><th>位置</th></tr>
+  <tr><td>启动同步阻塞装配默认项目</td><td><code>shell.rs:801</code>, <code>shell.rs:805</code>, <code>shell.rs:815-816</code></td></tr>
+  <tr><td>装配链（settings / migrate / adopt_legacy / skills / embedder）</td><td><code>bootstrap.rs:127-197</code></td></tr>
+  <tr><td>装配后全量 list + 读最近会话全文 + build_agent</td><td><code>runtime/mod.rs:1065-1083</code></td></tr>
+  <tr><td>唯一真正读会话正文的地方</td><td><code>session/mod.rs:1011-1013</code>（switch_to）</td></tr>
+  <tr><td>list() 扫描 + title 重读 + mtime 判缓存 + summary_of 整读</td><td><code>domain/session.rs:522-590</code>, <code>731-751</code></td></tr>
+  <tr><td>index.json 版本不符 → 空 map</td><td><code>domain/session.rs:452-461</code></td></tr>
+  <tr><td>侧边栏 1.5s 全项目轮询（无可见性守卫）</td><td><code>SessionSidebar.tsx:277-310</code></td></tr>
+  <tr><td>ensure_runtime 命中即 touch 写盘</td><td><code>runtime/mod.rs:167-176</code>, <code>project.rs:384-389</code></td></tr>
+  <tr><td>beginSessionLoad 缓存分支仍置 loading</td><td><code>App.tsx:590-608</code>, <code>App.tsx:1721</code></td></tr>
+  <tr><td>view 兜底 emptyView → isNewChat 判定 → hero</td><td><code>App.tsx:1441-1463</code></td></tr>
+  <tr><td>失败分支 + error 被 !isNewChat 吞掉</td><td><code>App.tsx:639-647</code>, <code>App.tsx:1797-1803</code></td></tr>
+  <tr><td>单订阅模型 / 切会话 unsub 旧订阅</td><td><code>App.tsx:625</code>, <code>shell.rs:382</code></td></tr>
+  <tr><td>骨架形状固定</td><td><code>AiConversationSkeleton.tsx:16-45</code></td></tr>
+  <tr><td>启动顺序（前端）</td><td><code>App.tsx:741-753</code></td></tr>
+</table>
+
+<div class="note">
+  说明：本文所有结论均来自源码核对（一手证据）。涉及"启动有多慢"的具体毫秒数没有实测，未给出凭空数字；要量化可以后续补一个基准：记录 <code>run</code> 从进入到底层窗口创建的时间，以及一次 <code>agent_list_sessions</code> / <code>summary_of</code> 在 N 个会话、最大会话 M 轮下的耗时。
+</div>
+
+</main>
+</body>
+</html>

@@ -115,6 +115,9 @@ pub struct ProjectRegistry {
     projects: Vec<ProjectEntry>,
 }
 
+/// Minimum gap between two `projects.json` rewrites caused by [`ProjectRegistry::touch`].
+const TOUCH_PERSIST_INTERVAL_MS: u64 = 60_000;
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -381,11 +384,23 @@ impl ProjectRegistry {
     }
 
     /// Refresh the last-opened time (called when opening a project; best-effort persist).
+    ///
+    /// The in-memory timestamp always moves, but the file is rewritten at most once per
+    /// [`TOUCH_PERSIST_INTERVAL_MS`]: `touch` is reached from `ensure_runtime`, i.e. from **every**
+    /// desktop command, so an unconditional `save()` turned reading a status snapshot into a
+    /// `projects.json` write on each poll. A sub-window shuffle is not worth a disk write; the few
+    /// unpersisted milliseconds only matter if the app dies inside the window.
     pub fn touch(&mut self, id: &str) {
-        if let Some(entry) = self.projects.iter_mut().find(|entry| entry.id == id) {
-            entry.last_opened_ms = now_ms();
-            let _ = self.save();
+        let now = now_ms();
+        let Some(entry) = self.projects.iter_mut().find(|entry| entry.id == id) else {
+            return;
+        };
+        let previous = entry.last_opened_ms;
+        entry.last_opened_ms = now;
+        if now.saturating_sub(previous) < TOUCH_PERSIST_INTERVAL_MS {
+            return;
         }
+        let _ = self.save();
     }
 }
 
@@ -585,5 +600,48 @@ mod tests {
             reg.rename("nope", "x"),
             Err(ProjectError::NotFound(_))
         ));
+    }
+    #[test]
+    #[ignore = "benchmark: run manually with --ignored --nocapture"]
+    fn bench_touch_persist_cost() {
+        use std::time::Instant;
+        let (root, mut reg) = temp_registry("bench");
+        let dir = make_dir(&root, "p");
+        let entry = reg.add(&dir, None).unwrap();
+        let runs = 200u32;
+        let t0 = Instant::now();
+        for _ in 0..runs {
+            reg.touch(&entry.id);
+        }
+        println!(
+            "[bench] touch() (rewrites projects.json): {:.3} ms/op avg",
+            t0.elapsed().as_secs_f64() * 1000.0 / f64::from(runs)
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// What startup actually does now: read `projects.json` and nothing else. The eager
+    /// `AgentFactory::assemble_at` + `catalog.list()` + latest-session `load()` that used to run
+    /// before the window appeared are gone from this path.
+    #[test]
+    #[ignore = "benchmark: run manually with --ignored --nocapture"]
+    fn bench_registry_load_cost() {
+        use std::time::Instant;
+        let (root, mut reg) = temp_registry("bench_load");
+        for i in 0..32 {
+            let dir = make_dir(&root, &format!("p{i}"));
+            reg.add(&dir, None).unwrap();
+        }
+        let path = root.join("projects.json");
+        let runs = 200u32;
+        let t0 = Instant::now();
+        for _ in 0..runs {
+            let _ = ProjectRegistry::load(path.clone()).unwrap();
+        }
+        println!(
+            "[bench] ProjectRegistry::load (32 projects, startup-critical-path now): {:.3} ms/op avg",
+            t0.elapsed().as_secs_f64() * 1000.0 / f64::from(runs)
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

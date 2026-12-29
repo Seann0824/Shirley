@@ -1064,14 +1064,13 @@ impl ProjectRuntimeManager {
 /// else lazily open an empty one).
 pub fn runtime_from_factory(factory: Arc<AgentFactory>) -> Result<ProjectRuntime, String> {
     let catalog = Arc::clone(&factory.session_catalog);
-    let latest = catalog
-        .list()
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .next();
-    let (name, store, from_disk) = if let Some(entry) = latest {
-        let store = catalog.open(&entry.name).map_err(|e| e.to_string())?;
-        (entry.name, store, true)
+    // Only the **name** of the latest session is needed here: `list()` would also compute every
+    // session's preview / turn count (a full parse of every log on a cold index cache), which on
+    // the startup path is pure waste.
+    let latest = catalog.latest_name().map_err(|e| e.to_string())?;
+    let (name, store, from_disk) = if let Some(name) = latest {
+        let store = catalog.open(&name).map_err(|e| e.to_string())?;
+        (name, store, true)
     } else {
         let (entry, store) = catalog.create_lazy(None).map_err(|e| e.to_string())?;
         (entry.name, store, false)

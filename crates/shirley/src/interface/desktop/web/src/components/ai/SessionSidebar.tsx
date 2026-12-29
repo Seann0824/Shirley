@@ -29,6 +29,7 @@ import { useMobileLayout } from "@/lib/use-mobile-layout";
 import { openSettings } from "@/components/settings/SettingsDialog";
 import { getThemeMode, resolveTheme, setThemeMode, THEME_CHANGE_EVENT, type ThemeMode } from "@/lib/theme";
 import { projectSource, type ProjectEntry, type SessionEntry } from "@/lib/bridge";
+import { SESSIONS_CHANGED_EVENT } from "@/lib/session-events";
 
 /**
  * Appearance toggle for the mobile sidebar. Reads the same shared theme module the desktop
@@ -183,6 +184,7 @@ export function SessionSidebar({
   collapsed = false,
   onClose,
   chatProjectIds = [],
+  projectsLoading = false,
   onCurrentTitleChange,
   onOpenLibrary,
   className,
@@ -213,6 +215,9 @@ export function SessionSidebar({
   /** Pseudo project ids hosting the "no associated project" Chat sessions, one per reachable source
    *  (namespaced: `local::__chat__` / `cloud::__chat__`). */
   chatProjectIds?: string[];
+  /** True until the first `listProjects` round-trip has answered. The list area is masked
+   *  while it is true, so an empty list is never mistaken for "you have no projects yet". */
+  projectsLoading?: boolean;
   onCurrentTitleChange: (title: string) => void;
   /** Open the media library (inventory of everything handed over, independent of any session). */
   onOpenLibrary: () => void;
@@ -293,23 +298,46 @@ export function SessionSidebar({
       // Per-project tolerance: one unreachable project (cloud offline, archived / deleted
       // project, source not connected) must not blank out **every** project's session list.
       // A failed project keeps its previous cached list instead of being dropped.
-      const settled = await Promise.allSettled(
-        ids.map(async (id) => [id, await bridge.listSessions(id)] as const),
+      //
+      // Each project commits as soon as its own answer arrives (never `Promise.allSettled` +
+      // one setState): the slowest project used to hold the whole column hostage, and the
+      // cloud-backed rows carry a network round-trip, so one straggler delayed every list.
+      await Promise.all(
+        ids.map(async (id) => {
+          try {
+            const list = await bridge.listSessions(id);
+            if (!aliveRef.current) return;
+            setSessionsByProject((prev) =>
+              JSON.stringify(prev[id]) === JSON.stringify(list) ? prev : { ...prev, [id]: list },
+            );
+          } catch {
+            // keep the previous cached list for this project
+          }
+        }),
       );
-      if (!aliveRef.current) return;
-      setSessionsByProject((prev) => {
-        const next = { ...prev };
-        for (const outcome of settled) {
-          if (outcome.status === "fulfilled") next[outcome.value[0]] = outcome.value[1];
-        }
-        return next;
-      });
     };
     void load();
-    const timer = window.setInterval(() => void load(), 1500);
+    // Push instead of poll: reload when something changed (see `session-events.ts`), plus a
+    // throttled refresh when the window regains focus (another interface may have written).
+    let timer: number | undefined;
+    const schedule = () => {
+      if (timer !== undefined) return;
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        if (aliveRef.current) void load();
+      }, 150);
+    };
+    const onChanged = () => schedule();
+    const onFocus = () => schedule();
+    window.addEventListener(SESSIONS_CHANGED_EVENT, onChanged);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
     return () => {
       aliveRef.current = false;
-      window.clearInterval(timer);
+      if (timer !== undefined) window.clearTimeout(timer);
+      window.removeEventListener(SESSIONS_CHANGED_EVENT, onChanged);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
     };
   }, [projectIdsKey]);
 
@@ -633,6 +661,7 @@ export function SessionSidebar({
           <X className="size-5" />
         </button>
       </div>
+      <div className="relative flex min-h-0 flex-1 flex-col">
       <ScrollArea type="scroll" className="min-h-0 flex-1" viewportClassName="px-2 pb-3">
         <button
           type="button"
@@ -732,7 +761,7 @@ export function SessionSidebar({
             </ContextMenu>
             <CollapsibleContent className="overflow-hidden data-[state=closed]:animate-disclosure-close data-[state=open]:animate-disclosure-open">
               <div className="flex flex-col gap-1">
-                {groups.length === 0 && (
+                {groups.length === 0 && !projectsLoading && (
                   <p className="px-2 py-1.5 text-caption text-muted">No projects yet. Right-click "Projects" to create one.</p>
                 )}
                 {groups.map(({ entry }) => {
@@ -925,6 +954,20 @@ export function SessionSidebar({
         )}
 
       </ScrollArea>
+      {/* First-load mask: the project list is still on its way (local read + a background
+          cloud source). Covering the list keeps the placeholder honest -- before this the
+          sidebar rendered "No projects yet" for the whole first-load window. */}
+      {projectsLoading && (
+        <div
+          className="pointer-events-none absolute inset-0 flex flex-col items-center gap-2 bg-surface/70 pt-16 backdrop-blur-[1px]"
+          aria-live="polite"
+          aria-busy="true"
+        >
+          <Loader2 className="size-4 animate-spin text-muted" />
+          <span className="text-caption text-muted">Loading projects…</span>
+        </div>
+      )}
+      </div>
     </aside>
   );
 }

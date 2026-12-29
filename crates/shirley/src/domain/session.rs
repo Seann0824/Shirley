@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -274,6 +274,17 @@ pub trait SessionCatalog: Send + Sync {
     /// List all sessions, **sorted by last-modified time descending** (newest first).
     fn list(&self) -> Result<Vec<SessionEntry>, SessionError>;
 
+    /// The name of the most recently modified session, if any.
+    ///
+    /// Startup only needs this one name to decide "resume the latest session"; asking for it via
+    /// [`SessionCatalog::list`] drags in every preview / turn count (on a cold index cache that
+    /// means parsing every session log). The default implementation degrades to `list()` so
+    /// backends without a cheaper path need no change; [`FileSessionCatalog`] overrides it with a
+    /// pure `read_dir` + `mtime` scan.
+    fn latest_name(&self) -> Result<Option<String>, SessionError> {
+        Ok(self.list()?.into_iter().next().map(|entry| entry.name))
+    }
+
     /// Open the store for the named session (creating an empty file if absent).
     fn open(&self, name: &str) -> Result<Arc<dyn SessionStore>, SessionError>;
 
@@ -353,8 +364,13 @@ pub struct FileSessionCatalog {
     dir: PathBuf,
 }
 
-/// The version stamped into `index.json`; a mismatch is treated as an empty cache (full recompute).
-const INDEX_VERSION: u32 = 1;
+/// The version stamped into `index.json`.
+///
+/// It is informational now: `load_index` **keeps** entries across a version bump and lets each
+/// entry validate itself against the file's mtime, because every field is `serde(default)`. An
+/// older cache therefore degrades to "recompute the fields I cannot trust" instead of "recompute
+/// everything" -- a version bump used to cost a full re-scan of every session log on upgrade.
+const INDEX_VERSION: u32 = 2;
 
 /// A single cached session summary inside `index.json`.
 ///
@@ -373,6 +389,10 @@ struct CachedEntry {
     modified_ms: u64,
     #[serde(default)]
     turns: usize,
+    /// Byte size of the `.jsonl` when the summary above was derived. Lets a later `list()` read
+    /// only the appended tail instead of the whole log (see `summary_from`).
+    #[serde(default)]
+    size: u64,
 }
 
 /// On-disk `index.json`: a best-effort cache of session summaries, keyed by name on load.
@@ -456,8 +476,14 @@ impl FileSessionCatalog {
         let Ok(index) = serde_json::from_str::<SessionIndex>(&text) else {
             return HashMap::new();
         };
+        // A version mismatch is NOT a reason to drop the cache: the entry fields are all
+        // `serde(default)` and each one is validated against the file's mtime below, so an older
+        // cache only means "some fields need recomputing", never "the cache is wrong".
         if index.version != INDEX_VERSION {
-            return HashMap::new();
+            debug_assert!(
+                index.version < INDEX_VERSION,
+                "index version went backwards"
+            );
         }
         index
             .sessions
@@ -495,30 +521,38 @@ impl FileSessionCatalog {
             let _ = std::fs::remove_file(&tmp);
         }
     }
-
-    /// Adopt the old single-file log: if `<state>/session.jsonl` exists and there is currently
-    /// no session yet, adopt it as the first session. Called only once at startup.
-    ///
-    /// This way upgrading to the multi-session layout does not lose the user's existing conversation (the old version had only one log).
-    pub fn adopt_legacy(&self) -> Result<(), SessionError> {
-        let legacy = self.dir.parent().map(|p| p.join("session.jsonl"));
-        let Some(legacy) = legacy else {
-            return Ok(());
-        };
-        if !legacy.exists() {
-            return Ok(());
-        }
-        // If there are already sessions, do not migrate again, to avoid duplicates.
-        if !self.list()?.is_empty() {
-            return Ok(());
-        }
-        std::fs::create_dir_all(&self.dir)?;
-        std::fs::rename(&legacy, self.path_for("legacy"))?;
-        Ok(())
-    }
 }
 
 impl SessionCatalog for FileSessionCatalog {
+    fn latest_name(&self) -> Result<Option<String>, SessionError> {
+        let read = match std::fs::read_dir(&self.dir) {
+            Ok(read) => read,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let mut best: Option<(u64, String)> = None;
+        for item in read {
+            let item = item?;
+            let path = item.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+                continue;
+            }
+            let Some(name) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let modified_ms = item
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_millis() as u64);
+            if best.as_ref().is_none_or(|(ts, _)| modified_ms > *ts) {
+                best = Some((modified_ms, name.to_owned()));
+            }
+        }
+        Ok(best.map(|(_, name)| name))
+    }
+
     fn list(&self) -> Result<Vec<SessionEntry>, SessionError> {
         // Old cache: `name -> CachedEntry`. Used to reuse `preview` / `turns` for unchanged files.
         let cached = self.load_index();
@@ -542,20 +576,31 @@ impl SessionCatalog for FileSessionCatalog {
             let Some(name) = path.file_stem().and_then(|s| s.to_str()) else {
                 continue;
             };
-            let modified_ms = item
-                .metadata()
-                .and_then(|m| m.modified())
-                .ok()
+            let metadata = item.metadata().ok();
+            let modified_ms = metadata
+                .as_ref()
+                .and_then(|m| m.modified().ok())
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or(0, |d| d.as_millis() as u64);
+            let size = metadata.as_ref().map_or(0, std::fs::Metadata::len);
             // The title is always re-read from the tiny `.title` sidecar, so `rename` (which only
             // touches `.title`, not the `.jsonl` mtime) takes effect immediately with no hook.
             let label = self.read_title(name).unwrap_or_else(|| name.to_owned());
-            // Reuse the cached summary only when the file's mtime is unchanged; otherwise recompute
-            // by reading the whole `.jsonl`.
+            // Reuse the cached summary when the file's mtime is unchanged; when it changed but
+            // only grew (the append-only case -- i.e. the session being written right now), scan
+            // just the appended tail. Only a shrunk / rewritten / unknown file is read in full.
             let (preview, turns) = match cached.get(name) {
                 Some(entry) if entry.modified_ms == modified_ms => {
                     (entry.preview.clone(), entry.turns)
+                }
+                Some(entry) if entry.size > 0 && size >= entry.size => {
+                    let (found, added) = summary_from(&path, entry.size);
+                    let preview = if entry.preview.is_empty() {
+                        found.unwrap_or_default()
+                    } else {
+                        entry.preview.clone()
+                    };
+                    (preview, entry.turns + added)
                 }
                 _ => summary_of(&path),
             };
@@ -565,6 +610,7 @@ impl SessionCatalog for FileSessionCatalog {
                 preview: preview.clone(),
                 modified_ms,
                 turns,
+                size,
             });
             entries.push((
                 modified_ms,
@@ -729,11 +775,26 @@ fn index_changed(old: &HashMap<String, CachedEntry>, next: &[CachedEntry]) -> bo
 
 /// Read a session's preview (first user message, truncated to 40 chars) and user turn count. Returns `("", 0)` on failure.
 fn summary_of(path: &Path) -> (String, usize) {
-    let Ok(file) = File::open(path) else {
-        return (String::new(), 0);
+    let (preview, turns) = summary_from(path, 0);
+    (preview.unwrap_or_default(), turns)
+}
+
+/// Scan a session log from byte `offset` to EOF: count the user turns found there and return the
+/// first user message's preview (only needed when the caller has no preview yet).
+///
+/// The log is append-only, so "the session changed since the cache was written" is almost always
+/// "a few lines were appended": reading from the cached size turns a whole-file reparse into a
+/// tail read. Starting mid-file is safe because the recorded size always comes from a completed
+/// `append` (a whole line).
+fn summary_from(path: &Path, offset: u64) -> (Option<String>, usize) {
+    let Ok(mut file) = File::open(path) else {
+        return (None, 0);
     };
+    if offset > 0 && file.seek(SeekFrom::Start(offset)).is_err() {
+        return (None, 0);
+    }
     let reader = BufReader::new(file);
-    let mut preview = String::new();
+    let mut preview: Option<String> = None;
     let mut turns = 0usize;
     for line in reader.lines().map_while(Result::ok) {
         if line.trim().is_empty() {
@@ -741,9 +802,9 @@ fn summary_of(path: &Path) -> (String, usize) {
         }
         if let Ok(Message::User { content }) = serde_json::from_str::<Message>(&line) {
             turns += 1;
-            if preview.is_empty() {
+            if preview.is_none() {
                 let one_line = content.as_text().replace('\n', " ");
-                preview = truncate_chars(&one_line, 40);
+                preview = Some(truncate_chars(&one_line, 40));
             }
         }
     }
@@ -834,6 +895,7 @@ impl SessionCatalog for EmptySessionCatalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
 
     fn tmp_path(tag: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
@@ -980,31 +1042,6 @@ mod tests {
     }
 
     #[test]
-    fn catalog_adopts_legacy_single_file() {
-        let dir = tmp_dir("legacy");
-        let shirley = dir.clone();
-        std::fs::create_dir_all(&shirley).unwrap();
-        let legacy = shirley.join("session.jsonl");
-        std::fs::write(
-            &legacy,
-            format!(
-                "{}\n",
-                serde_json::to_string(&user("old conversation")).unwrap()
-            ),
-        )
-        .unwrap();
-        let catalog = FileSessionCatalog::new(&dir);
-        catalog.adopt_legacy().unwrap();
-        // The old file is moved into the sessions directory and can still be read back.
-        assert!(!legacy.exists());
-        let listed = catalog.list().unwrap();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].name, "legacy");
-        assert_eq!(listed[0].preview, "old conversation");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
     fn catalog_create_named_sets_title_and_counts_turns() {
         let dir = tmp_dir("named");
         let catalog = FileSessionCatalog::new(&dir);
@@ -1077,7 +1114,7 @@ mod tests {
         );
         let raw = std::fs::read_to_string(&index_path).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
-        assert_eq!(parsed["version"], 1);
+        assert_eq!(parsed["version"], i64::from(INDEX_VERSION));
         let sessions = parsed["sessions"].as_array().unwrap();
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0]["name"], entry.name);
@@ -1265,5 +1302,204 @@ mod tests {
         let long = "字".repeat(AUTO_TITLE_MAX_CHARS + 10);
         let got = sanitize_title(&long).unwrap();
         assert!(got.ends_with('…'));
+    } // ---- benchmark harness -------------------------------------------------
+    // Run: cargo test -p shirley --features server --lib bench_ -- --ignored --nocapture
+
+    /// Build `sessions` synthetic session logs under `dir/sessions`, each with `turns` user turns
+    /// (user + assistant per turn) so the fixture resembles a real workspace.
+    fn bench_fixture(dir: &Path, sessions: usize, turns: usize) {
+        let sessions_dir = dir.join("sessions");
+        std::fs::create_dir_all(&sessions_dir).unwrap();
+        let assistant = Message::Assistant {
+            content: Some("assistant reply ".repeat(30)),
+            reasoning_content: None,
+            tool_calls: Vec::new(),
+        };
+        for s in 0..sessions {
+            let name = format!("20260101-{s:06}");
+            let mut body = String::new();
+            for t in 0..turns {
+                let user = Message::User {
+                    content: format!("user turn {t} — {}", "请分析这个文件的实现细节 ".repeat(10))
+                        .into(),
+                };
+                body.push_str(&serde_json::to_string(&user).unwrap());
+                body.push('\n');
+                body.push_str(&serde_json::to_string(&assistant).unwrap());
+                body.push('\n');
+            }
+            std::fs::write(sessions_dir.join(format!("{name}.jsonl")), body).unwrap();
+        }
+    }
+
+    #[test]
+    #[ignore = "benchmark: run manually with --ignored --nocapture"]
+    fn bench_catalog_list_cost() {
+        use std::time::Instant;
+        let dir = tmp_dir("bench");
+        let sessions = 120usize;
+        let turns = 200usize;
+        bench_fixture(&dir, sessions, turns);
+        let catalog = FileSessionCatalog::new(&dir);
+        let sessions_dir = dir.join("sessions");
+        let total_bytes: u64 = std::fs::read_dir(&sessions_dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter_map(|e| e.metadata().ok())
+            .map(|m| m.len())
+            .sum();
+        println!(
+            "[bench] fixture: {sessions} sessions x {turns} turns, {:.1} MiB total, avg {:.0} KiB/session",
+            total_bytes as f64 / 1_048_576.0,
+            total_bytes as f64 / (sessions as f64 * 1024.0)
+        );
+
+        // 1. cold scan: no index.json yet -> every session summary derived from the full log.
+        let _ = std::fs::remove_file(sessions_dir.join("index.json"));
+        let t0 = Instant::now();
+        let cold = catalog.list().unwrap();
+        println!(
+            "[bench] cold list (no index): {:.1} ms ({} entries)",
+            t0.elapsed().as_secs_f64() * 1000.0,
+            cold.len()
+        );
+
+        // 2. warm scan: index present, nothing changed.
+        let runs = 20u32;
+        let t0 = Instant::now();
+        for _ in 0..runs {
+            let _ = catalog.list().unwrap();
+        }
+        println!(
+            "[bench] warm list (unchanged): {:.2} ms/op avg",
+            t0.elapsed().as_secs_f64() * 1000.0 / f64::from(runs)
+        );
+
+        // 3. active session: one new message, then list() -- the 1.5s poll path.
+        let store = catalog.open(&cold[0].name).unwrap();
+        let runs = 20u32;
+        let t0 = Instant::now();
+        for i in 0..runs {
+            store
+                .append(&Message::User {
+                    content: format!("bench turn {i} {}", "内容 ".repeat(50)).into(),
+                })
+                .unwrap();
+            let _ = catalog.list().unwrap();
+        }
+        println!(
+            "[bench] list after 1 new message (poll path): {:.2} ms/op avg",
+            t0.elapsed().as_secs_f64() * 1000.0 / f64::from(runs)
+        );
+
+        // 4. store.load() of one session (the switch path; unchanged by this fix).
+        let t0 = Instant::now();
+        let log = catalog.open(&cold[0].name).unwrap().load().unwrap();
+        println!(
+            "[bench] load() of one session: {:.1} ms ({} messages)",
+            t0.elapsed().as_secs_f64() * 1000.0,
+            log.len()
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Real-data measurement of the sidebar's local path. Opens the user's real
+    /// `~/.shirley/workspaces/*/sessions` (never a synthetic fixture) and times `list()` per
+    /// workspace, i.e. exactly what `agent_list_sessions` runs for every project on first paint.
+    /// Ignored by default: point `SHIRLEY_BENCH_WORKSPACES` elsewhere to reuse it.
+    #[test]
+    #[ignore]
+    fn bench_real_sidebar_list_cost() {
+        let root = std::env::var("SHIRLEY_BENCH_WORKSPACES").map_or_else(
+            |_| {
+                PathBuf::from(std::env::var("HOME").unwrap_or_default())
+                    .join(".shirley")
+                    .join("workspaces")
+            },
+            PathBuf::from,
+        );
+        let dirs: Vec<PathBuf> = match std::fs::read_dir(&root) {
+            Ok(entries) => entries
+                .filter_map(Result::ok)
+                .map(|e| e.path())
+                .filter(|p| p.join("sessions").is_dir())
+                .collect(),
+            Err(e) => {
+                // No real data on this machine (CI, sandbox without $HOME): nothing to measure.
+                println!("[bench] skip: cannot read {}: {e}", root.display());
+                return;
+            }
+        };
+        println!(
+            "[bench] real workspaces under {}: {}",
+            root.display(),
+            dirs.len()
+        );
+        let mut total = 0.0f64;
+        let mut worst = (0.0f64, String::new());
+        for dir in &dirs {
+            let catalog = FileSessionCatalog::new(dir);
+            let cold = !dir.join("sessions").join("index.json").exists();
+            let t0 = Instant::now();
+            let entries = match catalog.list() {
+                Ok(entries) => entries,
+                Err(e) => {
+                    println!("[bench]   {}: error {e}", dir.display());
+                    continue;
+                }
+            };
+            let ms = t0.elapsed().as_secs_f64() * 1000.0;
+            total += ms;
+            if ms > worst.0 {
+                worst = (ms, dir.display().to_string());
+            }
+            println!(
+                "[bench]   {:<40} {:>4} sessions  {:>8.2} ms  ({}index){}",
+                dir.file_name().and_then(|n| n.to_str()).unwrap_or("?"),
+                entries.len(),
+                ms,
+                if cold { "cold " } else { "warm " },
+                entries
+                    .first()
+                    .map(|e| format!("  label={}", e.label))
+                    .unwrap_or_default()
+            );
+        }
+        println!(
+            "[bench] real sidebar local path: {} workspaces, {:.2} ms sequential sum, worst {:.2} ms ({}); the sidebar issues them concurrently, so wall time tracks the worst",
+            dirs.len(),
+            total,
+            worst.0,
+            worst.1
+        );
+    }
+
+    /// Startup only needs the newest session's name (`runtime_from_factory`). This measures the
+    /// `latest_name()` shortcut against the full `list()` scan, both from a cold directory.
+    #[test]
+    #[ignore]
+    fn bench_latest_name_cost() {
+        let dir = tmp_dir("bench_latest");
+        bench_fixture(&dir, 120, 200);
+        let catalog = FileSessionCatalog::new(&dir);
+
+        let t0 = Instant::now();
+        let latest = catalog.latest_name().unwrap();
+        println!(
+            "[bench] latest_name() cold: {:.2} ms (-> {:?})",
+            t0.elapsed().as_secs_f64() * 1000.0,
+            latest
+        );
+
+        let _ = std::fs::remove_file(catalog.index_path());
+        let t0 = Instant::now();
+        let listed = catalog.list().unwrap();
+        println!(
+            "[bench] list() cold for comparison: {:.1} ms ({} entries)",
+            t0.elapsed().as_secs_f64() * 1000.0,
+            listed.len()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

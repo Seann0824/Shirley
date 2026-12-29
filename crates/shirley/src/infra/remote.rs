@@ -190,6 +190,10 @@ pub async fn sync_once(global: &Path) -> Result<SyncStatus, String> {
     Ok(status)
 }
 
+#[expect(
+    dead_code,
+    reason = "remote loading is disabled in lib.rs; kept for when the cloud branch returns"
+)]
 pub fn start_sync_worker(global: std::path::PathBuf) {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(30));

@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shirley 桌面端侧边栏首屏空白 3 秒 — 根因与修复</title>
+<style>
+  :root {
+    --bg: #faf9f6; --ink: #1d1c1a; --muted: #6b665e; --line: #e2ded4;
+    --card: #ffffff; --accent: #b4531c; --accent-bg: #fdf1e7;
+    --p0: #a42b2b; --p0-bg: #fbecec; --p1: #8a5a00; --p1-bg: #fdf4dd;
+    --p2: #2c5a7a; --p2-bg: #eaf2f8; --ok: #27633f; --ok-bg: #eaf6ee;
+    --code-bg: #f2efe8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.75 -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    padding: 0 20px 72px;
+  }
+  main { max-width: 920px; margin: 0 auto; }
+  header { padding: 48px 0 8px; border-bottom: 2px solid var(--ink); margin-bottom: 28px; }
+  h1 { font-size: 26px; line-height: 1.35; margin: 0 0 10px; letter-spacing: .01em; }
+  .sub { color: var(--muted); font-size: 13.5px; }
+  h2 { font-size: 19px; margin: 44px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  h3 { font-size: 16px; margin: 26px 0 8px; }
+  p { margin: 10px 0; }
+  code {
+    font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: var(--code-bg); padding: 1px 5px; border-radius: 3px;
+    word-break: break-all;
+  }
+  pre {
+    background: var(--code-bg); border-radius: 6px; padding: 12px 14px; overflow-x: auto;
+    font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  pre code { background: none; padding: 0; }
+  .tag {
+    display: inline-block; font-size: 11.5px; font-weight: 600; letter-spacing: .04em;
+    padding: 1px 7px; border-radius: 3px; vertical-align: 1px; margin-right: 6px;
+  }
+  .t-ok { color: var(--ok); background: var(--ok-bg); }
+  .t-warn { color: var(--p1); background: var(--p1-bg); }
+  .t-bad { color: var(--p0); background: var(--p0-bg); }
+  .t-accent { color: var(--accent); background: var(--accent-bg); }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    padding: 14px 18px; margin: 14px 0;
+  }
+  .card.ok { border-left: 3px solid var(--ok); }
+  .card.note { border-left: 3px solid #c98a1a; }
+  .card h3 { margin-top: 0; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 13.5px; }
+  th, td { border: 1px solid var(--line); padding: 7px 10px; text-align: left; vertical-align: top; }
+  th { background: #f0ece2; font-weight: 600; }
+  td code { font-size: 12px; }
+  ul, ol { margin: 8px 0; padding-left: 22px; }
+  li { margin: 5px 0; }
+  .lead { font-size: 15.5px; }
+  .lead li { margin: 8px 0; }
+  .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .good { color: var(--ok); font-weight: 600; }
+  .flat { color: var(--muted); }
+  .small { font-size: 12.5px; color: var(--muted); }
+  footer { margin-top: 56px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12.5px; }
+</style>
+</head>
+<body>
+<main>
+
+<header>
+  <h1>Shirley 桌面端「打开窗口后侧边栏空白 3 秒」<br>—— 根因确认与修复</h1>
+  <div class="sub">配套报告：<code>reports/desktop-startup-session-loading.html</code>（问题清单 A–H）· <code>reports/desktop-startup-session-loading-perf.html</code>（第一轮 A/B 基准）· 本轮：定位并根治云端握手阻塞首屏</div>
+</header>
+
+<h2>直接回答：能根治，不需要只靠 mask 掩盖</h2>
+<div class="card ok">
+  <p>那 3 秒<strong>不是本地扫描慢</strong>，也不是必须忍耐的网络延迟 —— 是<strong>一条本不该挡在首屏路径上的云端连接</strong>：桌面端启动时先要连上云端 SSE（<code>agent_remote_start_events</code>），而这条命令<strong>必须等云端返回响应头才结束</strong>，实测 TLS + 首字节 2.0–2.7 秒（最坏 10 秒超时）。在它结束之前，前端所有命令都在 <code>await agentBridge()</code> 上排队 —— 包括「列项目」。于是侧边栏在这段时间里只能渲染空数组，也就是截图里那句「No projects yet」。</p>
+  <p>所以本轮做了两件事：<strong>(1) 把云端连接移出首屏关键路径（根治）</strong>；<strong>(2) 仍加了 mask + loading 占位（体验）</strong> —— 后者现在只兜住「本地读取那几十毫秒 + 云端稍后并入」这一小段，而不是替 3 秒的阻塞打掩护。</p>
+</div>
+
+<h2>1. 证据链：3 秒花在哪</h2>
+
+<h3>1.1 症状与链路的关系</h3>
+<p>截图里 Projects 显示「No projects yet」、Recent 为空 —— 注意这句话的含义是<strong>项目列表本身还没回来</strong>，不是「会话列表慢」。而 <code>listProjects</code> 只是读一个本地 <code>projects.json</code>，它不可能慢到 3 秒。于是顺着它的前置依赖往上找：</p>
+<table>
+  <tr><th>环节</th><th>位置</th><th>行为</th></tr>
+  <tr><td>所有命令的前置 await</td><td><code>web/src/lib/bridge.ts:1366</code>（<code>agentBridge()</code>）</td><td>任何命令先等 bridge 解析出实例</td></tr>
+  <tr><td>hybrid bridge 的构造</td><td><code>web/src/lib/bridge.ts:1153-1154</code>（<code>createHybridBridge</code>）</td><td><code>await createTauriBridge(false)</code> / <code>await createTauriBridge(true)</code></td></tr>
+  <tr><td>云端分支的构造</td><td><code>web/src/lib/bridge.ts:412</code></td><td><code>await nativeInvoke("agent_remote_start_events")</code> 在返回前必须完成</td></tr>
+  <tr><td>Rust 侧的命令</td><td><code>crates/shirley/src/interface/desktop/shell.rs:188-197</code></td><td><code>agent_remote_start_events</code> 内部 <code>connect_remote_events(&remote).await?</code></td></tr>
+  <tr><td>真正的阻塞点</td><td><code>crates/shirley/src/interface/desktop/shell.rs:170-185</code></td><td><code>connect_remote_events</code> 要拿到 SSE 响应头才返回，<code>tokio::time::timeout(10s, ..)</code></td></tr>
+  <tr><td>HTTP 客户端超时</td><td><code>crates/shirley/src/infra/remote.rs:88/90</code></td><td>connect_timeout 5 s，整请求 20 s</td></tr>
+</table>
+<p>于是：<code>App</code> 的启动 effect、<code>reloadProjects</code>、<code>SessionSidebar.load()</code> 全部先 <code>await agentBridge()</code> —— 单个云端握手把整屏首帧拖住了。</p>
+
+<h3>1.2 直接测量云端握手（一手数据）</h3>
+<p>用 <code>~/.shirley/remote.json</code> 里已配置的地址与 token，直接 <code>curl</code> 那个 SSE 端点（<code>https://shirley.englife.space/api/events</code>）3 次采样：</p>
+<table>
+  <tr><th>采样</th><th>TLS 握手</th><th>首字节</th><th>结果</th></tr>
+  <tr><td>#1</td><td class="num">1.11 s</td><td class="num">2.02 s</td><td>200</td></tr>
+  <tr><td>#2</td><td class="num">1.99 s</td><td class="num">2.67 s</td><td>200</td></tr>
+  <tr><td>#3</td><td class="num">—</td><td class="num">—</td><td>连接失败（code=000）</td></tr>
+</table>
+<p class="small">这解释了「至少 3 秒」和「偶尔更久」：正常 2–2.7 秒，遇到连接失败就要等 <code>connect_remote_events</code> 的 10 秒超时。</p>
+
+<h3>1.3 排除本地链路（一手数据，真实数据）</h3>
+<p>为避免把本地扫描当成根因，新增基准 <code>bench_real_sidebar_list_cost</code>（<code>#[ignore]</code>，<code>crates/shirley/src/domain/session.rs:1409-1470</code> 附近），直接跑你机器上真实的 <code>~/.shirley/workspaces</code>：</p>
+<pre><code>[bench] real workspaces under /Users/sean/.shirley/workspaces: 15
+[bench]   91ccf2c1-5223-5571-8554-84ec812b0220      135 sessions     16.81 ms  (warm index)  label=会话初始化与加载优化
+[bench]   dd3e3c39-b2a6-5055-92c3-1ef67602f9b1       37 sessions      3.87 ms  (warm index)
+[bench]   a3e99c62-8bfe-5f10-aabd-58eea5ccfff2        1 sessions      1.75 ms  (warm index)
+[bench] real sidebar local path: 15 workspaces, 27.91 ms sequential sum, worst 16.81 ms</code></pre>
+<p>15 个 workspace 全部命中 warm index，<strong>顺序总和 27.91 ms、最慢 16.81 ms</strong>，而侧边栏是并发发起的，所以墙钟时间跟最慢的那个走 —— <strong>十几毫秒</strong>，与云端的 2000–2700 ms 差两个数量级。结论明确：<strong>3 秒的主因是云端握手，不是本地扫描。</strong></p>
+
+<h2>2. 修复：把云端移出首屏关键路径</h2>
+<table>
+  <tr><th>文件</th><th>改动</th><th>作用</th></tr>
+  <tr>
+    <td><code>web/src/lib/bridge.ts:1153-1235</code></td>
+    <td><code>createHybridBridge</code> 改为<strong>本地优先</strong>：立即返回本地 bridge；云端 <code>createTauriBridge(true)</code> 在后台异步连接</td>
+    <td>首屏所有命令不再等云端响应头</td>
+  </tr>
+  <tr>
+    <td><code>web/src/lib/bridge.ts:1172-1204</code></td>
+    <td><code>cachedCloudProjects</code>：云端项目列表按 <code>archived</code> 缓存 + in-flight 去重；<code>listProjects</code> 立即返回「本地 + 云端缓存」，后台刷新后若内容变化再通知</td>
+    <td>即使云端已连上，列项目也不再阻塞在 HTTP 上</td>
+  </tr>
+  <tr>
+    <td><code>web/src/lib/bridge.ts:1229</code></td>
+    <td><code>const clouds = cachedCloudProjects(archived)</code> 取代原先 <code>Promise.all([local, cloud])</code></td>
+    <td>不再同时等两个来源</td>
+  </tr>
+  <tr>
+    <td><code>web/src/lib/session-events.ts:24-28</code></td>
+    <td>新增 <code>PROJECTS_CHANGED_EVENT</code> + <code>notifyProjectsChanged()</code></td>
+    <td>云端接入 / 云端缓存刷新时让上层重读一次</td>
+  </tr>
+  <tr>
+    <td><code>web/src/App.tsx:322 / 490-505 / 761-766 / 1748</code></td>
+    <td>新增 <code>projectsLoaded</code>（<code>reloadProjects</code> 的 <code>finally</code> 置 true）；监听 <code>PROJECTS_CHANGED_EVENT</code>；<code>reloadProjects</code> 内重读 <code>capabilities().sources</code>；向侧边栏传 <code>projectsLoading</code></td>
+    <td>项目列表从「一次性首读」变成「首读 + 云端并入」</td>
+  </tr>
+  <tr>
+    <td><code>web/src/components/ai/SessionSidebar.tsx:187 / 220 / 960-971</code></td>
+    <td>新增 <code>projectsLoading</code> → 列表区 mask + <code>&lt;Loader2&gt;</code>「Loading projects…」；空态文案仅在 <code>!projectsLoading</code> 时显示</td>
+    <td>首读未完成时不再说「No projects yet」</td>
+  </tr>
+  <tr>
+    <td><code>web/src/components/ai/SessionSidebar.tsx:290-310</code></td>
+    <td><code>listSessions</code> 从 <code>Promise.allSettled</code> 一次性 setState 改为<strong>按项目增量 setState</strong>，失败保留旧缓存</td>
+    <td>一个慢项目（或未连上的云端项目）不再拖住整列</td>
+  </tr>
+</table>
+
+<h3>修复后的首屏时序</h3>
+<pre><code>修复前：  窗口出现 ──await agentBridge()──▶ 等云端 SSE 响应头 2.0–2.7 s（最坏 10 s）
+                                     └▶ listProjects ─▶ 侧边栏才有内容
+          （这段时间侧边栏渲染 projects=[] → 「No projects yet」）
+
+修复后：  窗口出现 ─▶ 本地 bridge 立即就绪 ─▶ listProjects（本地 0.2 ms 级）─▶ 侧边栏渲染真实项目
+                     └▶ 后台连云端 ─(2–3 s 后)─▶ 云端项目并入 ─▶ PROJECTS_CHANGED_EVENT ─▶ 列表增量刷新</code></pre>
+
+<h2>3. 仍加 mask + loading 的理由</h2>
+<ul>
+  <li>本地首读虽然只有几十毫秒，但它是<strong>一次跨进程往返</strong>（IPC + 读 <code>projects.json</code> + React 首次渲染），冷启动时仍会有一帧是空的。<strong>空数组被渲染成「No projects yet」是错误信息</strong> —— 这是本轮真正的 UX bug，不只是「慢」。</li>
+  <li>云端项目会在 2–3 秒后并入，那是<strong>真实的异步增量</strong>，需要一个「还在加载」的诚实表述；mask + <code>Loader2</code> 正好承担这一段。</li>
+  <li>mask 只在 <code>projectsLoading</code>（首读未回来）时出现，首读一回来立刻消失，不会长期遮挡。</li>
+</ul>
+
+<h2>4. 验证</h2>
+<table>
+  <tr><th>检查</th><th>结果</th></tr>
+  <tr><td><code>cargo test --workspace --features server</code></td><td class="good">全绿：应用层 414 passed / 0 failed（9→10 ignored，新增的就是本轮 real-data 基准）；SDK 122 passed</td></tr>
+  <tr><td><code>cargo clippy --workspace --all-targets --features server</code></td><td class="good">exit 0</td></tr>
+  <tr><td><code>cargo fmt --all -- --check</code></td><td class="good">FMT_OK</td></tr>
+  <tr><td><code>npx tsc --noEmit</code></td><td class="good">0 error</td></tr>
+  <tr><td><code>npm run build</code>（<code>crates/shirley/src/interface/desktop/web</code>）</td><td class="good">✓ built in 11.07s</td></tr>
+</table>
+<p class="small">注：本轮改动全部在前端（TS/TSX）+ 一个 <code>#[ignore]</code> Rust 基准，未改动 Rust 主链路。</p>
+
+<h2>5. 遗留 / 下一步</h2>
+<ul>
+  <li><strong>Rust 侧可选优化</strong>：<code>agent_remote_start_events</code> 仍要等响应头（<code>shell.rs:197</code>）。前端不再等它之后已不挡首屏，但若还想缩短「云端项目并入」的时间，可把它改成先返回、连接在后台任务里建立（需同步改 <code>bridge.ts:412</code> 的 await 语义）。本轮不做，避免扩大改动面。</li>
+  <li><strong>未验证项</strong>：本机是 sandbox（无 GUI），mask 的视觉与「3 秒是否真的消失」需要你在桌面窗口里确认一次；建议打开窗口后留意 Projects 是否立刻出现。</li>
+  <li>第一轮遗留：<code>components/ai/SubagentSection.tsx:47</code> 仍有 1500 ms 轮询；<code>AiConversationSkeleton.tsx</code> 骨架形状未改。</li>
+</ul>
+
+<footer>
+  数据来源：本机 <code>/Users/sean/.shirley/workspaces</code> 真实数据基准（<code>bench_real_sidebar_list_cost</code>）+ <code>curl</code> 直连云端 SSE 端点 3 次采样；代码位置均为当前工作区行号。基准可用
+  <code>SHIRLEY_BENCH_WORKSPACES=~/.shirley/workspaces cargo test -p Shirley --features server --lib bench_real_sidebar_list_cost -- --ignored --nocapture</code> 复跑。
+</footer>
+
+</main>
+</body>
+</html>

@@ -810,10 +810,14 @@ pub fn run(factory: crate::bootstrap::AgentFactory) -> std::io::Result<()> {
         Arc::new(|_| {}),
     ));
 
-    // Register + eagerly build the current workspace as the default project.
+    // Register the current workspace as the default project -- **register only, no eager
+    // assembly**. Assembling the runtime (settings, skills discovery, embedder, catalog scan, the
+    // latest session's full log, tool registration) is what used to sit in front of the window:
+    // the app showed nothing until all of it finished. The runtime is now built on the first
+    // command that needs it (`ensure_runtime`), so the window appears first.
     let manager_for_init = manager.clone();
     tauri::async_runtime::block_on(
-        async move { manager_for_init.add_project(working_dir, None).await },
+        async move { manager_for_init.register_default(working_dir).await },
     )
     .map_err(std::io::Error::other)?;
 

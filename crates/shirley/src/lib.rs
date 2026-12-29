@@ -108,34 +108,15 @@ impl Mode {
 ///
 /// # Errors
 ///
-/// Returns [`AgentError`] if legacy migration, assembly, or the interface run fails.
+/// Returns [`AgentError`] if assembly or the interface run fails.
 pub fn run() -> Result<(), AgentError> {
     let _ = dotenvy::dotenv();
 
     // All interfaces (desktop / TUI / cloud server) share one state root: `~/.shirley`.
     // Running them on the same machine under the same OS user intentionally means they
-    // see the same projects / sessions / config. Move the legacy `<config_dir>/shirley`
-    // root over once so the desktop's existing data does not appear lost.
-    if storage::migrate_legacy_root().map_err(|error| AgentError::Other(Box::new(error)))? {
-        eprintln!(
-            "[storage] migrated legacy state root into {}",
-            storage::global_root().display()
-        );
-    }
-
+    // see the same projects / sessions / config.
     // Workspace root: decides "which project this run is for", and is the source of workspace-level config.
     let working_dir = prompt::workspace_root();
-
-    // Move legacy project-local state before any session files are opened.
-    let migrated =
-        storage::migrate_all(&working_dir).map_err(|error| AgentError::Other(Box::new(error)))?;
-    if std::env::args().any(|arg| arg == "--migrate-data") {
-        println!(
-            "Migrated {migrated} legacy workspaces into {}",
-            storage::global_root().display()
-        );
-        return Ok(());
-    }
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -146,8 +127,12 @@ pub fn run() -> Result<(), AgentError> {
         // Assembly and catalog prewarming may spawn background tasks.
         let factory = bootstrap::AgentFactory::assemble(working_dir)?;
         factory.prewarm_model_catalog();
+        // REMOTE LOADING DISABLED: the background cloud-sync worker no longer starts with the
+        // app, so nothing reaches the remote host until the cloud branch is re-enabled
+        // (uncomment below; the frontend side is commented out in `createHybridBridge`).
+        //
         // A local offline copy is used by every interface. The worker shares only personal entries.
-        remote::start_sync_worker(storage::global_root());
+        // remote::start_sync_worker(storage::global_root());
         Ok::<_, AgentError>(factory)
     })?;
 

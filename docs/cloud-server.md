@@ -383,9 +383,8 @@ desktop data" confusion. If a deployment genuinely needs isolation, run it as a 
 user / container so the whole `~/.shirley` is separate; the app itself keeps one root.
 
 `storage::global_root()` remains the single derivation point for `projects.json`,
-`workspaces/<id>/sessions`, and `config.toml`. Legacy state that used to live under
-`<config_dir>/shirley` is migrated into `~/.shirley` once by `storage::migrate_legacy_root()`
-at startup.
+`workspaces/<id>/sessions`, and `config.toml`. The former one-time migration of
+`<config_dir>/shirley` into `~/.shirley` has been removed — `~/.shirley` is used as it is.
 
 ---
 

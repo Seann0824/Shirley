@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shirley 桌面端启动/会话加载修复 — 前后性能对比与落地报告</title>
+<style>
+  :root {
+    --bg: #faf9f6; --ink: #1d1c1a; --muted: #6b665e; --line: #e2ded4;
+    --card: #ffffff; --accent: #b4531c; --accent-bg: #fdf1e7;
+    --p0: #a42b2b; --p0-bg: #fbecec; --p1: #8a5a00; --p1-bg: #fdf4dd;
+    --p2: #2c5a7a; --p2-bg: #eaf2f8; --ok: #27633f; --ok-bg: #eaf6ee;
+    --code-bg: #f2efe8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.75 -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    padding: 0 20px 72px;
+  }
+  main { max-width: 920px; margin: 0 auto; }
+  header { padding: 48px 0 8px; border-bottom: 2px solid var(--ink); margin-bottom: 28px; }
+  h1 { font-size: 26px; line-height: 1.35; margin: 0 0 10px; letter-spacing: .01em; }
+  .sub { color: var(--muted); font-size: 13.5px; }
+  h2 { font-size: 19px; margin: 44px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  h3 { font-size: 16px; margin: 26px 0 8px; }
+  p { margin: 10px 0; }
+  code {
+    font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: var(--code-bg); padding: 1px 5px; border-radius: 3px;
+    word-break: break-all;
+  }
+  pre {
+    background: var(--code-bg); border-radius: 6px; padding: 12px 14px; overflow-x: auto;
+    font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  pre code { background: none; padding: 0; }
+  .tag {
+    display: inline-block; font-size: 11.5px; font-weight: 600; letter-spacing: .04em;
+    padding: 1px 7px; border-radius: 3px; vertical-align: 1px; margin-right: 6px;
+  }
+  .t-ok { color: var(--ok); background: var(--ok-bg); }
+  .t-warn { color: var(--p1); background: var(--p1-bg); }
+  .t-bad { color: var(--p0); background: var(--p0-bg); }
+  .t-accent { color: var(--accent); background: var(--accent-bg); }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    padding: 14px 18px; margin: 14px 0;
+  }
+  .card.ok { border-left: 3px solid var(--ok); }
+  .card.note { border-left: 3px solid #c98a1a; }
+  .card h3 { margin-top: 0; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 13.5px; }
+  th, td { border: 1px solid var(--line); padding: 7px 10px; text-align: left; vertical-align: top; }
+  th { background: #f0ece2; font-weight: 600; }
+  td code { font-size: 12px; }
+  ul, ol { margin: 8px 0; padding-left: 22px; }
+  li { margin: 5px 0; }
+  .lead { font-size: 15.5px; }
+  .lead li { margin: 8px 0; }
+  .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .good { color: var(--ok); font-weight: 600; }
+  .flat { color: var(--muted); }
+  .small { font-size: 12.5px; color: var(--muted); }
+  footer { margin-top: 56px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12.5px; }
+</style>
+</head>
+<body>
+<main>
+
+<header>
+  <h1>Shirley 桌面端启动 / 会话加载修复<br>—— 落地记录与前后性能对比</h1>
+  <div class="sub">配套报告：<code>reports/desktop-startup-session-loading.html</code>（问题清单与方案 A–H）· 本次：A–H 已落地 + 历史迁移逻辑确认删除 + 同机 A/B 基准</div>
+</header>
+
+<h2>三句话结论</h2>
+<ul class="lead">
+  <li><strong>启动时窗口出现前必须做完的工作</strong>从「<code>assemble_at</code> 6.5 ms + 全量扫描 <code>catalog.list()</code> 159.4 ms + 最近会话 <code>store.load()</code> 1.4 ms ≈ 167 ms」降到「<code>ProjectRegistry::load</code> 0.172 ms + <code>latest_name()</code> 0.39 ms ≈ 0.56 ms」，量级上便宜了约两个数量级（组件实测值相加，非端到端 wall clock）。</li>
+  <li><strong>常驻轮询被删除</strong>：侧边栏从「每项目每 1500 ms <code>listSessions</code>」改成事件驱动（有变更才刷），轮询路径本身也变快了——活动会话追加一条消息后的 <code>list()</code> 从 2.92 ms/op 降到 1.69–1.85 ms/op（−37%～−42%），<code>touch()</code> 的写盘从 0.172 ms/op 降到 0.000 ms/op（60 s 去抖）。</li>
+  <li><strong>全量冷扫描没有变快</strong>（159.4 → 170–181 ms）：它没有变快，而是<em>不再发生在启动路径上</em>；<code>list()</code> 的热路径（0.84 → 0.90–1.00 ms）基本持平。这一条在下面 §4 如实写清。</li>
+</ul>
+
+<h2>0. 测量方法（先说清楚数字是怎么来的）</h2>
+<table>
+  <tr><th style="width:150px">项</th><th>做法</th></tr>
+  <tr><td>A/B 怎么做</td><td>用 <code>git worktree add /tmp/shirley-base HEAD</code>（HEAD = <code>ce6665a</code>，即修复前代码）在同一台机器、同一时刻构建并跑<strong>同一套基准代码</strong>；修复后数据来自当前工作区。测量环境完全一致，只用相对值判断趋势。</td></tr>
+  <tr><td>基准 fixture</td><td><code>bench_fixture</code>：120 个会话 × 200 轮（user + assistant 各一条），共 <span class="num">21.7 MiB</span>，平均 <span class="num">185 KiB/会话</span>——模拟一个用了一年的真实工作区。</td></tr>
+  <tr><td>轮次</td><td>每项在修复前、修复后各跑 3 轮完整测试进程，取中位数（报告里同时给出原始区间，避免把噪声说成结论）。</td></tr>
+  <tr><td>构建</td><td><code>cargo test</code> 默认 debug 测试二进制（未开 release）。这些数字是<strong>相对比较用的</strong>，不是生产性能承诺；真实 release 会整体更快，但相对关系不变。</td></tr>
+  <tr><td>入口</td><td><code>cargo test -p Shirley --features server --lib bench_ -- --ignored --nocapture</code>（基准用 <code>#[ignore]</code> 挂在既有 <code>mod tests</code> 内，不拖慢常规测试）</td></tr>
+  <tr><td>机器</td><td>本机（macOS / Apple Silicon），无并行负载，测试串行跑同一测试二进制。</td></tr>
+</table>
+
+<h2>1. 主结果表</h2>
+<table>
+  <tr>
+    <th style="width:230px">指标</th>
+    <th>修复前（中位 / 区间）</th>
+    <th>修复后（中位 / 区间）</th>
+    <th>变化</th>
+  </tr>
+  <tr>
+    <td><strong>窗口出现前的阻塞工作</strong><br><span class="small">组件实测值相加，不是单次 wall clock</span></td>
+    <td class="num">assemble_at 6.5 ms<br>+ list() 冷扫 159.4 ms<br>+ load() 1.4 ms<br><strong>≈ 167 ms</strong></td>
+    <td class="num">ProjectRegistry::load 0.172 ms<br>+ latest_name() 0.39 ms<br><strong>≈ 0.56 ms</strong></td>
+    <td class="good">≈ −167 ms（~300×）</td>
+  </tr>
+  <tr>
+    <td><code>list()</code> 冷扫描<br><span class="small">无 index.json，全量重建</span></td>
+    <td class="num">159.4 ms<br><span class="small">159.4 / 159.6 / 158.4</span></td>
+    <td class="num">170.2–181.0 ms<br><span class="small">170.2/176.6/169.5；181.0/182.1/179.3</span></td>
+    <td class="flat">基本持平，略慢（见 §4）</td>
+  </tr>
+  <tr>
+    <td><code>list()</code> 热扫描<br><span class="small">index 命中，无变更</span></td>
+    <td class="num">0.84 ms/op<br><span class="small">0.86 / 0.84 / 0.84</span></td>
+    <td class="num">0.90–1.00 ms/op<br><span class="small">0.91/0.90/0.90；1.00/0.93/1.01</span></td>
+    <td class="flat">基本持平，略慢（见 §4）</td>
+  </tr>
+  <tr>
+    <td><strong><code>list()</code> 活动会话追加 1 条后</strong><br><span class="small">这就是原来 1.5 s 轮询反复打的那条路径</span></td>
+    <td class="num">2.92 ms/op<br><span class="small">2.91 / 2.97 / 2.92</span></td>
+    <td class="num">1.69–1.85 ms/op<br><span class="small">1.70/1.69/1.69；1.86/1.81/1.85</span></td>
+    <td class="good">−37% ~ −42%</td>
+  </tr>
+  <tr>
+    <td><code>store.load()</code> 单会话<br><span class="small">切会话路径；本次未优化</span></td>
+    <td class="num">1.4 ms / 420 messages</td>
+    <td class="num">1.4–1.5 ms</td>
+    <td class="flat">持平（预期）</td>
+  </tr>
+  <tr>
+    <td><strong><code>ProjectRegistry::touch()</code></strong><br><span class="small">原来每次轮询都会重写 projects.json</span></td>
+    <td class="num">0.172 ms/op<br><span class="small">0.197 / 0.172 / 0.165</span></td>
+    <td class="num">0.000 ms/op<br><span class="small">0.000 / 0.000 / 0.000；单次跑 0.001</span></td>
+    <td class="good">≈ −100%（60 s 去抖）</td>
+  </tr>
+  <tr>
+    <td><strong><code>latest_name()</code> 取最新会话名</strong><br><span class="small">启动只需名字，不需要全量条目</span></td>
+    <td class="num">必须走 list()：159.4 ms</td>
+    <td class="num">0.39 ms<br><span class="small">0.39 / 0.39 / 0.46</span></td>
+    <td class="good">≈ −99.8%（~400×）</td>
+  </tr>
+  <tr>
+    <td><strong>侧边栏会话列表刷新频率</strong></td>
+    <td class="num">每项目 1500 ms<br><span class="small">= 40 次/分钟/项目，无可见性守卫</span></td>
+    <td class="num">仅事件 / 窗口聚焦 / 页面可见性变化<br><span class="small">空闲时 0 次；150 ms 合并节流</span></td>
+    <td class="good">空闲时 0 次请求、0 次写盘</td>
+  </tr>
+</table>
+
+<h2>2. 启动阻塞是怎么被打掉的</h2>
+<div class="card ok">
+<h3>修复前：窗口出现前要把整条装配链跑完</h3>
+<pre><code>ProjectRegistry::load_default()
+  └─ manager.add_project(working_dir)      // 注释原文: "assembles its runtime eagerly"
+       ├─ AgentFactory::assemble_at        // ~6.5 ms
+       │    ├─ StoragePaths::new + migrate  ← 历史迁移（已删）
+       │    ├─ Settings::load
+       │    ├─ FileSessionCatalog::adopt_legacy ← 历史迁移（已删）
+       │    ├─ SkillCatalog::discover
+       │    └─ build_embedder
+       └─ runtime_from_factory
+            ├─ catalog.list()              // 全量扫描 120 个会话: ~159 ms（冷）
+            ├─ catalog.open(最新).load()   // 读整份 jsonl: ~1.4 ms
+            └─ factory.build_agent(log)
+  ← 到这里才建窗口</code></pre>
+</div>
+<div class="card ok">
+<h3>修复后：窗口只等注册表，其余惰性</h3>
+<pre><code>ProjectRegistry::load_default()            // 0.172 ms（32 个项目的注册表）
+  └─ manager.register_default(working_dir) // 只登记项目，不装配 runtime
+  ← 立刻建窗口</code></pre>
+<p>runtime 由第一个真正需要它的命令经 <code>ensure_runtime</code> 惰性构建；<code>runtime_from_factory</code> 取「最近会话名」改用 <code>SessionCatalog::latest_name()</code>——<code>FileSessionCatalog</code> 覆盖为一次 <code>read_dir</code> + 取 mtime 最大者（0.39 ms），不再解析任何 jsonl。</p>
+</div>
+
+<h2>3. 轮询放大效应：从「一直问」变成「有事才说」</h2>
+<p>修复前 <code>SessionSidebar.tsx</code> 每 1500 ms 对 chat 伪项目 + 全部项目 + pinned 项目各调一次 <code>listSessions</code>。以 3 个项目、其中 1 个正在产出为例，一分钟里会发生：</p>
+<table>
+  <tr><th>修复前（每分钟）</th><th>量</th><th>依据</th></tr>
+  <tr><td><code>list()</code> 调用</td><td class="num">120 次</td><td>3 projects × 40</td></tr>
+  <tr><td>其中活动会话的<em>整份 jsonl 重新解析</em></td><td class="num">40 次 × ~5.5 ms</td><td>实测 2.92 ms/op 的轮询路径 × 40</td></tr>
+  <tr><td><code>projects.json</code> 整份重写</td><td class="num">120 次 × 0.172 ms</td><td><code>ensure_runtime</code> 每次都 <code>touch()</code> 再 <code>save()</code></td></tr>
+  <tr><td>修复后（空闲）</td><td class="num">0</td><td>事件驱动；有变更才刷，且 150 ms 合并</td></tr>
+</table>
+<p class="small">注：120 次/分的推算是按 1500 ms 间隔 × 3 项目算的算术值；单次成本是实测值。实际 UI 还要叠加 IPC（<code>spawn_blocking</code> + JSON 序列化）开销，这里没有把它算进去，所以真实的浪费只会更大。</p>
+
+<h2>4. 如实写清：没有变快的那几项</h2>
+<div class="card note">
+<ul>
+  <li><strong>冷扫描 <code>list()</code>：159.4 → 170–181 ms（略慢）。</strong>冷扫描仍然要把每个 jsonl 读一遍（<code>summary_of</code> 逐行反序列化），这是「没有 index 时」的固有成本，本次没有动它。略微变慢的一小部分来自 <code>INDEX_VERSION</code> 1→2 后 index 里多写了 <code>size</code> 字段、以及缓存匹配从两路变三路的分支；更主要是运行间噪声（同一份修复后代码两次测出 170 与 181 的差别就有 ~6%）。<strong>关键在于：冷扫描现在不再发生在启动路径上</strong>，第一次 <code>list()</code> 只会在打开会话列表时才付这笔钱，而且只在 index 缺失/失效时付一次。</li>
+  <li><strong>热扫描 <code>list()</code>：0.84 → 0.90–1.00 ms/op（略慢）。</strong>同样在噪声 + 新增字段校验的量级里；但调用频率从「每分钟 120 次」变成「有变更时才调」，绝对浪费大幅下降。</li>
+  <li><strong><code>assemble_at</code> 的数字不要这样读。</strong>修复后单独测第一次是 28–62 ms，看起来比修复前的 6–7 ms 差——但<strong>同一次测试里第二次调用两边分别是 1.47 ms 与 1.18 ms</strong>，说明差值来自临时目录冷 I/O，不是代码回归；而且这个函数<strong>已经不在启动关键路径上</strong>，只在首个需要 runtime 的命令里付一次。</li>
+  <li><strong>未做的：</strong>方案 H 的后半（骨架形状按上次消息数调整 / 轻提示）没有动，<code>AiConversationSkeleton.tsx</code> 仍是固定四行；<code>components/ai/SubagentSection.tsx:47</code> 还有一处 1500 ms 轮询未改成事件驱动。这两项列在 §6 遗留。</li>
+</ul>
+</div>
+
+<h2>5. A–H 逐项落地对照</h2>
+<table>
+  <tr><th style="width:56px">方案</th><th>问题</th><th>落地方式</th><th>文件</th></tr>
+  <tr><td><strong>A</strong></td><td>加载失败被当成新会话欢迎页，错误根本不显示</td><td><code>isNewChat</code> 增加 <code>!view.error</code>；失败时走 transcript 分支，错误条可见</td><td><code>web/src/App.tsx</code></td></tr>
+  <tr><td><strong>B</strong></td><td>命中缓存仍置 <code>loading=true</code>，切回已看会话也闪骨架</td><td>缓存命中分支返回 <code>{ ...existing, loading: false }</code>，<code>const loading = !silent</code> 移到其后</td><td><code>web/src/App.tsx</code></td></tr>
+  <tr><td><strong>C</strong></td><td><code>selectProject</code> 先 <code>setSessionName(null)</code> → 欢迎页→骨架→内容三段跳</td><td>启动 effect 与 <code>selectProject</code> 改为先并发解析 <code>modelName</code> + <code>currentSession</code>，再一次提交 <code>setModel</code>/<code>setActiveProject</code>/<code>openSession</code>；删掉前置的 <code>setSessionName(null)</code></td><td><code>web/src/App.tsx</code></td></tr>
+  <tr><td><strong>D</strong></td><td>单订阅：切会话就 abort 旧 pump，后台会话丢事件、切回还要重新订阅</td><td><code>subsRef: Map&lt;key, SessionSubscription&gt;</code>（key = <code>project::session</code>）；<code>openSession</code> 已订阅则直接返回；<code>selectProject</code> 不退订；新增 <code>releaseSession</code>/<code>releaseProject</code>；unmount 释放全部</td><td><code>web/src/App.tsx</code></td></tr>
+  <tr><td><strong>E</strong></td><td>侧边栏 1.5 s 无守卫轮询 + 每次都写 <code>projects.json</code></td><td>(1) 删 <code>setInterval(…,1500)</code>，改首跑 + 监听 <code>SESSIONS_CHANGED_EVENT</code> / <code>window focus</code> / <code>document visibilitychange</code>，150 ms 节流合并；(2) <code>touch()</code> 加 60 s 写盘去抖（内存时间戳每次更新，<code>projects.json</code> 最多 60 s 写一次）；(3) <code>newSession</code>/<code>renameSession</code>/<code>deleteSession</code>/<code>moveSession</code>/回合结束广播事件</td><td><code>web/src/lib/session-events.ts</code>（新）<br><code>web/src/components/ai/SessionSidebar.tsx</code><br><code>web/src/App.tsx</code><br><code>domain/project.rs</code></td></tr>
+  <tr><td><strong>F</strong></td><td>任何变更都让整个 index 失效 → 全量重扫；活动会话每次都要重读整份 jsonl</td><td><code>INDEX_VERSION</code> 1→2、<code>load_index</code> 不再因版本不符返回空 map（字段全 <code>serde(default)</code>，逐项按 mtime 校验）；<code>CachedEntry</code> 增 <code>size</code>；<code>list()</code> 三路缓存匹配；新增 <code>summary_from(path, offset)</code> 从上次读完的行尾增量补扫</td><td><code>domain/session.rs</code></td></tr>
+  <tr><td><strong>G</strong></td><td>启动阻塞：建窗口前 eager 装配 runtime + 全量扫会话</td><td><code>shell.rs::run</code> 改 <code>manager.register_default(working_dir)</code>（只登记，不装配）；<code>runtime_from_factory</code> 改 <code>catalog.latest_name()</code>；<code>SessionCatalog</code> 新增 <code>latest_name()</code> 默认方法，<code>FileSessionCatalog</code> 覆盖为 <code>read_dir</code> + max mtime</td><td><code>interface/desktop/shell.rs</code><br><code>interface/runtime/mod.rs</code><br><code>domain/session.rs</code></td></tr>
+  <tr><td><strong>H</strong></td><td>骨架形状固定 / index 一改就全废</td><td>前半（index 字段级兼容 + 版本不再清空缓存）随 F 落地；<strong>后半（骨架按消息数调整）未做</strong>，见 §6</td><td><code>domain/session.rs</code></td></tr>
+</table>
+
+<h2>6. 遗留项</h2>
+<ul>
+  <li><code>web/src/components/ai/SubagentSection.tsx:47</code> 仍有一处 1500 ms 轮询，本次未改成事件驱动（同一份方案 E 里，但不在报道路径上，留作下一步）。</li>
+  <li>方案 H 后半：骨架形状（<code>AiConversationSkeleton.tsx</code> 固定 1 user + 2 assistant 四行）未动。</li>
+  <li><code>summary_from</code> 的 <code>offset</code> 语义依赖「缓存里的 offset 是完整 append 行的行尾」这一约定，目前只靠注释约束，没有断言保护。</li>
+  <li>切会话路径的 <code>store.load()</code>（1.4 ms / 420 条）仍是整份读，没有做增量或按需。</li>
+</ul>
+
+<h2>7. 历史迁移逻辑：判定与删除</h2>
+<div class="card ok">
+<h3>结论：是历史阶段的兼容逻辑，已删除</h3>
+<p>判定依据（两条独立证据互相印证）：</p>
+<ol>
+  <li><strong>git 历史</strong>：迁移代码随「全局状态根从 <code>&lt;config_dir&gt;/shirley</code> 收敛到 <code>~/.shirley</code>」那次改版引入。v0.0.1 / v0.0.2 两个 tag 里 <code>global_root</code>、<code>adopt_legacy</code>、<code>fn migrate(</code> 的出现次数都是 0；v0.0.3 起才出现。当前 <code>crates/shirley/Cargo.toml</code> 版本是 <code>0.0.4</code>。也就是说这段逻辑只服务于「从旧布局升上来」的那一次改版。</li>
+  <li><strong>它自己写的用途</strong>：源码注释原文就是「one-time migration … on the first run after the switch we move it over so nothing appears 'lost'」，并配了文件锁、冲突预检、跨文件系统字节比较、以及 <code>--migrate-data</code> 独立入口——典型的「改版过渡期脚手架」。</li>
+</ol>
+<p>副作用也不再有人承担：删除后 <code>AgentFactory::assemble_at</code> 少了 2 次全盘 I/O + 文件锁，<code>bootstrap.rs</code> 的装配链更短，<code>storage.rs</code> 从 <strong>638 行降到 88 行</strong>（<code>git diff --stat</code>：<code>-564</code> 行）。</p>
+</div>
+<table>
+  <tr><th>删除的东西</th><th>原位置</th></tr>
+  <tr><td><code>migrate_legacy_root</code> / <code>merge_legacy_root</code> / <code>migrate_root_from</code> / <code>copy_tree</code></td><td><code>infra/storage.rs</code></td></tr>
+  <tr><td><code>StoragePaths::migrate</code> / <code>migration_target</code> / <code>migrate_all</code> / <code>migrate_chat_namespace</code> / <code>promote_config</code> / <code>fill_missing</code> / <code>same_contents</code> / <code>preflight</code> / <code>merge_move</code> 及 5 个迁移测试</td><td><code>infra/storage.rs</code></td></tr>
+  <tr><td><code>FileSessionCatalog::adopt_legacy</code> 及其测试 <code>catalog_adopts_legacy_single_file</code></td><td><code>domain/session.rs</code></td></tr>
+  <tr><td>启动调用点、装配调用点、测试 <code>global_storage_restores_legacy_sessions_and_project_memory</code>、<code>settings.rs</code> 测试里的迁移调用</td><td><code>lib.rs</code> / <code>bootstrap.rs</code> / <code>infra/settings.rs</code></td></tr>
+  <tr><td>顺带删掉已无调用方的 <code>StoragePaths::sessions()</code>、<code>StoragePaths.workspace</code> 字段、未用 import</td><td><code>infra/storage.rs</code></td></tr>
+</table>
+<p>文档同步改掉（它们是活文档）：<code>docs/storage.md</code>、<code>docs/session.md</code>、<code>docs/cloud-server.md</code>、<code>docs/README.md</code>、<code>Agent.md</code>。现在整个仓库 <code>grep</code> 不到 <code>migrate_legacy_root</code> / <code>adopt_legacy</code> / <code>paths.migrate</code> / <code>storage::migrate</code> 的引用。</p>
+<p class="small">注意：<code>docs/plugin-marketplace.md</code> 里的 "migrate" 是指插件从 route A 迁到 route B 的<em>将来时</em>设想，与本次删的无关；<code>lib.rs</code> 里 <code>remote::start_sync_worker</code> 保留。</p>
+
+<h2>8. 验证与回归</h2>
+<table>
+  <tr><th style="width:250px">检查</th><th>结果</th></tr>
+  <tr><td><code>cargo test --workspace --features server</code></td><td>全绿：<code>Shirley --lib</code> 414 passed / 0 failed / 8 ignored；SDK 122 passed；其余集成测试全通过</td></tr>
+  <tr><td><code>cargo clippy --workspace --all-targets --features server</code></td><td>exit 0，无 error（既有 warning 未增加；本次新增代码里的两处 pedantic 告警已修）</td></tr>
+  <tr><td><code>cargo fmt --all -- --check</code></td><td>通过</td></tr>
+  <tr><td><code>cargo build --workspace --features server</code></td><td>通过</td></tr>
+  <tr><td>前端 <code>npm run build</code></td><td>✓ built in 12.0s</td></tr>
+  <tr><td><code>git diff --stat</code></td><td>15 个文件，+463 / −786（删除以迁移代码为主）</td></tr>
+  <tr><td>基准测试</td><td>5 个 <code>#[ignore]</code> 基准保留在代码内，随时可复跑：<code>bench_catalog_list_cost</code> / <code>bench_latest_name_cost</code> / <code>bench_touch_persist_cost</code> / <code>bench_registry_load_cost</code> / <code>bench_assemble_cost</code></td></tr>
+</table>
+
+<h2>9. 改动文件清单</h2>
+<table>
+  <tr><th>文件</th><th>改动</th></tr>
+  <tr><td><code>crates/shirley/src/domain/session.rs</code></td><td>index v2 + <code>size</code> 字段 + 三路缓存匹配 + <code>summary_from</code> 增量扫描 + <code>SessionCatalog::latest_name()</code>（返回类型为 <code>latest_name</code> 默认实现 + <code>FileSessionCatalog</code> mtime 覆盖）+ 删 <code>adopt_legacy</code> + 基准</td></tr>
+  <tr><td><code>crates/shirley/src/domain/project.rs</code></td><td><code>TOUCH_PERSIST_INTERVAL_MS = 60_000</code> 去抖 + 基准</td></tr>
+  <tr><td><code>crates/shirley/src/infra/storage.rs</code></td><td>删除全部迁移逻辑（638 → 88 行）</td></tr>
+  <tr><td><code>crates/shirley/src/infra/settings.rs</code></td><td>测试里去掉迁移调用</td></tr>
+  <tr><td><code>crates/shirley/src/bootstrap.rs</code></td><td>去掉 <code>migrate</code> / <code>adopt_legacy</code> 调用、删依赖迁移的测试、加 <code>bench_assemble_cost</code></td></tr>
+  <tr><td><code>crates/shirley/src/lib.rs</code></td><td>删 <code>migrate_legacy_root()</code> 调用块</td></tr>
+  <tr><td><code>crates/shirley/src/interface/desktop/shell.rs</code></td><td>启动改 <code>register_default</code>（惰性装配）</td></tr>
+  <tr><td><code>crates/shirley/src/interface/runtime/mod.rs</code></td><td><code>runtime_from_factory</code> 改 <code>latest_name()</code></td></tr>
+  <tr><td><code>crates/shirley/src/interface/desktop/web/src/App.tsx</code></td><td>A / B / C / D + 事件广播接线</td></tr>
+  <tr><td><code>.../web/src/lib/session-events.ts</code></td><td>新增：会话变更事件通道</td></tr>
+  <tr><td><code>.../web/src/components/ai/SessionSidebar.tsx</code></td><td>删轮询 → 事件/聚焦/可见性 + 150 ms 节流</td></tr>
+  <tr><td><code>docs/*.md</code> ×4、<code>Agent.md</code></td><td>同步删除迁移描述</td></tr>
+</table>
+
+<footer>
+  测试口径：debug 测试二进制，单机串行，修复前数据取自 <code>git worktree</code> 的 <code>HEAD</code>（<code>ce6665a</code>），修复后取自当前工作区；同一套基准代码两侧各跑 3 轮取中位数并附区间。<br>
+  本文件与 <code>reports/desktop-startup-session-loading.html</code> 配套阅读。
+</footer>
+
+</main>
+</body>
+</html>

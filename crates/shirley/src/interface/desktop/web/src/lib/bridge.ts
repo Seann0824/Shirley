@@ -12,6 +12,7 @@
 
 import type { AgentEventWire, SessionSnapshot, StateSnapshotWire } from "@/types/wire";
 import { providerBridge, mockProviderBridge, selectionKey, type ProviderBridge } from "@/lib/model-providers";
+import { notifyProjectsChanged } from "@/lib/session-events";
 
 /**
  * An artifact served as **text** rather than as a URL.
@@ -1154,19 +1155,70 @@ async function createHybridBridge(): Promise<AgentBridge> {
   // Cloud is best-effort: when it is not configured / unreachable the app still runs with
   // local only (no source toggle offered). Opening the cloud event stream is what proves
   // the connection is usable.
-  let cloud: AgentBridge | null = null;
-  try {
-    cloud = await createTauriBridge(true);
-  } catch {
-    cloud = null;
-  }
+  //
+  // ...and it must stay **off the critical path**. `agentBridge()` is awaited by every view
+  // before its first data read, and connecting means an authenticated SSE handshake to a
+  // remote host (`agent_remote_start_events` awaits the response headers): measured 2.0-2.7 s
+  // first byte with 1.1-2.0 s TLS on a healthy network, and a 10 s command timeout when the
+  // host is slow or down. Awaiting that here left the sidebar empty ("No projects yet") for
+  // seconds after the window opened. So: resolve now with local only, connect in the
+  // background, cache the cloud project list, and announce (PROJECTS_CHANGED_EVENT) whenever
+  // the cloud source joins or its cached list changes -- `App` then re-reads the merged list.
+  // Held in a mutable box (not a plain `let`): the cloud assignment is commented out below, and
+  // a `let` that is never assigned is narrowed to `null` by the type checker at every use site
+  // (`Property 'listProjects' does not exist on type 'never'`). The box keeps the declared
+  // `AgentBridge | null` shape so the local-only behaviour type-checks unchanged.
+  const cloudRef: { current: AgentBridge | null } = { current: null };
+  const cloudProjects = new Map<boolean, ProjectEntry[]>();
+  const cloudInFlight = new Map<boolean, Promise<ProjectEntry[]>>();
+
+  /** Cached cloud project list for one `archived` flag, refreshed in the background. */
+  const cachedCloudProjects = (archived?: boolean): ProjectEntry[] => {
+    const ready = cloudRef.current;
+    if (!ready) return [];
+    // Cache key: the two real read shapes (`false` / `true`), `undefined` folds into `false`.
+    const key = archived === true;
+    const before = JSON.stringify(cloudProjects.get(key) ?? []);
+    const running = cloudInFlight.get(key);
+    const pending =
+      running ??
+      ready
+        .listProjects(archived)
+        .then((list) => {
+          cloudProjects.set(key, list);
+          return list;
+        })
+        .catch(() => cloudProjects.get(key) ?? [])
+        .finally(() => cloudInFlight.delete(key));
+    if (!running) cloudInFlight.set(key, pending);
+    void pending.then((fresh) => {
+      if (JSON.stringify(fresh) !== before) notifyProjectsChanged();
+    });
+    return cloudProjects.get(key) ?? [];
+  };
+
+  // REMOTE LOADING DISABLED (pending re-decision on the cloud branch): the desktop app no
+  // longer opens the cloud event stream at startup, so `cloud` stays null and every view reads
+  // local only. Uncomment the block below to bring the cloud source back.
+  //
+  // void (async () => {
+  //   try {
+  //     cloudRef.current = await createTauriBridge(true);
+  //   } catch {
+  //     cloudRef.current = null; // unconfigured / unreachable: local-only, unchanged behaviour
+  //     return;
+  //   }
+  //   // The cloud source just became reachable: let the shell pick up its projects/sources.
+  //   notifyProjectsChanged();
+  // })();
 
   /** Resolve a namespaced project id to its delegate bridge + raw id. */
   const route = (project: string): { bridge: AgentBridge; rawId: string; source: DataSource } => {
     const { source, rawId } = splitProject(project);
     if (source === "cloud") {
-      if (!cloud) throw new Error("The cloud runtime is not connected. Configure the cloud endpoint in Settings first.");
-      return { bridge: cloud, rawId, source };
+      const ready = cloudRef.current;
+      if (!ready) throw new Error("The cloud runtime is not connected. Configure the cloud endpoint in Settings first.");
+      return { bridge: ready, rawId, source };
     }
     return { bridge: local, rawId, source };
   };
@@ -1180,10 +1232,10 @@ async function createHybridBridge(): Promise<AgentBridge> {
   return {
     providers: local.providers,
     async listProjects(archived) {
-      const [locals, clouds] = await Promise.all([
-        local.listProjects(archived).catch(() => [] as ProjectEntry[]),
-        cloud ? cloud.listProjects(archived).catch(() => [] as ProjectEntry[]) : Promise.resolve([] as ProjectEntry[]),
-      ]);
+      const locals = await local.listProjects(archived).catch(() => [] as ProjectEntry[]);
+      // Never block the sidebar on the network: merge whatever the cloud gave us last time
+      // (nothing on the very first call) and refresh that cache in the background.
+      const clouds = cachedCloudProjects(archived);
       return [
         ...locals.map((entry) => tagEntry(entry, "local")),
         ...clouds.map((entry) => tagEntry(entry, "cloud")),
@@ -1196,8 +1248,9 @@ async function createHybridBridge(): Promise<AgentBridge> {
     },
     async addProjectByPath(path, name) {
       // Prefer the cloud runtime (the local one uses the native picker).
-      if (cloud) {
-        const entry = await cloud.addProjectByPath(path, name);
+      const ready = cloudRef.current;
+      if (ready) {
+        const entry = await ready.addProjectByPath(path, name);
         return entry ? tagEntry(entry, "cloud") : null;
       }
       const entry = await local.addProjectByPath(path, name);
@@ -1207,7 +1260,7 @@ async function createHybridBridge(): Promise<AgentBridge> {
       return {
         nativeFolderPicker: true,
         configurationScope: "local",
-        sources: cloud ? ["local", "cloud"] : ["local"],
+        sources: cloudRef.current ? ["local", "cloud"] : ["local"],
       };
     },
     async renameProject(project, name) {

@@ -360,9 +360,9 @@ application-layer `Session`, with the persistence path unchanged), the only diff
 treated as an empty log / a no-op. The TUI's "+ New Session" and the desktop's `agent_new_session`
 both go through `create_lazy`, with consistent semantics.
 
-If an old single-file `<root>/.shirley/session.jsonl` is found and the directory is still empty, it is
-first adopted as the `legacy` session (`adopt_legacy`), ensuring no history is lost on upgrade (after
-adoption, a new session is opened as usual).
+The old single-file `<root>/.shirley/session.jsonl` used to be adopted as a `legacy` session on
+first run. That upgrade migration has been removed together with the rest of the legacy state
+migration: session logs now come only from `<state>/sessions/*.jsonl`.
 
 **Decision 5: the picker merges "switch" and "new" into one panel.**
 

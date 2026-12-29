@@ -16,6 +16,7 @@ import { ModelSelector } from "@/components/ai/ModelSelector";
 import { VoiceInputButton } from "@/components/ai/VoiceInputButton";
 import { ComposerAddMenu } from "@/components/ai/ComposerAddMenu";
 import { SessionSidebar } from "@/components/ai/SessionSidebar";
+import { notifySessionsChanged, PROJECTS_CHANGED_EVENT } from "@/lib/session-events";
 import { EditProjectDialog } from "@/components/ai/EditProjectDialog";
 import { LibraryPage } from "@/components/ai/LibraryPage";
 import { NewChatControls } from "@/components/ai/NewChatControls";
@@ -316,6 +317,9 @@ export function App() {
   const [preferredSource, setPreferredSource] = useState<DataSource>("local");
   // Sources the hybrid bridge can reach (cloud is best-effort; may be local-only).
   const [availableSources, setAvailableSources] = useState<DataSource[]>(["local"]);
+  // False until the first `listProjects` round-trip has answered: the sidebar shows a loading
+  // mask instead of claiming "No projects yet" while the list is still on its way.
+  const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [input, setInput] = useState("");
   // Dictation appends to the composer's own text: the editor is a controlled component, so a
   // plain state update lands the transcript where the user can still edit it. Speech is
@@ -446,9 +450,35 @@ export function App() {
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-  // Current subscription handle (unsubscribed when switching away).
-  const subRef = useRef<SessionSubscription | null>(null);
+  // One live subscription **per session** (`project::session`), not a single foreground one: the
+  // backend pump is per session (`agent_subscribe`) and a background session must keep receiving
+  // events. Switching back therefore reuses a live subscription — no re-subscribe, no new
+  // snapshot, no skeleton. Entries are dropped only when the session (or its project) goes away.
+  const subsRef = useRef<Map<string, SessionSubscription>>(new Map());
   const openEpochRef = useRef(0);
+  // Drop the live subscription(s) of a session / project (session deleted, project archived).
+  const releaseSession = (key: string) => {
+    subsRef.current.get(key)?.unsubscribe();
+    subsRef.current.delete(key);
+    readyRef.current.delete(key);
+    bufferRef.current.delete(key);
+    turnRef.current.delete(key);
+    turnStartRef.current.delete(key);
+  };
+  const releaseProject = (project: string) => {
+    for (const key of [...subsRef.current.keys()]) {
+      if (!key.startsWith(`${project}::`)) continue;
+      subsRef.current.get(key)?.unsubscribe();
+      subsRef.current.delete(key);
+      readyRef.current.delete(key);
+      bufferRef.current.delete(key);
+    }
+  };
+  // Release every subscription on unmount (otherwise the backend pumps keep running).
+  useEffect(() => () => {
+    for (const sub of subsRef.current.values()) sub.unsubscribe();
+    subsRef.current.clear();
+  }, []);
   // The assistant turn id currently running for each session (events land on it), keyed by `project::session`.
   const turnRef = useRef<Map<string, string>>(new Map());
   // Start timestamp of this turn for each session (to compute "Worked for Ns"), keyed by `project::session`.
@@ -460,12 +490,18 @@ export function App() {
   const reloadProjects = useCallback(async () => {
     try {
       const bridge = await agentBridge();
+      // The reachable sources can grow after the first read (the cloud source connects in
+      // the background), so they are re-read here rather than only once at startup.
+      setAvailableSources(bridge.capabilities().sources ?? ["local"]);
       const active = await bridge.listProjects(false);
       setProjects(active);
       return active;
     } catch (e) {
       setUiError(e instanceof Error ? e.message : String(e));
       return [] as ProjectEntry[];
+    } finally {
+      // One paint still has to happen, but the empty list must never be read as "no projects".
+      setProjectsLoaded(true);
     }
   }, []);
 
@@ -505,6 +541,8 @@ export function App() {
       const durationMs = startedAt !== undefined ? Math.max(0, Date.now() - startedAt) : undefined;
       turnRef.current.delete(key);
       turnStartRef.current.delete(key);
+      // The turn ended: `turns` / `preview` of this session changed on disk.
+      notifySessionsChanged();
       setViews((prev) => {
         const view = prev[key] ?? emptyView();
         return {
@@ -548,6 +586,7 @@ export function App() {
     if (finishing) {
       turnRef.current.delete(key);
       turnStartRef.current.delete(key);
+      notifySessionsChanged();
     }
     setViews((prev) => {
       const view = prev[key] ?? emptyView();
@@ -596,10 +635,12 @@ export function App() {
       // `silent`: a newly created empty session is known to be empty (lazy session), so
       // no skeleton is needed — it settles into an empty view directly, with no loading
       // flicker when switching Chat/Work.
-      const loading = !silent;
+      // A cached view with content is reused as-is: only a cold open (nothing to show yet) may
+      // render the skeleton, otherwise switching back to an already-loaded session flashes one.
       if (existing && existing.messages.length > 0) {
-        return { ...prev, [key]: { ...existing, loading } };
+        return { ...prev, [key]: { ...existing, loading: false } };
       }
+      const loading = !silent;
       // The pending queue is pure frontend state and is not in the backend snapshot — it
       // must be preserved as-is when rebuilding the view, otherwise switching away and
       // back (or reopening the session) would clear it.
@@ -610,8 +651,14 @@ export function App() {
   // Subscribe to a session: unsubscribe the old one, rebuild the view from the snapshot, then layer on subsequent events.
   const openSession = useCallback(
     async (project: string, session: string, silent = false) => {
-      const epoch = ++openEpochRef.current;
       const key = viewKey(project, session);
+      // Already subscribed and settled: the view is kept live by the existing subscription, so
+      // switching back is a pure foreground change — no round trip, no skeleton flash.
+      if (subsRef.current.has(key) && readyRef.current.has(key)) {
+        setSessionName(session);
+        return;
+      }
+      const epoch = ++openEpochRef.current;
       beginSessionLoad(project, session, silent);
       const bridge = await agentBridge().catch((error) => {
         if (epoch === openEpochRef.current) setViews((prev) => ({
@@ -620,8 +667,9 @@ export function App() {
         throw error;
       });
       if (epoch !== openEpochRef.current) return;
-      subRef.current?.unsubscribe();
-      subRef.current = null;
+      // A stale subscription for this same key (e.g. a failed earlier attempt) is replaced.
+      subsRef.current.get(key)?.unsubscribe();
+      subsRef.current.delete(key);
       readyRef.current.delete(key);
       bufferRef.current.delete(key);
       turnRef.current.delete(key);
@@ -648,7 +696,7 @@ export function App() {
         return;
       }
       if (epoch !== openEpochRef.current) { sub.unsubscribe(); return; }
-      subRef.current = sub;
+      subsRef.current.set(key, sub);
       const { view, lastAssistantId } = viewFromSnapshot(sub.snapshot);
       if (lastAssistantId) turnRef.current.set(key, lastAssistantId);
       if (!sub.snapshot.running) turnStartRef.current.delete(key);
@@ -709,6 +757,14 @@ export function App() {
     return () => window.removeEventListener("shirley-remote-connection", recover);
   }, [activeProject, sessionName, openSession]);
 
+  // The project list is no longer a one-shot startup read: the cloud source joins late and
+  // its cached list is refreshed in the background, both announced by PROJECTS_CHANGED_EVENT.
+  useEffect(() => {
+    const onProjectsChanged = () => void reloadProjects();
+    window.addEventListener(PROJECTS_CHANGED_EVENT, onProjectsChanged);
+    return () => window.removeEventListener(PROJECTS_CHANGED_EVENT, onProjectsChanged);
+  }, [reloadProjects]);
+
   const selectProject = useCallback(
     async (project: string) => {
       try {
@@ -717,16 +773,18 @@ export function App() {
         const epoch = ++openEpochRef.current;
         const bridge = await agentBridge();
         if (epoch !== openEpochRef.current) return;
-        subRef.current?.unsubscribe();
-        subRef.current = null;
-        setSessionName(null);
-        setActiveProject(project);
+        // The previous session keeps its subscription: it stays live in the background.
+        // Resolve the target session **before** swapping the foreground: clearing `sessionName`
+        // first renders one frame with no active view (`emptyView()`), which flashes the welcome
+        // hero before the skeleton. Both setters and `beginSessionLoad` now land in one batch.
         const model = await bridge.modelName(project).catch(() => "");
         if (epoch !== openEpochRef.current) return;
-        setModel(model);
         const name = await bridge.currentSession(project).catch(() => null);
         if (epoch !== openEpochRef.current) return;
+        setModel(model);
+        setActiveProject(project);
         if (name) await openSession(project, name).catch(() => {});
+        else setSessionName(null);
       } catch (e) {
         setUiError(e instanceof Error ? e.message : String(e));
       }
@@ -745,9 +803,12 @@ export function App() {
       const active = await reloadProjects();
       const first = active[0]?.id ?? null;
       if (!first) return;
-      setActiveProject(first);
-      await bridge.modelName(first).then(setModel).catch(() => {});
+      // Resolve model + current session first, then commit project / session / loading state in a
+      // single batch: setting `activeProject` alone would render a frame with an empty view.
+      const model = await bridge.modelName(first).catch(() => "");
       const name = await bridge.currentSession(first).catch(() => null);
+      setModel(model);
+      setActiveProject(first);
       if (name) await openSession(first, name).catch(() => {});
     })();
   }, [reloadProjects, openSession]);
@@ -792,10 +853,10 @@ export function App() {
         setUiError("");
         await (await agentBridge()).archiveProject(project);
         setNavigationHistory((prev) => removeLocations(prev, (entry) => entry.project === project));
+        // The archived project's sessions are gone from the list: drop their subscriptions.
+        releaseProject(project);
         // The archived project is the current one: clear the foreground and switch to the next available project (possibly none).
         if (project === activeProject) {
-          subRef.current?.unsubscribe();
-          subRef.current = null;
           setSessionName(null);
           setActiveProject(null);
           const active = await reloadProjects();
@@ -885,6 +946,8 @@ export function App() {
         const bridge = await agentBridge();
         // No title: the name is auto-generated by the AI after the first message; the user can rename it manually if desired.
         const entry = await bridge.newSession(project, null);
+        // Push instead of poll: the sidebar reloads its list once on this signal.
+        notifySessionsChanged({ project });
         setActiveProject(project);
         // silent: a newly created empty session is known to be empty; skip the skeleton (no loading flicker when switching Chat/Work).
         beginSessionLoad(project, entry.name, true);
@@ -969,6 +1032,7 @@ export function App() {
       try {
         setUiError("");
         await (await agentBridge()).renameSession(project, name, title);
+        notifySessionsChanged({ project });
       } catch (e) {
         setUiError(e instanceof Error ? e.message : String(e));
       }
@@ -982,16 +1046,20 @@ export function App() {
         setUiError("");
         const bridge = await agentBridge();
         await bridge.deleteSession(project, name);
+        notifySessionsChanged({ project });
         setNavigationHistory((prev) => removeLocations(prev, (entry) => entry.project === project && entry.session === name));
+        releaseSession(viewKey(project, name));
+        // The deleted session's cached view would otherwise still resolve for a same-named session.
+        setViews((prev) => {
+          const next = { ...prev };
+          delete next[viewKey(project, name)];
+          return next;
+        });
         // If the deleted one is the foreground session, reopen the backend-selected session (possibly empty).
         if (project === activeProject && name === sessionName) {
           const current = await bridge.currentSession(project).catch(() => null);
           if (current) await openSession(project, current);
-          else {
-            subRef.current?.unsubscribe();
-            subRef.current = null;
-            setSessionName(null);
-          }
+          else setSessionName(null);
         }
       } catch (e) {
         setUiError(e instanceof Error ? e.message : String(e));
@@ -1010,17 +1078,22 @@ export function App() {
         setUiError("");
         const bridge = await agentBridge();
         await bridge.moveSession(project, name, targetProject);
+        // Both projects' lists changed.
+        notifySessionsChanged({ project });
+        notifySessionsChanged({ project: targetProject });
         setNavigationHistory((prev) =>
           removeLocations(prev, (entry) => entry.project === project && entry.session === name),
         );
+        releaseSession(viewKey(project, name));
+        setViews((prev) => {
+          const next = { ...prev };
+          delete next[viewKey(project, name)];
+          return next;
+        });
         if (project === activeProject && name === sessionName) {
           const current = await bridge.currentSession(project).catch(() => null);
           if (current) await openSession(project, current);
-          else {
-            subRef.current?.unsubscribe();
-            subRef.current = null;
-            setSessionName(null);
-          }
+          else setSessionName(null);
         }
       } catch (e) {
         setUiError(e instanceof Error ? e.message : String(e));
@@ -1459,6 +1532,9 @@ export function App() {
   const isNewChat =
     Boolean(activeProject && sessionName) &&
     !view.loading &&
+    // A failed load leaves `messages` empty; treating that as a new chat would silently swap the
+    // error for the welcome screen (the error banner only renders outside the new-chat layout).
+    !view.error &&
     view.messages.length === 0 &&
     !view.busy;
 
@@ -1669,6 +1745,7 @@ export function App() {
         onCurrentTitleChange={updateCurrentTitle}
         onOpenLibrary={() => setLibraryOpen(true)}
         projects={projects}
+        projectsLoading={!projectsLoaded}
         activeProject={activeProject}
         current={sessionName}
         onAddProject={() => void addProject()}
