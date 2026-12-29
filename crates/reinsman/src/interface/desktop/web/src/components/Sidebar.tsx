@@ -17,7 +17,6 @@ import {
   PinOff,
   Plus,
   Trash2,
-  X,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/ui/collapsible";
@@ -25,8 +24,9 @@ import { ContextMenu, ContextMenuItem, ContextMenuSeparator } from "@/ui/context
 import { ScrollArea } from "@/ui/scroll-area";
 import { HoverScrollLabel } from "@/ui/hover-scroll-label";
 import { cn } from "@/ui/utils";
-import { useMobileLayout } from "@/lib/use-mobile-layout";
 import { openSettings } from "@/components/settings/SettingsDialog";
+import { SidebarToggle } from "@/components/ShellControls";
+import { useTrafficLightsInset } from "@/lib/window-chrome";
 import { getThemeMode, resolveTheme, setThemeMode, THEME_CHANGE_EVENT, type ThemeMode } from "@/lib/theme";
 import { projectSource, type ProjectEntry, type SessionEntry } from "@/lib/bridge";
 import { SESSIONS_CHANGED_EVENT } from "@/lib/session-events";
@@ -169,6 +169,43 @@ function writeBool(key: string, value: boolean) {
   }
 }
 
+/** Sidebar width (px) — the drag handle writes it, the toggle restores it when expanding. */
+const SIDEBAR_WIDTH_KEY = "reinsman.desktop.sidebar-width";
+/** Default = the old fixed `w-64` (16rem), so an untouched install looks unchanged. */
+const SIDEBAR_DEFAULT_WIDTH = 256;
+/** Dragged narrower than this and the sidebar collapses instead of shrinking further. */
+const SIDEBAR_MIN_WIDTH = 208;
+/** Hard upper bound; the content column keeps at least `SIDEBAR_RESERVED_CONTENT_PX`. */
+const SIDEBAR_MAX_WIDTH = 420;
+const SIDEBAR_RESERVED_CONTENT_PX = 360;
+/** Arrow-key step on the (focusable) resize handle. */
+const SIDEBAR_KEY_STEP = 16;
+
+/** Clamp to the allowed range, and never beyond what leaves the content column usable. */
+function clampSidebarWidth(width: number): number {
+  const viewportMax = window.innerWidth - SIDEBAR_RESERVED_CONTENT_PX;
+  const max = Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, viewportMax));
+  return Math.min(Math.max(width, SIDEBAR_MIN_WIDTH), max);
+}
+
+function readSidebarWidth(): number {
+  try {
+    const raw = window.localStorage.getItem(SIDEBAR_WIDTH_KEY);
+    const parsed = raw === null ? Number.NaN : Number(raw);
+    return Number.isFinite(parsed) ? clampSidebarWidth(parsed) : SIDEBAR_DEFAULT_WIDTH;
+  } catch {
+    return SIDEBAR_DEFAULT_WIDTH;
+  }
+}
+
+function writeSidebarWidth(width: number) {
+  try {
+    window.localStorage.setItem(SIDEBAR_WIDTH_KEY, String(Math.round(width)));
+  } catch {
+    // Silently degrade when localStorage is unavailable (private mode, etc.): state is valid for this session only.
+  }
+}
+
 /** Small inline marker so cloud-hosted projects / sessions are distinguishable in the merged view. */
 function CloudBadge() {
   return (
@@ -216,12 +253,12 @@ export function Sidebar({
   onDelete,
   onMove,
   collapsed = false,
-  onClose,
   chatProjectIds = [],
   projectsLoading = false,
   onCurrentTitleChange,
   page = "chat",
   onSelectPage,
+  onSetCollapsed,
   className,
 }: {
   /** Active projects (non-archived), most recently opened first. */
@@ -246,7 +283,6 @@ export function Sidebar({
   onMove: (project: string, name: string, targetProject: string) => void;
   /** Collapsed: hidden entirely (width zero), expanded via the top toolbar. */
   collapsed?: boolean;
-  onClose?: () => void;
   /** Pseudo project ids hosting the "no associated project" Chat sessions, one per reachable source
    *  (namespaced: `local::__chat__` / `cloud::__chat__`). */
   chatProjectIds?: string[];
@@ -259,22 +295,46 @@ export function Sidebar({
   /** Switch the content area to another page (global navigation — the sidebar is the only
    *  navigation surface, so every destination lives here). */
   onSelectPage: (page: AppPage) => void;
+  /** Collapse / expand the sidebar — the toggle lives on the sidebar's own drag strip, and a
+   *  drag narrower than `SIDEBAR_MIN_WIDTH` collapses it too. */
+  onSetCollapsed: (collapsed: boolean) => void;
   className?: string;
 }) {
-  const mobile = useMobileLayout();
-  const closeRef = useRef<HTMLButtonElement>(null);
+  const trafficLights = useTrafficLightsInset();
+  // Resizable width (persisted locally, like the collapse flag). `resizing` turns the collapse
+  // transition off so the edge tracks the pointer instead of easing behind it.
+  const [width, setWidth] = useState(() => readSidebarWidth());
+  const [resizing, setResizing] = useState(false);
+  const widthRef = useRef(width);
+  widthRef.current = width;
+  const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
+
+  // A stored width is re-clamped whenever the window shrinks, so the sidebar can never eat the
+  // content column (the clamp in `clampSidebarWidth` depends on the viewport).
   useEffect(() => {
-    if (!mobile || collapsed) return;
-    closeRef.current?.focus({ preventScroll: true });
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !document.querySelector('[role="menu"]')) onClose?.();
-    };
-    window.addEventListener("keydown", escape);
-    return () => {
-      window.removeEventListener("keydown", escape);
-      document.querySelector<HTMLElement>("[data-sidebar-toggle]")?.focus({ preventScroll: true });
-    };
-  }, [mobile, collapsed, onClose]);
+    const onResize = () => setWidth(clampSidebarWidth(widthRef.current));
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  const commitWidth = (next: number) => {
+    const clamped = clampSidebarWidth(next);
+    widthRef.current = clamped;
+    setWidth(clamped);
+    writeSidebarWidth(clamped);
+  };
+
+  const endResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current) return;
+    dragRef.current = null;
+    setResizing(false);
+    document.body.style.removeProperty("user-select");
+    document.body.style.removeProperty("cursor");
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    writeSidebarWidth(widthRef.current);
+  };
   // Session list per project (cached by project id; App does not hold it). All loaded projects share one poll.
   const [sessionsByProject, setSessionsByProject] = useState<Record<string, SessionEntry[]>>({});
   const aliveRef = useRef(true);
@@ -554,8 +614,7 @@ export function Sidebar({
     const actions = (open: (event: React.MouseEvent) => void) => (
       // Absolutely positioned + faded in: while the actions were `hidden`, revealing them
       // on hover shrank the label and re-wrapped the title. The overlay keeps the row
-      // geometry fixed; `data-session-actions` lets the touch media query put it back into
-      // normal flow, where there is no hover to reveal it on demand.
+      // geometry fixed; the actions stay an overlay revealed on hover / focus.
       <div
         data-session-actions
         className="pointer-events-none absolute inset-y-0 right-1.5 flex translate-x-1 items-center gap-0.5 opacity-0 transition-interactive group-hover:pointer-events-auto group-hover:translate-x-0 group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:translate-x-0 group-focus-within:opacity-100"
@@ -631,7 +690,6 @@ export function Sidebar({
                   className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
                   onClick={() => {
                     if (!active) onSelect(project, entry.name);
-                    else if (mobile) onClose?.();
                   }}
                 >
                   <HoverScrollLabel
@@ -666,20 +724,29 @@ export function Sidebar({
       className={cn(
         // `visibility` is transitioned on purpose: it flips discretely, so the panel stays
         // painted until the width collapse finishes, and turns visible immediately on expand.
-        // The sidebar sits on the frame background and carries no border line: its edge against
-        // the chat surface is the main column's own `rounded-tl-2xl` corner plus the frame/canvas
-        // color step, so there is exactly one visual seam on the left of the window.
-        "session-sidebar flex h-full shrink-0 flex-col overflow-hidden bg-frame transition-[width,opacity,visibility] duration-slow ease-product",
-        collapsed ? "pointer-events-none invisible w-0 opacity-0" : "w-64 opacity-100",
+        // The width itself is inline (`width` state) so the drag handle can drive it; the
+        // transition is dropped while resizing, otherwise the edge would ease behind the pointer.
+        // The sidebar sits on the frame background and carries no border line: the page column
+        // has no corner radius either, so the only seam is the frame/canvas color step.
+        "session-sidebar relative flex h-full shrink-0 flex-col overflow-hidden bg-frame",
+        !resizing && "transition-[width,opacity,visibility] duration-slow ease-product",
+        collapsed ? "pointer-events-none invisible opacity-0" : "opacity-100",
         className,
       )}
+      style={{ width: collapsed ? 0 : width }}
     >
-      {/* No brand row on desktop: the sidebar is a plain column of destinations. Mobile keeps
-          a close button (the sidebar is an overlay there and needs its own dismiss control). */}
-      <div className="flex h-11 shrink-0 items-center justify-end px-2 md:hidden">
-        <button ref={closeRef} type="button" aria-label="Close sidebar" className="flex size-11 items-center justify-center rounded-control text-muted transition-interactive hover:bg-selected" onClick={onClose}>
-          <X className="size-5" />
-        </button>
+      {/* Window drag strip: the window has no title bar of its own (`titleBarStyle: "Overlay"`),
+          so this row does both jobs — it reserves the gutter the macOS traffic lights float over
+          (`pl-[88px]`) and it drags the window everywhere else. The collapse toggle is the only
+          control that lives here. */}
+      <div
+        data-tauri-drag-region
+        className={cn(
+          "flex h-12 shrink-0 items-center pr-2 select-none",
+          trafficLights ? "pl-[88px]" : "pl-3",
+        )}
+      >
+        <SidebarToggle collapsed={collapsed} onToggle={() => onSetCollapsed(!collapsed)} />
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col">
       <ScrollArea type="scroll" className="min-h-0 flex-1" viewportClassName="px-2 pt-2 pb-3">
@@ -692,10 +759,7 @@ export function Sidebar({
               "flex h-9 w-full items-center gap-2 rounded-control px-2 text-body-sm transition-interactive hover:bg-selected",
               page === "library" && "bg-selected",
             )}
-            onClick={() => {
-              onSelectPage("library");
-              onClose?.();
-            }}
+            onClick={() => onSelectPage("library")}
           >
             <LibraryBig className="size-4 text-muted" />Library
           </button>
@@ -957,15 +1021,65 @@ export function Sidebar({
       <div className="flex shrink-0 items-center gap-1 px-2 pb-2 pt-1">
         <NavButton
           label="Settings"
-          onClick={() => {
-            openSettings("general");
-            onClose?.();
-          }}
+          onClick={() => openSettings("general")}
         >
           <Settings2 className="size-4" />
         </NavButton>
         <AppearanceButton />
       </div>
+      {/* Resize handle: an invisible strip on the right edge, tinted only while hovered or
+          dragged (no permanent border — the frame/canvas color step is the seam). Pointer capture
+          keeps the drag alive when the pointer leaves the strip; dragging narrower than
+          SIDEBAR_MIN_WIDTH collapses the sidebar instead of shrinking it further. */}
+      {!collapsed && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize sidebar"
+          aria-valuenow={Math.round(width)}
+          aria-valuemin={SIDEBAR_MIN_WIDTH}
+          aria-valuemax={SIDEBAR_MAX_WIDTH}
+          tabIndex={0}
+          data-sidebar-resizer
+          className={cn(
+            "absolute inset-y-0 right-0 z-20 w-2 cursor-col-resize touch-none outline-none",
+            resizing ? "bg-ink/20" : "hover:bg-ink/10 focus-visible:bg-ink/10",
+          )}
+          onPointerDown={(event) => {
+            if (event.button !== 0) return;
+            event.preventDefault();
+            event.currentTarget.setPointerCapture(event.pointerId);
+            dragRef.current = { startX: event.clientX, startWidth: widthRef.current };
+            setResizing(true);
+            // Suppress text selection / keep the resize cursor over the whole window while dragging.
+            document.body.style.userSelect = "none";
+            document.body.style.cursor = "col-resize";
+          }}
+          onPointerMove={(event) => {
+            const drag = dragRef.current;
+            if (!drag) return;
+            const next = drag.startWidth + (event.clientX - drag.startX);
+            if (next < SIDEBAR_MIN_WIDTH) {
+              endResize(event);
+              onSetCollapsed(true);
+              return;
+            }
+            commitWidth(next);
+          }}
+          onPointerUp={endResize}
+          onPointerCancel={endResize}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+            event.preventDefault();
+            const next = widthRef.current + (event.key === "ArrowRight" ? SIDEBAR_KEY_STEP : -SIDEBAR_KEY_STEP);
+            if (next < SIDEBAR_MIN_WIDTH) {
+              onSetCollapsed(true);
+              return;
+            }
+            commitWidth(next);
+          }}
+        />
+      )}
     </aside>
   );
 }

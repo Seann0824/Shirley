@@ -92,7 +92,7 @@ export function AiConversationTranscript({
         viewportClassName="pb-4"
         viewportRef={viewportRef}
       >
-        <MessageScrollerContent className={`px-1 py-6 md:px-3 ${contentClassName ?? ""}`}>
+        <MessageScrollerContent className={`px-3 py-6 ${contentClassName ?? ""}`}>
           {messages.length === 0 && !pendingLabel && emptyContent}
           {messages.map((message, index) => {
             const isAssistant = message.role === "assistant";

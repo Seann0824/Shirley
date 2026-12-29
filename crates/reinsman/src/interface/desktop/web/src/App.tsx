@@ -39,7 +39,6 @@ import {
 import type { AgentEventWire, SessionSnapshot, StateSnapshotWire, TaskViewWire, UsageWire } from "@/types/wire";
 import type { AiSegment, AiToolExecution } from "@/types/ai";
 import { cn } from "@/ui/utils";
-import { MOBILE_LAYOUT_QUERY, useMobileLayout } from "@/lib/use-mobile-layout";
 import { emptyView, viewKey, type AppMode, type PendingTurn, type SessionView } from "@/lib/session-view";
 
 let messageSeq = 0;
@@ -167,10 +166,7 @@ export function App() {
   }, [activeProject, sessionName]);
 
   // Sidebar collapse: user's manual preference (persisted). Auto-collapsed when the window is too narrow; can still be manually expanded afterward.
-  const mobile = useMobileLayout();
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() =>
-    window.matchMedia(MOBILE_LAYOUT_QUERY).matches || readBool(SIDEBAR_STORAGE_KEY, false),
-  );
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => readBool(SIDEBAR_STORAGE_KEY, false));
   // Task ledger panel: **not resident** — the user opens it from the composer toggle.
   // Resets to closed when switching sessions (keyed by `project::session`), so a new
   // session never inherits a stale "open" state.
@@ -191,14 +187,15 @@ export function App() {
   // Source of the foreground context (drives the composer toggle + source badges).
   const activeSource: DataSource = activeProject ? projectSource(activeProject) : preferredSource;
 
-  const closeSidebar = useCallback(() => setSidebarCollapsed(true), []);
+  // Persisted setter (the sidebar toggle and the drag-to-collapse handle both go through it).
+  const setSidebarCollapsedPersisted = useCallback((next: boolean) => {
+    setSidebarCollapsed(next);
+    writeBool(SIDEBAR_STORAGE_KEY, next);
+  }, []);
+
   const toggleSidebar = useCallback(() => {
-    setSidebarCollapsed((prev) => {
-      const next = !prev;
-      if (!mobile) writeBool(SIDEBAR_STORAGE_KEY, next);
-      return next;
-    });
-  }, [mobile]);
+    setSidebarCollapsedPersisted(!sidebarCollapsed);
+  }, [setSidebarCollapsedPersisted, sidebarCollapsed]);
 
   // Auto-collapse when the window cannot fit: folds as soon as a narrow viewport is entered (does not auto-expand, respecting the user's later explicit choice).
   useEffect(() => {
@@ -220,15 +217,6 @@ export function App() {
   // The minimap shows only when the left gutter fits it — otherwise it is hidden outright, never overlapping the chat content.
   const mainRef = useRef<HTMLElement>(null);
   const [minimapFits, setMinimapFits] = useState(false);
-  useEffect(() => {
-    const main = mainRef.current;
-    if (!main) return;
-    main.inert = mobile && !sidebarCollapsed;
-    return () => { main.inert = false; };
-  }, [mobile, sidebarCollapsed]);
-  useEffect(() => {
-    if (mobile) setSidebarCollapsed(true);
-  }, [mobile]);
   useEffect(() => {
     const el = mainRef.current;
     if (!el) return;
@@ -1437,7 +1425,7 @@ export function App() {
             value={input}
             references={references}
             placeholder="Message Reinsman… (@ to reference files, / to invoke a skill)"
-            autoFocus={!mobile}
+            autoFocus
             search={mentionSearch}
             slash={slashSearch}
             onChange={(text, refs) => {
@@ -1464,26 +1452,17 @@ export function App() {
     <>
       <AppLayout
         title={page === "library" ? "Library" : (activeProject && sessionName && sessionTitles[viewKey(activeProject, sessionName)]) || (sessionName ? "New session" : "Reinsman")}
-        projectName={
-          mode === "chat"
-            ? `Chat · ${activeSource === "cloud" ? "Cloud" : "Local"}`
-            : `${projects.find((entry) => entry.id === activeProject)?.name ?? ""}${activeSource === "cloud" ? " · Cloud" : ""}`
-        }
         sidebarCollapsed={sidebarCollapsed}
         onToggleSidebar={toggleSidebar}
-        onNewChat={() => { if (mobile) setSidebarCollapsed(true); activeProject ? void newSession(activeProject) : void addProject(); }}
+        onNewChat={() => { activeProject ? void newSession(activeProject) : void addProject(); }}
         sidebar={
           <>
-            {/* Mobile: the sidebar is an overlay, so a scrim closes it. */}
-            {mobile && !sidebarCollapsed && (
-              <button type="button" className="mobile-sidebar-backdrop" aria-label="Close sidebar" onClick={() => setSidebarCollapsed(true)} />
-            )}
             {/* Kept mounted on every page: the sidebar is the only navigation surface (it is
                 what swaps the content area), so unmounting it would strand the Library page on
                 desktop. */}
             <Sidebar
-              onClose={closeSidebar}
               collapsed={sidebarCollapsed}
+              onSetCollapsed={setSidebarCollapsedPersisted}
               chatProjectIds={availableSources.map((source) => tagProject(source, CHAT_PROJECT_ID))}
               onCurrentTitleChange={updateCurrentTitle}
               page={page}
@@ -1497,12 +1476,10 @@ export function App() {
               onRenameProject={(id, name) => void renameProject(id, name)}
               onArchiveProject={(id) => void archiveProject(id)}
               onSelect={(project, name) => {
-                if (mobile) setSidebarCollapsed(true);
                 setPage("chat");
                 void switchSession(project, name);
               }}
               onNew={(project) => {
-                if (mobile) setSidebarCollapsed(true);
                 setPage("chat");
                 void newSession(project);
               }}

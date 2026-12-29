@@ -97,7 +97,7 @@ export function ChatPage({
           className="min-h-0 flex-1"
           // Radix's viewport has one `display: table` content wrapper (inline style). Turn it
           // into a full-height row so the welcome column keeps centering vertically on md+.
-          viewportClassName="[&>div]:!flex [&>div]:!min-h-full [&>div]:!items-start md:[&>div]:!items-center"
+          viewportClassName="[&>div]:!flex [&>div]:!min-h-full [&>div]:!items-center"
         >
           <div className="mx-auto flex w-full max-w-190 flex-col items-center gap-2">
             {hero}

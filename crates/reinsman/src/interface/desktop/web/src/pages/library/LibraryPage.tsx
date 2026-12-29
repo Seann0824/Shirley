@@ -112,7 +112,7 @@ export function LibraryPage({
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-canvas">
-      <div className="mx-auto flex w-full max-w-[80rem] shrink-0 flex-col gap-5 px-6 pt-8 md:px-10">
+      <div className="mx-auto flex w-full max-w-[80rem] shrink-0 flex-col gap-5 px-10 pt-8">
         {/* No page title and no back button: the sidebar's Library row already says where we
             are and is the way in and out. Only the toolbar — sort · density · search · new. */}
         <header className="flex flex-wrap items-center justify-end gap-x-4 gap-y-3">
@@ -215,7 +215,7 @@ export function LibraryPage({
         </nav>
       </div>
 
-      <ScrollArea className="min-h-0 flex-1" viewportClassName="px-6 pt-6 pb-12 md:px-10 overscroll-contain">
+      <ScrollArea className="min-h-0 flex-1" viewportClassName="px-10 pt-6 pb-12 overscroll-contain">
         <div className="mx-auto w-full max-w-[80rem]">
           {entries === null ? (
             <div className="flex items-center gap-2 py-16 text-body-sm text-muted">
@@ -247,7 +247,7 @@ export function LibraryPage({
                   <h2 className="pb-3 text-body-sm text-muted">Items</h2>
                   {/* Masonry, not a fixed grid: pictures keep their own aspect, so the wall packs
                       tight the way the reference does and nothing is letterboxed. */}
-                  <div className="columns-2 gap-3 sm:columns-3 lg:columns-4 xl:columns-5 2xl:columns-6">
+                  <div className="columns-3 gap-3 lg:columns-4 xl:columns-5 2xl:columns-6">
                     {shown.map((entry) => (
                       <div key={entry.id} className="mb-3 break-inside-avoid">
                         <LibraryTile

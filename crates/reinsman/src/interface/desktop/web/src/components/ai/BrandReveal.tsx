@@ -25,7 +25,7 @@ const HINT_DELAY_MS = REIN_DELAY_MS + 380;
 
 export function BrandReveal() {
   return (
-    <div className="chat-welcome brand-reveal flex flex-col items-center px-4 py-6 text-center sm:py-10">
+    <div className="chat-welcome brand-reveal flex flex-col items-center px-4 py-10 text-center">
       <h1
         aria-label="Reinsman"
         className="font-display text-display leading-none tracking-display text-ink"

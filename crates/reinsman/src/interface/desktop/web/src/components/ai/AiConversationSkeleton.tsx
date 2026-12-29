@@ -17,7 +17,7 @@ export function AiConversationSkeleton({ className }: { className?: string }) {
   const lineWidths = ["78%", "92%", "60%", "84%"];
   return (
     <div
-      className={cn("flex flex-col gap-6 px-1 py-6 md:px-3", className)}
+      className={cn("flex flex-col gap-6 px-3 py-6", className)}
       aria-busy="true"
       aria-label="Loading message history"
     >

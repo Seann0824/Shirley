@@ -37,7 +37,7 @@ export function AggregatedToolErrorCard({
       data-ai-tool="aggregated-error"
       aria-label={`${count} tool executions ran into problems`}
     >
-      <CardHeader className="grid grid-cols-[2rem_minmax(0,1fr)] gap-x-3 gap-y-0 px-4 py-4 md:px-5">
+      <CardHeader className="grid grid-cols-[2rem_minmax(0,1fr)] gap-x-3 gap-y-0 px-5 py-4">
         <span className="flex size-8 items-center justify-center rounded-full bg-subtle text-ink">
           <AlertCircle className="text-danger-ink" aria-hidden="true" />
         </span>
@@ -48,7 +48,7 @@ export function AggregatedToolErrorCard({
           <CardDescription className="mt-1 leading-relaxed">{message}</CardDescription>
         </div>
       </CardHeader>
-      <div className="px-4 pb-3 md:px-5">
+      <div className="px-5 pb-3">
         <Button
           type="button"
           variant="ghost"

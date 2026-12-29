@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>圆角规范审计 · Reinsman 桌面端</title>
+<style>
+  :root{
+    --canvas:#f7f7f5; --surface:#fdfdfc; --inset:#f1f1ee; --ink:#171715;
+    --muted:#676763; --line:rgba(23,23,21,.09); --line-strong:rgba(23,23,21,.16);
+    --accent:#dbe66a; --danger:#b94436; --ok:#2f7d32; --warn:#a06a00;
+    --control:.5rem; --card:.75rem; --sheet:1rem; --pill:9999px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--canvas);color:var(--ink);
+    font:15px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB",sans-serif;
+    -webkit-font-smoothing:antialiased}
+  main{max-width:920px;margin:0 auto;padding:48px 24px 96px}
+  h1{font-size:30px;letter-spacing:-.02em;margin:0 0 6px}
+  h2{font-size:19px;letter-spacing:-.01em;margin:44px 0 10px;padding-top:18px;border-top:1px solid var(--line)}
+  h3{font-size:15px;margin:24px 0 8px}
+  p{margin:10px 0}
+  code{font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,monospace;font-size:.86em;
+    background:var(--inset);padding:1px 5px;border-radius:4px}
+  .sub{color:var(--muted);font-size:13.5px;margin:0 0 28px}
+  .verdict{background:var(--surface);border:1px solid var(--line-strong);border-radius:.75rem;
+    padding:18px 20px;margin:24px 0}
+  .verdict .big{font-size:17px;font-weight:600;margin:0 0 6px}
+  .verdict p{margin:6px 0;font-size:14px}
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:1px;
+    background:var(--line);border:1px solid var(--line);border-radius:.75rem;overflow:hidden;margin:18px 0}
+  .stat{background:var(--surface);padding:14px 16px}
+  .stat .n{font-size:22px;font-weight:600;letter-spacing:-.02em;line-height:1.2}
+  .stat .l{font-size:12px;color:var(--muted);margin-top:2px}
+  table{width:100%;border-collapse:collapse;font-size:13.5px;margin:14px 0}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{font-weight:600;font-size:12.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.03em}
+  td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  td.path{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;color:var(--muted);
+    word-break:break-all}
+  .tag{display:inline-block;font-size:11.5px;font-weight:600;padding:1px 7px;border-radius:9999px;
+    border:1px solid var(--line-strong);white-space:nowrap}
+  .tag.a{background:#eef4d6;border-color:#c9d68a;color:#3d4a10}
+  .tag.b{background:#e8eef8;border-color:#b6c8e4;color:#1d3a6b}
+  .tag.c{background:#f8e2dd;border-color:#e0b3aa;color:#8f3025}
+  .swatch{display:inline-block;width:34px;height:22px;background:var(--inset);border:1px solid var(--line-strong)}
+  .bar{height:9px;border-radius:9999px;background:var(--ink);display:inline-block;vertical-align:middle}
+  ul{margin:10px 0;padding-left:20px} li{margin:5px 0}
+  .note{font-size:13px;color:var(--muted);font-style:normal}
+  .kv{font-size:13.5px}
+  .kv b{font-weight:600}
+  pre{background:var(--inset);border:1px solid var(--line);border-radius:.5rem;padding:12px 14px;
+    overflow-x:auto;font-size:12.5px;line-height:1.5}
+  .ok{color:var(--ok)} .bad{color:var(--danger)} .warn{color:var(--warn)}
+  footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);font-size:12.5px;color:var(--muted)}
+</style>
+</head>
+<body>
+<main>
+
+<h1>圆角规范审计</h1>
+<p class="sub">Reinsman 桌面端前端 · <code>crates/reinsman/src/interface/desktop/web</code> · 统计口径：<code>src/**/*.{tsx,ts,css}</code>（已剔除注释、<code>node_modules</code>、<code>dist</code>）</p>
+
+<div class="verdict">
+  <p class="big">结论：不是一套完整的设计系统 —— 是「一套半 + 一堆例外」，共 3 条并行来源</p>
+  <p><b>你的感觉是对的</b>，而且实际比「两套」更碎：</p>
+  <p>
+    <span class="tag a">A · 语义 token</span> <code>rounded-control / card / overlay / sheet</code> —— 94 处，占 68%，本应是唯一体系<br>
+    <span class="tag b">B · Tailwind 默认档位</span> <code>rounded / rounded-md / -lg / -xl / -2xl / -tl-2xl</code> —— 13 处，占 9%<br>
+    <span class="tag c">C · 任意值 / 裸 CSS</span> <code>rounded-[3px] [4px] [6px] [1.5rem]</code> 与 <code>index.css</code> 里的 <code>border-radius: 0.3rem</code> —— 6 处 + 2 处
+  </p>
+  <p>外加两个「形状类」<code>rounded-full</code>（21 处）与 <code>rounded-none</code>（3 处）在语义体系里根本没有对应 token。</p>
+</div>
+
+<div class="stats">
+  <div class="stat"><div class="n">139</div><div class="l">圆角用法总数</div></div>
+  <div class="stat"><div class="n">9</div><div class="l">实际数值档位</div></div>
+  <div class="stat"><div class="n">6</div><div class="l">声明的 token</div></div>
+  <div class="stat"><div class="n">3</div><div class="l">token 的不同值</div></div>
+  <div class="stat"><div class="n">2</div><div class="l">死 token（0 使用）</div></div>
+  <div class="stat"><div class="n">0</div><div class="l">约束机制（lint / 文档）</div></div>
+</div>
+
+<h2>1 · 体系 A：语义 token（意图正确，但它不完整）</h2>
+<p>定义在 <code>src/styles/tokens.css:80-85</code>（Tailwind 4 <code>@theme</code> 块）：</p>
+
+<table>
+  <thead><tr><th>token</th><th>值</th><th class="num">px</th><th class="num">使用</th><th>状态</th></tr></thead>
+  <tbody>
+    <tr><td><code>--radius-control</code></td><td>0.5rem</td><td class="num">8</td><td class="num">74</td><td class="ok">在用（主力）</td></tr>
+    <tr><td><code>--radius-card</code></td><td>0.75rem</td><td class="num">12</td><td class="num">17</td><td class="ok">在用</td></tr>
+    <tr><td><code>--radius-sheet</code></td><td>1rem</td><td class="num">16</td><td class="num">2</td><td class="ok">在用</td></tr>
+    <tr><td><code>--radius-overlay</code></td><td>0.75rem</td><td class="num">12</td><td class="num">1</td><td class="warn">与 card 同值（撞值）</td></tr>
+    <tr><td><code>--radius-hero</code></td><td>1rem</td><td class="num">16</td><td class="num">0</td><td class="bad">死 token</td></tr>
+    <tr><td><code>--radius-profile</code></td><td>1rem</td><td class="num">16</td><td class="num">0</td><td class="bad">死 token</td></tr>
+  </tbody>
+</table>
+
+<p class="note">观察：6 个 token 只折叠出 <b>3 个不同值</b>（8 / 12 / 16px）。命名是按「角色」（control/card/overlay/sheet/hero/profile）而不是按档位，方向是对的——这正是设计系统该有的样子。但角色里 <code>hero</code> / <code>profile</code> 在本应用里没有任何对应界面，是上一代产品（迁移自 shiwen 的页面）遗留下来的字段。</p>
+
+<h2>2 · 体系 B：Tailwind 默认档位在偷偷生效</h2>
+<p>根因在这里：<code>@theme</code> 里<strong>没有覆盖</strong> Tailwind 内置的 <code>--radius-lg/md/xl/2xl</code>，所以它们和自定义 token <strong>同时存在</strong>。在 <code>node_modules/tailwindcss/theme.css:397-404,508</code> 里它们分别是：</p>
+
+<table>
+  <thead><tr><th>Tailwind 类</th><th>值</th><th class="num">px</th><th class="num">使用</th><th>语义体系里有等值 token 吗？</th></tr></thead>
+  <tbody>
+    <tr><td><code>rounded</code>（无后缀）</td><td>0.25rem</td><td class="num">4</td><td class="num">2</td><td class="bad">没有（最小档是 8px）</td></tr>
+    <tr><td><code>rounded-md</code></td><td>0.375rem</td><td class="num">6</td><td class="num">2</td><td class="bad">没有</td></tr>
+    <tr><td><code>rounded-lg</code></td><td>0.5rem</td><td class="num">8</td><td class="num">5</td><td class="warn">偶然等于 control</td></tr>
+    <tr><td><code>rounded-xl</code></td><td>0.75rem</td><td class="num">12</td><td class="num">2</td><td class="warn">偶然等于 card / overlay</td></tr>
+    <tr><td><code>rounded-2xl</code> / <code>-tl-2xl</code></td><td>1rem</td><td class="num">16</td><td class="num">1 + 1</td><td class="warn">偶然等于 sheet</td></tr>
+  </tbody>
+</table>
+
+<p><b>这是最危险的地方</b>：<code>rounded-lg</code> 和 <code>rounded-control</code> 今天算出同一个像素，纯属数值巧合，<strong>两者之间没有任何引用关系</strong>。哪天把 <code>--radius-control</code> 调成 0.625rem，<code>rounded-lg</code> 那 5 处不会跟着动，界面就会出现 10px 与 8px 混排——而它看起来还「挺像同一套」。</p>
+
+<h3>体系 B 的落点（可核查）</h3>
+<table>
+  <thead><tr><th>类</th><th>行</th></tr></thead>
+  <tbody>
+    <tr><td><code>rounded-tl-2xl</code></td><td class="path">layout/AppLayout.tsx:46（全屏唯一的大圆角接缝，注释 self-declared）</td></tr>
+    <tr><td><code>rounded-2xl</code></td><td class="path">components/ai/AiConversationSkeleton.tsx:26</td></tr>
+    <tr><td><code>rounded-md</code></td><td class="path">components/ai/AiConversationTranscript.tsx:127 · components/ai/MessageCopyButton.tsx:65</td></tr>
+    <tr><td><code>rounded-lg</code></td><td class="path">components/ai/FlightMap.tsx:390, 476, 482 · components/ai/FlightMapRenderer.tsx:23, 36</td></tr>
+    <tr><td><code>rounded-xl</code></td><td class="path">components/ai/FlightMap.tsx:490, 494</td></tr>
+    <tr><td><code>rounded</code></td><td class="path">lib/slash/SkillSlashPopover.tsx:69 · lib/file-mentions/FileMentionPopover.tsx:103</td></tr>
+  </tbody>
+</table>
+
+<p class="note">分布特征很明显：<code>FlightMap</code> / <code>FlightMapRenderer</code> 这一支（7 处）整体跑在 Tailwind 默认档位上，是体系 B 的最大聚集地。</p>
+
+<h2>3 · 体系 C：任意值 + 裸 CSS（尺度装不下真实需求）</h2>
+<table>
+  <thead><tr><th>写法</th><th class="num">px</th><th class="num">使用</th><th>行</th></tr></thead>
+  <tbody>
+    <tr><td><code>rounded-[1.5rem]</code></td><td class="num">24</td><td class="num">1</td><td class="path">ui/field.ts:15（FIELD_SHELL，composer 输入壳）</td></tr>
+    <tr><td><code>rounded-[6px]</code></td><td class="num">6</td><td class="num">2</td><td class="path">App.tsx:773 · components/ai/NewChatControls.tsx:74</td></tr>
+    <tr><td><code>rounded-[4px]</code></td><td class="num">4</td><td class="num">1</td><td class="path">components/Sidebar.tsx:175（徽标）</td></tr>
+    <tr><td><code>rounded-[3px]</code></td><td class="num">3</td><td class="num">2</td><td class="path">lib/file-mentions/FileChips.tsx:73, 191（16px 缩略图）</td></tr>
+  </tbody>
+</table>
+
+<ul>
+  <li><b>最大档不够用</b>：语义体系顶到 16px（sheet），但 composer 输入壳要 24px，只能写任意值。有意思的是 <code>ui/field.ts</code> 的注释亲口写着「both live here so a new input cannot silently invent a third look」——<b>团队已经在防漂移了，只是尺度天花板逼着它漂</b>。</li>
+  <li><b>最小档也不够用</b>：徽标 4px、chips 6px、16px 缩略图 3px，语义体系最小只有 8px，全部落回任意值。</li>
+  <li><b>裸 CSS 2 处</b>：<code>src/styles/index.css:137</code> 滚动条 thumb <code>border-radius: 9999px</code>、<code>index.css:205</code> 行内 code <code>border-radius: 0.3rem</code>（= 4.8px，全仓唯一这个值）。</li>
+</ul>
+
+<h2>4 · 用到的数值档位全景（9 个）</h2>
+<table>
+  <thead><tr><th>px</th><th>来源</th><th class="num">占比</th></tr></thead>
+  <tbody>
+    <tr><td>3</td><td>C · <code>rounded-[3px]</code></td><td class="num">2</td></tr>
+    <tr><td>4</td><td>C + B · <code>rounded-[4px]</code> / <code>rounded</code></td><td class="num">3</td></tr>
+    <tr><td>4.8</td><td>C · 裸 CSS <code>0.3rem</code>（行内 code）</td><td class="num">1</td></tr>
+    <tr><td>6</td><td>C + B · <code>rounded-[6px]</code> / <code>rounded-md</code></td><td class="num">4</td></tr>
+    <tr><td>8</td><td>A + B · <code>control</code> / <code>rounded-lg</code></td><td class="num">79</td></tr>
+    <tr><td>12</td><td>A + B · <code>card</code>·<code>overlay</code> / <code>rounded-xl</code></td><td class="num">20</td></tr>
+    <tr><td>16</td><td>A + B · <code>sheet</code> / <code>rounded-2xl</code>·<code>-tl-2xl</code></td><td class="num">4</td></tr>
+    <tr><td>24</td><td>C · <code>rounded-[1.5rem]</code></td><td class="num">1</td></tr>
+    <tr><td>9999</td><td><code>rounded-full</code> 21 + 裸 CSS thumb 1</td><td class="num">22</td></tr>
+  </tbody>
+</table>
+<p class="note">合计 139（其中 <code>rounded-none</code> 3 处未计入档位）。9 个数值档位里，语义 token 只覆盖了 3 个。</p>
+
+<h2>5 · 判定：它离「完整设计系统」还差什么</h2>
+<table>
+  <thead><tr><th>维度</th><th>现状</th><th>判定</th></tr></thead>
+  <tbody>
+    <tr><td>有命名 token 层</td><td>tokens.css <code>@theme</code> 里 6 个 <code>--radius-*</code></td><td class="ok">有</td></tr>
+    <tr><td>尺度完整（最小/最大档覆盖真实需求）</td><td>只有 8/12/16；真实用到 3 → 24px</td><td class="bad">不完整</td></tr>
+    <tr><td>单一来源</td><td>A/B/C 三条并行，B 是隐式生效</td><td class="bad">不成立</td></tr>
+    <tr><td>无死 token</td><td>hero / profile 零使用</td><td class="bad">有冗余</td></tr>
+    <tr><td>形状类（full）有归属</td><td><code>rounded-full</code> 21 处，无 token</td><td class="warn">缺</td></tr>
+    <tr><td>有约束机制</td><td>package.json 只有 <code>vite build/preview</code> + <code>tsc --noEmit</code>，无 lint / stylelint；<code>docs/*.md</code> 零圆角文档</td><td class="bad">无</td></tr>
+  </tbody>
+</table>
+
+<p>所以准确说法是：<b>方向对了一半</b>。有人认真建了语义 token 层（68% 的用法已经在用），但 (a) 尺度两头都缺档；(b) Tailwind 默认档位没关掉，在暗处生效；(c) 没有 lint 兜底，任意值随手可写；(d) 没有一句成文规范，<code>docs/</code> 里连一个 radius 都没提（我搜到的 5 个 md 命中全是 "blast radius"）。</p>
+
+<h2>6 · 建议（按性价比排序）</h2>
+
+<h3>第 1 步 · 补齐尺度，把任意值收编</h3>
+<pre>@theme {
+  --radius-micro:   0.1875rem; /* 3px  —— 16px 缩略图、极小 chip */
+  --radius-tag:     0.25rem;   /* 4px  —— 徽标 / 行内 code */
+  --radius-chip:    0.375rem;  /* 6px  —— chip / 小按钮 */
+  --radius-control: 0.5rem;    /* 8px  —— 已有，主力 */
+  --radius-card:    0.75rem;   /* 12px —— 已有 */
+  --radius-overlay: 0.75rem;   /* 12px —— 已有（或与 card 合并成一个） */
+  --radius-sheet:   1rem;      /* 16px —— 已有 */
+  --radius-field:   1.5rem;    /* 24px —— 新增：composer 输入壳 */
+  --radius-pill:    9999px;    /* 形状类，给 rounded-full 一个归属 */
+
+  --radius-hero: 0;    /* ← 删掉 */
+  --radius-profile: 0; /* ← 删掉 */
+}</pre>
+<p class="note">这样 9 个数值全部进 token，6 处任意值 + 2 处裸 CSS 都有家可回。</p>
+
+<h3>第 2 步 · 关掉 Tailwind 默认档位（关键）</h3>
+<p>在 <code>@theme</code> 里把内置的 <code>--radius-*</code> 覆盖成 <code>--radius-*: initial</code>，或统一重定义为语义名，让 <code>rounded-lg</code> 这类写法<strong>直接不生成类</strong>。否则它会一直以「和 token 撞值」的方式偷偷活下去，改动 token 时就分裂。</p>
+
+<h3>第 3 步 · 上约束</h3>
+<ul>
+  <li>web 项目加一条 lint（stylelint 的 <code>declaration-property-value-allowed-list</code>，或 ESLint 扫 className 字符串），禁止 <code>rounded-\[</code> 与 <code>rounded-(md|lg|xl|2xl|3xl)</code>。</li>
+  <li>把 <code>docs/</code> 里补一份「圆角规范」小节（哪怕十行）：尺度表 + 「新代码只允许用 token」+ 例外流程。</li>
+  <li>清理 7 处 <code>FlightMap*</code> + 2 处 popover 的 Tailwind 默认档位，这是第 2 步落地时最集中的改动面。</li>
+</ul>
+
+<h2>附 · 复核命令</h2>
+<pre>cd crates/reinsman/src/interface/desktop/web
+
+# 1. 所有圆角类名的使用分布
+grep -rhoE "rounded(-[a-z0-9]+)*" src --include='*.tsx' --include='*.ts' | sort | uniq -c | sort -rn
+
+# 2. 语义 token 定义
+sed -n '80,86p' src/styles/tokens.css
+
+# 3. Tailwind 默认档位的实际值（根因）
+grep -n "radius" node_modules/tailwindcss/theme.css | head -20
+
+# 4. 裸 CSS 圆角
+grep -n "border-radius" src/styles/index.css    # → 137 行 9999px、205 行 0.3rem</pre>
+
+<footer>
+一手证据：仓库内 <code>src/**</code> 计数与 <code>file:line</code>、<code>tokens.css</code>、<code>index.css</code>、<code>package.json</code>、<code>node_modules/tailwindcss/theme.css</code>（v4 内置档位表）、<code>git log</code> 对 <code>tokens.css</code> 的提交记录。<br>
+推断（非直接证据）：<code>hero</code>/<code>profile</code> 两个死 token 大概率随前端从 shiwen 迁移而来——依据是它们在本应用里没有任何对应界面，且 <code>git log</code> 显示它们随「Shirley → Reinsman」重命名提交一并进入，没有单独的引入提交。<br>
+统计口径：<code>src/**/*.{tsx,ts}</code> 已剔除注释；<code>dist/</code> 与 <code>node_modules/</code> 不计入。
+</footer>
+
+</main>
+</body>
+</html>

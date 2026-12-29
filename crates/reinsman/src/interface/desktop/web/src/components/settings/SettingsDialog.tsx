@@ -128,7 +128,6 @@ export function SettingsDialog() {
         <aside className="flex w-60 shrink-0 flex-col border-r border-line bg-surface">
           <div className="flex items-center justify-between px-4 pt-4 pb-2">
             <h2 id={titleId} className="text-body font-medium">Settings</h2>
-            <button type="button" aria-label="Close settings" onClick={close} className="rounded-control p-1.5 text-muted hover:bg-selected hover:text-ink md:hidden"><X className="size-4" /></button>
           </div>
           <div className="px-3 pb-2">
             <div className="flex items-center gap-2 rounded-control border border-line bg-canvas px-2.5 py-1.5">
@@ -177,7 +176,7 @@ export function SettingsDialog() {
           <div className="flex h-12 shrink-0 items-center justify-end px-4">
             <Button size="icon-sm" variant="ghost" aria-label="Close settings" onClick={close}><X className="size-4" /></Button>
           </div>
-          <ScrollArea className="min-h-0 flex-1" viewportClassName="px-6 pb-12 md:px-12 overscroll-contain">
+          <ScrollArea className="min-h-0 flex-1" viewportClassName="px-12 pb-12 overscroll-contain">
             <div className="mx-auto w-full max-w-2xl">
               <h1 className="text-title-sm font-medium text-ink">{active.label}</h1>
               <div className="mt-2">

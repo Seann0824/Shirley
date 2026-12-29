@@ -501,33 +501,29 @@ Deleted along with it: `HeaderTabs.tsx` (tab strip), `WorkspaceTabs.tsx` (conten
 project remain in the sidebar, settings and the theme toggle in the sidebar's navigation footer.
 
 **Left column (one panel, no second rail)**: the separate `w-14` icon rail is gone. The frame is
-now just the title bar plus the sidebar (both `bg-frame`, a neutral gray `#ececee` light /
-`#1c1c1e` dark); the chat surface to the sidebar's right is the only rounded panel
-(`md:rounded-tl-2xl` on the main column), so the single visual seam on the left of the window is
-that inner corner plus the frame/canvas color step — no `border-r` line anywhere. Consequences: the
-header's left area width is `w-64` (it tracks the sidebar only), the Library page keeps the sidebar
-mounted on desktop (the sidebar is the only navigation surface), and the content area widened by
-the removed rail's 56px.
+now just the sidebar (`bg-frame`, a neutral gray `#ececee` light / `#1c1c1e` dark); the chat
+surface to the sidebar's right is `bg-canvas` with **no corner radius and no border line**, so the
+only visual seam on the left of the window is the frame/canvas color step. Consequences: the
+Library page keeps the sidebar mounted on desktop (the sidebar is the only navigation surface), and
+the content area widened by the removed rail's 56px.
 
-**Sidebar contents (second pass, product simplification)**: no brand row on desktop (mobile keeps
-its `md:hidden` close button), no Home destination, and **no "Recent" aggregation** (sessions live
+**Sidebar contents (second pass, product simplification)**: no brand row (the mobile-only close row
+is gone with the mobile layout), no Home destination, and **no "Recent" aggregation** (sessions live
 under their project and Pinned, so a session is never listed twice — `COLLAPSED_RECENT_KEY` and the
 aggregation are deleted). The list starts with a **Library row above "New session"** (full-width
 row button, highlighted while the page is `"library"` via the `page` prop), then the collapsible
 Pinned / Projects groups. The bottom row keeps only **Settings + appearance** as two compact
 `NavButton` icons — it is not a full-width navigation bar any more.
 
-**Layout container + pages (third pass, no navigation history)**: the header's **Back / Forward
-pair is gone**, and with it the whole history mechanism (`SessionLocation` / `NavigationHistory`,
+**Layout container + pages (third pass, no navigation history)**: the **Back / Forward pair is
+gone**, and with it the whole history mechanism (`SessionLocation` / `NavigationHistory`,
 `removeLocations`, `navigateHistory`, the sync-into-history effect and its three
 `setNavigationHistory` callers) — the content area swaps pages in place, so a history cursor could
-only ever point at the session just left. The divider tick at the right end of the header's left
-area is gone too (the frame/canvas color step is the only seam). The component tree is now split by
-function:
+only ever point at the session just left. The component tree is now split by function:
 
 | File | Role |
 | --- | --- |
-| `layout/AppLayout.tsx` | layout container: frame (title bar) + the permanent sidebar + the **swappable page column** (`md:rounded-tl-2xl bg-canvas`); exports the `AppPage` union (`"chat" \| "library"`) |
+| `layout/AppLayout.tsx` | layout container: the permanent sidebar + the **swappable page column** (`bg-canvas`, no radius, `min-w-0 flex-1`) side by side, no bar above them; exports the `AppPage` union (`"chat" \| "library"`) |
 | `components/Sidebar.tsx` | the global sidebar (renamed from `components/ai/SessionSidebar.tsx`): every destination lives here, and it drives the page switch via `page` / `onSelectPage` |
 | `pages/chat/ChatPage.tsx` | the conversation page (transcript column, bottom stack, minimap) |
 | `pages/library/LibraryPage.tsx` | the library page |
@@ -539,6 +535,71 @@ function:
 no deep links to protect. The Library page lost its in-page **"Library" title and back button**:
 the sidebar's Library row already names the page and is the way in and out (picking an entry hands
 it to the composer and swaps back to chat).
+
+**No top bar (fifth pass, left/right layout)**: the persistent 48px `header` above the two columns
+is gone — the shell is now a plain row (`sidebar | page column`, both `h-dvh`). What the header
+carried was re-homed rather than dropped:
+
+- **Window drag + macOS traffic lights**: the `data-tauri-drag-region` strip is now the sidebar's own
+  top row (`components/Sidebar.tsx`, `h-12`, `pl-[88px]` on mac desktop windowed / `pl-3` otherwise),
+  and the traffic-light gutter detection moved into a shared hook `lib/window-chrome.ts`
+  (`useTrafficLightsInset`, still fullscreen-aware). The sidebar column drags the window; the page
+  column does not need to.
+- **Collapse toggle**: `components/ShellControls.tsx` (`ShellIconButton` + `SidebarToggle`) is the
+  single place the shell's icon buttons are defined; the toggle sits on the sidebar's drag strip.
+  While the sidebar is collapsed its strip is gone, so `AppLayout` overlays an `absolute` `h-12`
+  drag strip at the top-left of the page column carrying the expand toggle + New session. It
+  floats instead of taking a row, so the page keeps its full height.
+- **Session name / project name**: no longer rendered anywhere — `document.title` (the OS window
+  title, set by `DesktopChrome` from the `title` prop) is the only carrier left, and the sidebar
+  already shows the active session and its project. `projectName` was removed from `AppLayout` and
+  the `App.tsx` call site.
+- **`DesktopChrome` shrank to the window shell**: `app-shell` is a plain row (`flex h-dvh bg-frame`)
+  holding `{children}` + `SettingsDialog`; it keeps only the `document.title` sync. `.app-header` /
+  `.app-header-navigation` / `.app-content` class names are gone (they had no CSS rules left after
+  the mobile cleanup).
+
+**Flat seam + resizable sidebar (sixth pass)**: the page column lost its `rounded-tl-2xl` corner —
+the row is now two flat columns and the frame/canvas color step is the only seam (Sean dislikes
+extra frames/dividers). The sidebar became **resizable** instead of a fixed `w-64`:
+
+- Width is local state in `components/Sidebar.tsx` (`width`), persisted at
+  `reinsman.desktop.sidebar-width`, with `SIDEBAR_DEFAULT_WIDTH = 256` (the old `w-64`),
+  `SIDEBAR_MIN_WIDTH = 208`, `SIDEBAR_MAX_WIDTH = 420`. `clampSidebarWidth` also caps against the
+  viewport so the content column keeps at least 360px.
+- The handle is an invisible `w-2` strip on the sidebar's right edge (`role="separator"`,
+  `cursor-col-resize`, tinted only on hover/drag — no permanent border). It drives the width via
+  pointer events + pointer capture; `resizing` drops the `transition-[width,…]` so the edge tracks
+  the pointer, and `user-select: none` / `col-resize` are set on `<body>` for the duration.
+- **Narrower than the minimum → collapse**: dragging below `SIDEBAR_MIN_WIDTH` (or `ArrowLeft` past
+  it on the focused handle) ends the drag and calls `onSetCollapsed(true)` rather than shrinking
+  further; the toggle restores the remembered width. The handle is focusable and `ArrowLeft` /
+  `ArrowRight` step by 16px.
+- `Sidebar` now takes `onSetCollapsed(next)` instead of `onToggleSidebar`; `App.tsx` gained
+  `setSidebarCollapsedPersisted` (written to `reinsman.desktop.sidebar-collapsed`) and derives
+  `toggleSidebar` from it. The collapsed-state drag strip in `AppLayout` is unchanged.
+
+**Mobile compatibility removed (fourth pass)**: the frontend is desktop-only now — no phone/tablet
+layout, no PWA install path, no touch-specific CSS. Deleted: `lib/use-mobile-layout.ts`
+(`MOBILE_LAYOUT_QUERY` / `useMobileLayout`), `lib/pwa.ts` (service-worker registration) together with
+`public/sw.js` and `public/manifest.webmanifest`, the mobile meta in `index.html`
+(`viewport-fit=cover` / `interactive-widget=resizes-content`, `apple-mobile-web-app-*`,
+`mobile-web-app-capable`, the `manifest` link, `theme-color`, `apple-touch-icon`), the two mobile
+`@media` blocks in `styles/index.css` (`max-width: 767px` overlay sidebar + safe-area padding, and
+`(hover: none) and (pointer: coarse)` permanent disclosure of hover-only rows), and the
+`--animate-sheet-in` token with its `sheet-in` keyframes in `styles/tokens.css` (only the phone
+drawer used it; `--animate-overlay-in` stays for the Library page overlay). The JS branches went
+with them: `App.tsx` lost every `mobile` check (`sidebarCollapsed` reads the stored preference only,
+the toggle always persists, the `main.inert` drawer focus trap and the "collapse when the phone
+layout appears" effect are gone, and so is the `mobile-sidebar-backdrop` scrim), `DesktopChrome.tsx`
+lost the `visualViewport` → `--app-height` sync and the "on a phone the toggle must stay reachable"
+reasoning, and `Sidebar.tsx` lost its `onClose` prop, the drawer `Escape` / focus effect and the
+`md:hidden` close row. The `sm:` / `md:` Tailwind steps were flattened to their values
+(`px-10` / `px-12`, `columns-3`, `grid-cols-2`, `py-10`, …) — the only responsive
+prefixes left are `lg:` / `xl:` / `2xl:`, i.e. **wide-window adaptation**, not narrow-window
+fallbacks. Kept deliberately: `SIDEBAR_AUTO_COLLAPSE_PX = 900` (a narrow *desktop* window still
+folds the sidebar once and the user can expand it back), `dvh` units, `overscroll-contain`, the
+40/44px control sizes, `touch-none` on the map panes, and `@media (prefers-reduced-motion: reduce)`.
 
 If an in-app browser is wanted again, the design notes kept in git history (this section before the
 removal) describe the child-webview-per-tab approach and its ACL boundary.

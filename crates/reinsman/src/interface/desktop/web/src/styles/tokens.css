@@ -132,8 +132,6 @@
   --animate-row-in: row-in var(--duration-base) var(--ease-product);
   /* An inline editor replacing static text (rename). */
   --animate-field-in: field-in var(--duration-quick) var(--ease-product);
-  /* A panel sliding in from the left edge (mobile drawer). */
-  --animate-sheet-in: sheet-in var(--duration-slow) var(--ease-product);
 
   @keyframes pulse-soft {
     50% {
@@ -248,17 +246,6 @@
       scale: 1;
     }
   }
-  @keyframes sheet-in {
-    from {
-      opacity: 0.4;
-      translate: -16px 0;
-    }
-    to {
-      opacity: 1;
-      translate: 0 0;
-    }
-  }
-
   /* Empty-chat brand reveal (BrandReveal): the wordmark rises in letter by letter, a rein
      line draws under it and settles on its knot, then the hint fades in. This is a one-off
      entrance rather than an interaction response, so its timing is deliberately slower than

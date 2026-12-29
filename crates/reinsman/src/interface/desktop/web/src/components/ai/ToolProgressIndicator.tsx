@@ -24,7 +24,7 @@ export function ToolProgressIndicator({
       <span>
         {running ? "Calling tools" : "Tool calls"} · {total} called
       </span>
-      {highCount && <span className="hidden sm:inline">· Many calls, this may take longer...</span>}
+      {highCount && <span className="inline">· Many calls, this may take longer...</span>}
     </div>
   );
 }
