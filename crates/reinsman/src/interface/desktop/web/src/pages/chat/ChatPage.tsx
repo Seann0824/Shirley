@@ -89,9 +89,9 @@ export function ChatPage({
       {/* Session name bar. The window has no OS title bar, so the only grab surface used to be the
           sidebar's top strip — this gives the conversation column its own, and keeps the session
           name visible where the eye already is. No border: it is a drag surface, not a chrome band.
-          The column is `h-12` to match that strip. While the sidebar is collapsed the shell's two
-          floating buttons (AppLayout) own this row, so the name steps aside instead of colliding
-          with them — the whole row stays a drag region either way. */}
+          The column is `h-12` to match that strip. While the sidebar is collapsed the shell's
+          floating row (AppLayout) owns this row and carries the name itself next to the two
+          buttons, so the name does not disappear — the whole row stays a drag region either way. */}
       <header data-tauri-drag-region className="flex h-12 shrink-0 items-center select-none">
         {!sidebarCollapsed && (
           <div data-tauri-drag-region className="mx-auto flex w-full max-w-190 items-center px-6">

@@ -777,7 +777,7 @@ export function Sidebar({
         {pinnedEntries.length > 0 && (
           <section className="mb-3">
             <div className="flex h-7 items-center px-2">
-              <span className="min-w-0 truncate text-label font-normal text-muted">Pinned</span>
+              <span className="min-w-0 truncate text-[0.875rem] font-normal text-muted">Pinned</span>
             </div>
             <div role="listbox" aria-label="Pinned sessions" className="flex flex-col gap-0.5">
               {pinnedEntries.map(({ project, entry }) =>
@@ -806,7 +806,7 @@ export function Sidebar({
             >
               <div className="group flex h-7 items-center gap-1 px-2">
                 <CollapsibleTrigger className="flex min-w-0 flex-1 items-center gap-1 text-left">
-                  <span className="min-w-0 truncate text-label font-normal text-muted transition-interactive group-hover:text-ink">
+                  <span className="min-w-0 truncate text-[0.875rem] font-normal text-muted transition-interactive group-hover:text-ink">
                     Projects
                   </span>
                   {/* One chevron rotated by state: swapping two icons pops, a rotation reads

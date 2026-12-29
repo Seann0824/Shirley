@@ -47,8 +47,10 @@ export function AppLayout({
         {children}
         {/* With the sidebar collapsed its drag strip is gone, so the top-left of the page column
             takes over: it drags the window and carries the two controls that would otherwise
-            live in the sidebar (expand + New session). It floats over the page instead of
-            taking a row from it, so the page keeps its full height. */}
+            live in the sidebar (expand + New session) **and the session name** — the page's own
+            name bar steps aside while collapsed so the row would otherwise lose the one label
+            that says which conversation is open. It floats over the page instead of taking a
+            row from it, so the page keeps its full height. */}
         {sidebarCollapsed && (
           <div
             className={cn(
@@ -61,6 +63,9 @@ export function AppLayout({
             <ShellIconButton label="New session" onClick={onNewChat}>
               <SquarePen className="size-4" />
             </ShellIconButton>
+            <span data-tauri-drag-region className="min-w-0 truncate pl-2 text-body-sm text-muted">
+              {title}
+            </span>
           </div>
         )}
       </div>
