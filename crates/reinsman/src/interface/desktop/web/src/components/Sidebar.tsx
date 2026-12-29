@@ -10,9 +10,7 @@ import {
   SquarePen,
   Pencil,
   Pin,
-  Moon,
   Settings2,
-  Sun,
   PinOff,
   Plus,
   Trash2,
@@ -26,12 +24,11 @@ import { cn } from "@/ui/utils";
 import { openSettings } from "@/components/settings/SettingsDialog";
 import { SidebarToggle } from "@/components/ShellControls";
 import { useTrafficLightsInset } from "@/lib/window-chrome";
-import { getThemeMode, resolveTheme, setThemeMode, THEME_CHANGE_EVENT, type ThemeMode } from "@/lib/theme";
 import type { ProjectEntry, SessionEntry } from "@/lib/bridge";
 import { SESSIONS_CHANGED_EVENT } from "@/lib/session-events";
 
 /**
- * One compact icon button of the sidebar's bottom row (Settings / appearance). The other
+ * One compact icon button of the sidebar's bottom row (Settings). The other
  * destinations are rows in the list itself.
  */
 function NavButton({
@@ -63,28 +60,6 @@ function NavButton({
 }
 
 /**
- * Appearance toggle. Reads the shared theme module the settings dialog writes, so switching
- * here and switching there can never disagree.
- */
-function AppearanceButton() {
-  const [mode, setMode] = useState<ThemeMode>(() => getThemeMode());
-  useEffect(() => {
-    const sync = () => setMode(getThemeMode());
-    window.addEventListener(THEME_CHANGE_EVENT, sync);
-    return () => window.removeEventListener(THEME_CHANGE_EVENT, sync);
-  }, []);
-  const dark = resolveTheme(mode) === "dark";
-  return (
-    <NavButton
-      label={dark ? "Switch to light appearance" : "Switch to dark appearance"}
-      onClick={() => setThemeMode(dark ? "light" : "dark")}
-    >
-      {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
-    </NavButton>
-  );
-}
-
-/**
  * Left sidebar: multi-project + session navigation.
  *
  * Structure (top to bottom):
@@ -95,7 +70,7 @@ function AppearanceButton() {
  *    Projects list so they appear exactly once.
  * 4. **Projects**: associated workspace directories — **each project is a collapsible
  *    group**, expanding to its sessions.
- * 5. **Bottom row**: Settings / appearance — two compact icon buttons (not a full-width
+ * 5. **Bottom row**: Settings — one compact icon button (not a full-width
  *    navigation bar). There is no Home destination and no separate icon rail; this sidebar is
  *    the only left column.
  *
@@ -999,8 +974,8 @@ export function Sidebar({
         </div>
       )}
       </div>
-      {/* Bottom row: Settings and the appearance toggle — two compact icon buttons, not a
-          full-width navigation bar. */}
+      {/* Bottom row: Settings — one compact icon button, not a full-width navigation
+          bar. The app is dark-only, so there is no appearance toggle. */}
       <div className="flex shrink-0 items-center gap-1 px-2 pb-2 pt-1">
         <NavButton
           label="Settings"
@@ -1008,7 +983,6 @@ export function Sidebar({
         >
           <Settings2 className="size-4" />
         </NavButton>
-        <AppearanceButton />
       </div>
     </aside>
     {/* Resize handle: an invisible strip filling the sidebar's last 8px, plus a short vertical

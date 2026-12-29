@@ -63,7 +63,7 @@ export function AppLayout({
             <ShellIconButton label="New session" onClick={onNewChat}>
               <SquarePen className="size-4" />
             </ShellIconButton>
-            <span data-tauri-drag-region className="min-w-0 truncate pl-2 text-body-sm text-muted">
+            <span data-tauri-drag-region className="min-w-0 truncate pl-2 text-body-sm text-ink">
               {title}
             </span>
           </div>

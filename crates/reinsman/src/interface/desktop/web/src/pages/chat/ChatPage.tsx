@@ -95,7 +95,7 @@ export function ChatPage({
       <header data-tauri-drag-region className="flex h-12 shrink-0 items-center select-none">
         {!sidebarCollapsed && (
           <div data-tauri-drag-region className="mx-auto flex w-full max-w-190 items-center px-6">
-            <span data-tauri-drag-region className="min-w-0 truncate text-body-sm text-muted">
+            <span data-tauri-drag-region className="min-w-0 truncate text-body-sm text-ink">
               {sessionTitle}
             </span>
           </div>

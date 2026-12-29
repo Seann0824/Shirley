@@ -28,43 +28,42 @@
   --leading-card: 1.28;
   --leading-detail: 1.16;
 
-  --color-canvas: #f7f7f6;
-  --color-surface: #fdfdfc;
-  --color-inset: #f1f1f0;
-  --color-quiet: rgb(23 23 21 / 4%);
-  --color-selected: rgb(23 23 21 / 7%);
-  --color-overlay: #fdfdfc;
+  --color-canvas: #131312;
+  --color-surface: #191918;
+  --color-inset: #20201e;
+  --color-quiet: rgb(241 241 237 / 5%);
+  --color-selected: rgb(241 241 237 / 9%);
+  --color-overlay: #222220;
   --color-panel: var(--color-overlay);
-  --color-ink: #171715;
+  --color-ink: #f1f1ed;
   /* streamdown draws code blocks / table containers as bg-sidebar with border-sidebar.
      Reinsman's original tokens lacked this entry; without it those classes resolve to
      nothing -> the containers had no background and no border. */
-  --color-sidebar: #f1f1f0;
+  --color-sidebar: #20201e;
   /* Dedicated background for the outermost frame (top title bar + left sidebar): a step below
      canvas so the frame and the content area stay distinguishable at a glance, decoupled from
-     --color-sidebar (used by markdown code blocks). It sits on the *same* warm-neutral hue axis
-     as canvas (L* -2.4, dE ~2.4) instead of the old cool #ececee: a cold gray next to a warm
-     canvas made the content read yellow and the frame read dirty in light mode. */
-  --color-frame: #f0f0ef;
-  --color-muted: #676763;
-  --color-line: rgb(23 23 21 / 9%);
-  --color-line-strong: rgb(23 23 21 / 16%);
+     --color-sidebar (used by markdown code blocks). Dark mode is the only mode (see the top of
+     this file): the frame is a neutral step above canvas, not a hue shift. */
+  --color-frame: #1c1c1e;
+  --color-muted: #aaa9a2;
+  --color-line: rgb(241 241 237 / 10%);
+  --color-line-strong: rgb(241 241 237 / 18%);
   /* The focus / active edge. A focused field drops its hairline border to transparent and
      draws this as a 2px box-shadow ring instead (Tailwind's ring-* compiles to box-shadow,
      so it composes with shadow-snapshot rather than replacing it). Never keep both a border
      and a ring on the same state — that is two outlines around one control. */
   --color-line-focus: rgb(23 23 21 / 25%);
-  --color-accent: #dbe66a;
-  --color-link: #2563eb;
-  --color-danger: #b94436;
-  --color-danger-soft: #f8e2dd;
-  --color-danger-ink: #8f3025;
-  --color-detail: #1c1c1c;
-  --color-dark: #20201e;
+  --color-accent: #cbd65c;
+  --color-link: #60a5fa;
+  --color-danger: #e07365;
+  --color-danger-soft: #422824;
+  --color-danger-ink: #f2a397;
+  --color-detail: #0f0f0e;
+  --color-dark: #0f0f0e;
   --color-subtle: var(--color-selected);
   --color-subtle-alt: var(--color-inset);
-  --color-shimmer: #eaeae9;
-  --color-shimmer-light: #f3f3f0;
+  --color-shimmer: #292927;
+  --color-shimmer-light: #31312e;
 
   --color-background: var(--color-canvas);
   --color-foreground: var(--color-ink);
@@ -128,12 +127,12 @@
   --padding-traffic-inset: 88px; /* macOS traffic lights — titlebar lead */
   --padding-rail-indent: 1.625rem; /* 26px — row text under a sidebar icon */
 
-  --shadow-nav: 0 1px 2px rgb(0 0 0 / 4%), 0 10px 30px rgb(0 0 0 / 6%);
-  --shadow-sheet: 0 18px 50px rgb(0 0 0 / 14%);
-  --shadow-overlay: 0 12px 36px rgb(0 0 0 / 10%), 0 2px 8px rgb(0 0 0 / 5%);
-  --shadow-card: 0 1px 2px rgb(0 0 0 / 3%);
-  --shadow-detail: 0 4px 36px rgb(0 0 0 / 24%);
-  --shadow-snapshot: 0 6px 24px rgb(0 0 0 / 7%);
+  --shadow-nav: 0 1px 2px rgb(0 0 0 / 30%), 0 12px 32px rgb(0 0 0 / 22%);
+  --shadow-sheet: 0 18px 50px rgb(0 0 0 / 42%);
+  --shadow-overlay: 0 12px 36px rgb(0 0 0 / 38%), 0 2px 8px rgb(0 0 0 / 28%);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 18%);
+  --shadow-detail: 0 4px 36px rgb(0 0 0 / 46%);
+  --shadow-snapshot: 0 6px 24px rgb(0 0 0 / 24%);
 
   /* ------------------------------------------------------------------ */
   /* Motion scale. Component code picks a **role**, never a millisecond value, so
@@ -328,36 +327,3 @@
   }
 }
 
-:root[data-theme="dark"] {
-  --color-canvas: #131312;
-  --color-surface: #191918;
-  --color-inset: #20201e;
-  --color-quiet: rgb(241 241 237 / 5%);
-  --color-selected: rgb(241 241 237 / 9%);
-  --color-overlay: #222220;
-  --color-panel: var(--color-overlay);
-  --color-ink: #f1f1ed;
-  --color-sidebar: #20201e;
-  --color-frame: #1c1c1e;
-  --color-muted: #aaa9a2;
-  --color-line: rgb(241 241 237 / 10%);
-  --color-line-strong: rgb(241 241 237 / 18%);
-  --color-accent: #cbd65c;
-  --color-link: #60a5fa;
-  --color-danger: #e07365;
-  --color-danger-soft: #422824;
-  --color-danger-ink: #f2a397;
-  --color-detail: #0f0f0e;
-  --color-dark: #0f0f0e;
-  --color-subtle: var(--color-selected);
-  --color-subtle-alt: var(--color-inset);
-  --color-shimmer: #292927;
-  --color-shimmer-light: #31312e;
-
-  --shadow-nav: 0 1px 2px rgb(0 0 0 / 30%), 0 12px 32px rgb(0 0 0 / 22%);
-  --shadow-sheet: 0 18px 50px rgb(0 0 0 / 42%);
-  --shadow-overlay: 0 12px 36px rgb(0 0 0 / 38%), 0 2px 8px rgb(0 0 0 / 28%);
-  --shadow-card: 0 1px 2px rgb(0 0 0 / 18%);
-  --shadow-detail: 0 4px 36px rgb(0 0 0 / 46%);
-  --shadow-snapshot: 0 6px 24px rgb(0 0 0 / 24%);
-}
