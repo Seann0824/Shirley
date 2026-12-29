@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 import { Cloud, Info, Search, Settings2, Sparkles, X } from "lucide-react";
 import { cn } from "@/ui/utils";
 import { Button } from "@/ui/button";
+import { ScrollArea } from "@/ui/scroll-area";
 import { SettingsRow, SettingsSection, SettingsSelect } from "@/components/settings/controls";
 import { ProviderSettingsPanel } from "@/components/settings/ProviderSettingsPanel";
 import { ConnectionSettingsPanel } from "@/components/settings/ConnectionSettingsPanel";
@@ -141,7 +142,12 @@ export function SettingsDialog() {
               />
             </div>
           </div>
-          <nav aria-label="Settings navigation" className="min-h-0 flex-1 overflow-auto px-2 pb-4">
+          <ScrollArea
+            role="navigation"
+            aria-label="Settings navigation"
+            className="min-h-0 flex-1"
+            viewportClassName="px-2 pb-4 overscroll-contain"
+          >
             {groups.length === 0 && <p className="px-3 py-4 text-caption text-muted">No matching settings.</p>}
             {groups.map(([group, items]) => (
               <div key={group} className="mt-3">
@@ -163,7 +169,7 @@ export function SettingsDialog() {
                 ))}
               </div>
             ))}
-          </nav>
+          </ScrollArea>
         </aside>
 
         {/* Right content: fixed reading width, page title + sections. */}
@@ -171,7 +177,7 @@ export function SettingsDialog() {
           <div className="flex h-12 shrink-0 items-center justify-end px-4">
             <Button size="icon-sm" variant="ghost" aria-label="Close settings" onClick={close}><X className="size-4" /></Button>
           </div>
-          <div className="min-h-0 flex-1 overflow-auto px-6 pb-12 md:px-12">
+          <ScrollArea className="min-h-0 flex-1" viewportClassName="px-6 pb-12 md:px-12 overscroll-contain">
             <div className="mx-auto w-full max-w-2xl">
               <h1 className="text-title-sm font-medium text-ink">{active.label}</h1>
               <div className="mt-2">
@@ -181,7 +187,7 @@ export function SettingsDialog() {
                 {page === "about" && <AboutPage />}
               </div>
             </div>
-          </div>
+          </ScrollArea>
         </div>
       </div>
     </dialog>

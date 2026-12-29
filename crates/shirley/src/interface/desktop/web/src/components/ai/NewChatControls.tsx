@@ -1,6 +1,7 @@
 import { Check, ChevronDown, FolderKanban, MessageSquare, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@/ui/utils";
+import { ScrollArea } from "@/ui/scroll-area";
 import type { ProjectEntry } from "@/lib/bridge";
 
 type AppMode = "chat" | "work";
@@ -96,9 +97,15 @@ export function NewChatControls({
             <ChevronDown className="size-3.5 shrink-0 text-muted" />
           </button>
           {open && (
-            <div
+            <ScrollArea
               role="menu"
-              className="absolute bottom-full left-1/2 z-30 mb-1 max-h-72 w-56 -translate-x-1/2 overflow-y-auto rounded-card border border-line bg-overlay p-1 shadow-overlay"
+              className="absolute bottom-full left-1/2 z-30 mb-1 w-56 -translate-x-1/2 rounded-card border border-line bg-overlay shadow-overlay"
+              // The max height belongs on the **viewport**: Radix's viewport is `h-full`, so a
+              // cap on the Root (auto height) would never overflow. Same as `ModelSelector`.
+              viewportClassName="max-h-72 overscroll-contain p-1"
+              // Radix's Root injects an inline `position: relative` that outranks the `absolute`
+              // class; restore absolute positioning explicitly or the menu falls into flow.
+              style={{ position: "absolute" }}
             >
               {projects.length === 0 && (
                 <p className="px-2 py-1.5 text-caption text-muted">No projects yet.</p>
@@ -132,7 +139,7 @@ export function NewChatControls({
                 <Plus className="size-3.5 shrink-0 text-muted" />
                 New project
               </button>
-            </div>
+            </ScrollArea>
           )}
         </div>
       )}

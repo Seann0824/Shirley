@@ -24,7 +24,6 @@ use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_dialog::DialogExt;
 use tokio::sync::Mutex;
 
-use super::browser::BrowserState;
 use super::wire::{AgentEventWire, SessionSnapshotWire, StateSnapshotWire, TaskViewWire};
 use crate::interface::runtime::{
     FileEntryWire, HistoryMessageWire, ModelEntryWire, ProjectEntryWire, ProjectRuntimeManager,
@@ -830,7 +829,6 @@ pub fn run(factory: crate::bootstrap::AgentFactory) -> std::io::Result<()> {
             asset_response(ctx.app_handle(), request.uri().path())
         })
         .manage(state)
-        .manage(BrowserState::default())
         .invoke_handler(tauri::generate_handler![
             agent_model_providers,
             agent_remote_info,
@@ -875,17 +873,7 @@ pub fn run(factory: crate::bootstrap::AgentFactory) -> std::io::Result<()> {
             agent_load_history,
             agent_list_subagents,
             agent_load_subagent,
-            agent_cancel_subagent,
-            super::browser::agent_browser_create,
-            super::browser::agent_browser_set_bounds,
-            super::browser::agent_browser_navigate,
-            super::browser::agent_browser_back,
-            super::browser::agent_browser_forward,
-            super::browser::agent_browser_reload,
-            super::browser::agent_browser_activate,
-            super::browser::agent_browser_close,
-            super::browser::agent_browser_destroy_all,
-            super::browser::agent_browser_hide_all
+            agent_cancel_subagent
         ])
         .run(tauri::generate_context!())
         .map_err(|error| std::io::Error::other(error.to_string()))

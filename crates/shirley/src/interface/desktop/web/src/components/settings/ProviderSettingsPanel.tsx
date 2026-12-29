@@ -4,6 +4,7 @@ import { agentBridge } from "@/lib/bridge";
 import { emptyModel, emptyProvider, type ModelDefinition, type ProviderDefinition, type ProviderRegistry, type ProviderView, type ProviderProtocol } from "@/lib/model-providers";
 import { Button } from "@/ui/button";
 import { Select } from "@/ui/select";
+import { ScrollArea } from "@/ui/scroll-area";
 import { cn } from "@/ui/utils";
 
 const field = "mt-1 w-full rounded-control border border-line bg-canvas px-2.5 py-2 text-body-sm text-ink focus:outline-2 focus:outline-ink disabled:opacity-50";
@@ -127,7 +128,11 @@ export function ProviderSettingsPanel() {
       <div className="grid gap-4 lg:grid-cols-[13rem_minmax(0,1fr)]">
         <aside className="flex flex-col gap-2">
           <Button size="sm" className="w-full" disabled={busy} onClick={() => edit(emptyProvider())}><Plus />Add provider</Button>
-          <div className="flex gap-1 overflow-auto lg:flex-col">
+          <ScrollArea
+            orientation="both"
+            className="min-w-0"
+            viewportClassName="overscroll-contain [&>div]:!flex [&>div]:!gap-1 lg:[&>div]:!flex-col"
+          >
             {registry?.providers.map((provider) => (
               <button
                 type="button"
@@ -140,7 +145,7 @@ export function ProviderSettingsPanel() {
                 {registry.default_selection?.startsWith(`provider:${provider.id}:`) && <span className="text-caption text-muted">New chat default</span>}
               </button>
             ))}
-          </div>
+          </ScrollArea>
           <Button size="sm" variant="ghost" className="w-full" disabled={busy || !registry} onClick={() => void importLegacy()}>Import existing connection</Button>
         </aside>
         <form className="min-w-0 space-y-4" onSubmit={(event) => { event.preventDefault(); void save(); }}>
@@ -158,9 +163,9 @@ export function ProviderSettingsPanel() {
           </div></details>
           <section className="border-t border-line pt-3" aria-label="Provider model list">
             <div className="mb-3 flex flex-wrap items-center gap-2"><h3 className="mr-auto text-body-sm font-medium">Models</h3><Button size="sm" disabled={busy} onClick={() => setDraft((old) => ({ ...old, models: [...old.models, emptyModel()] }))}><Plus />Add manually</Button><Button size="sm" disabled={busy || !draft.base_url} onClick={() => void fetchModels()}><Download />Fetch from endpoint</Button></div>
-            {fetched.length > 0 && <div className="mb-3 rounded-control border border-line p-3"><p className="mb-2 text-caption text-muted">Select the models to add. Fetching the list only checks the list endpoint; it does not verify model inference.</p><div className="max-h-44 overflow-auto">
+            {fetched.length > 0 && <div className="mb-3 rounded-control border border-line p-3"><p className="mb-2 text-caption text-muted">Select the models to add. Fetching the list only checks the list endpoint; it does not verify model inference.</p><ScrollArea viewportClassName="max-h-44 overscroll-contain">
               {fetched.map((model) => <label key={model.id} className="flex items-center gap-2 py-1 text-body-sm"><input type="checkbox" checked={chosen.has(model.id)} disabled={draft.models.some((old) => old.id === model.id)} onChange={(event) => setChosen((old) => { const next = new Set(old); if (event.target.checked) next.add(model.id); else next.delete(model.id); return next; })} /><span className="break-all">{model.name || model.id}</span></label>)}
-            </div><Button size="sm" className="mt-2" disabled={!chosen.size} onClick={addFetched}>Add selected models</Button></div>}
+            </ScrollArea><Button size="sm" className="mt-2" disabled={!chosen.size} onClick={addFetched}>Add selected models</Button></div>}
             <div className="space-y-3">{draft.models.map((model, index) => <div key={index} className="rounded-control border border-line p-3">
               <div className="flex items-start gap-2"><div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-2"><label className="text-caption text-muted">Model ID<input className={field} required disabled={busy} placeholder="Model ID used in actual requests" value={model.id} onChange={(e) => updateModel(index, { id: e.target.value })} /></label><label className="text-caption text-muted">Display name<input className={field} disabled={busy} placeholder="Uses the model ID when blank" value={model.name} onChange={(e) => updateModel(index, { name: e.target.value })} /></label></div><button type="button" aria-label={`Remove model ${model.id || index + 1}`} disabled={busy} className="mt-6 rounded-control p-2 text-muted hover:bg-selected hover:text-danger-ink" onClick={() => setDraft((old) => { const models = old.models.filter((_, i) => i !== index); return { ...old, models, default_model: old.default_model === model.id ? models[0]?.id || "" : old.default_model }; })}><Trash2 className="size-4" /></button></div>
               <details className="mt-2 text-caption text-muted"><summary className="cursor-pointer">Capabilities · context {model.context_window_tokens.toLocaleString()}</summary><div className="mt-2 grid gap-3 sm:grid-cols-2">

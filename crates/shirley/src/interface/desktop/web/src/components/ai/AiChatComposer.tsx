@@ -109,7 +109,7 @@ export function AiChatComposer({
               maxLength={maxLength}
               enterKeyHint="enter"
               className={cn(
-                "max-h-40 min-h-9 resize-none overflow-y-auto rounded-none border-0 bg-transparent p-0 [field-sizing:content] hover:bg-transparent focus:border-transparent focus:bg-transparent focus:ring-0",
+                "shirley-scrollbar max-h-40 min-h-9 resize-none overflow-y-auto rounded-none border-0 bg-transparent p-0 [field-sizing:content] hover:bg-transparent focus:border-transparent focus:bg-transparent focus:ring-0",
                 textareaClassName,
               )}
               placeholder={placeholder}

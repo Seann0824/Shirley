@@ -7,6 +7,7 @@ import {
 } from "@/components/ai/AiConversationTranscript";
 import { AiChatComposer } from "@/components/ai/AiChatComposer";
 import { Button } from "@/ui/button";
+import { ScrollArea } from "@/ui/scroll-area";
 import { AssistantMessage } from "@/components/AssistantMessage";
 import { ComposerAttachments, UserMessageAttachments, attachmentsFromMessage, restoreUserMessage, splitMessageReferences } from "@/components/ai/ChatAttachments";
 import { AssetUrlProvider } from "@/components/ai/RenderParts";
@@ -17,10 +18,6 @@ import { ComposerAddMenu } from "@/components/ai/ComposerAddMenu";
 import { SessionSidebar } from "@/components/ai/SessionSidebar";
 import { EditProjectDialog } from "@/components/ai/EditProjectDialog";
 import { LibraryPage } from "@/components/ai/LibraryPage";
-import { WorkspaceTabs, type WebTab } from "@/components/ai/WorkspaceTabs";
-import { HeaderTabs } from "@/components/HeaderTabs";
-import type { BrowserTabMeta } from "@/components/ai/BrowserView";
-import { browserBridge } from "@/lib/browser-bridge";
 import { NewChatControls } from "@/components/ai/NewChatControls";
 import { SubagentSection } from "@/components/ai/SubagentSection";
 import { AiConversationSkeleton } from "@/components/ai/AiConversationSkeleton";
@@ -378,24 +375,6 @@ export function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() =>
     window.matchMedia(MOBILE_LAYOUT_QUERY).matches || readBool(SIDEBAR_STORAGE_KEY, false),
   );
-  // Top-bar tabs follow the **session** (Codex desktop model): each session owns its own
-  // independent tab space — its chat tab plus the web pages it has opened. Switching the
-  // session (from the sidebar) swaps the whole strip; tabs never leak across sessions.
-  // `activeWebTabId === null` means the session's chat tab is foreground, otherwise that
-  // web tab is. Both maps are keyed by `project::session`.
-  const browserAvailable = browserBridge.available;
-  const [sessionWebTabs, setSessionWebTabs] = useState<Record<string, WebTab[]>>({});
-  const [sessionActiveWebTab, setSessionActiveWebTab] = useState<Record<string, string | null>>({});
-  const webTabSeqRef = useRef(0);
-  // Foreground session key (null when nothing is open yet). All tab reads derive from it.
-  const currentKey = activeProject && sessionName ? viewKey(activeProject, sessionName) : null;
-  const webTabs = currentKey ? (sessionWebTabs[currentKey] ?? []) : [];
-  const activeWebTabId = currentKey ? (sessionActiveWebTab[currentKey] ?? null) : null;
-  // Every session's web tabs, flattened, so `WorkspaceTabs` keeps all of their native
-  // `BrowserView`s mounted (unmounting a tab would orphan its Rust child webview — it
-  // would not be hidden/destroyed and could float over the chat). Only the current
-  // session's active tab is actually visible.
-  const allWebTabs = Object.values(sessionWebTabs).flat();
   // Task ledger panel: **not resident** — the user opens it from the composer toggle.
   // Resets to closed when switching sessions (keyed by `project::session`), so a new
   // session never inherits a stale "open" state.
@@ -919,54 +898,6 @@ export function App() {
     },
     [openSession, beginSessionLoad],
   );
-
-  // Web tabs (in-app browser pages) live in the **current session's** tab space.
-  // Opening one foregrounds it; closing the active one falls back to its neighbor
-  // (or the session's chat when none remain). Each tab keeps its own native BrowserView.
-  const openWebTab = useCallback((initialUrl?: string) => {
-    if (!currentKey) return;
-    const key = currentKey;
-    const id = `web-${++webTabSeqRef.current}`;
-    setSessionWebTabs((prev) => ({ ...prev, [key]: [...(prev[key] ?? []), { id, initialUrl }] }));
-    setSessionActiveWebTab((prev) => ({ ...prev, [key]: id }));
-  }, [currentKey]);
-
-  const closeWebTab = useCallback(
-    (id: string) => {
-      if (!currentKey) return;
-      const key = currentKey;
-      const tabs = sessionWebTabs[key] ?? [];
-      const index = tabs.findIndex((tab) => tab.id === id);
-      const next = tabs.filter((tab) => tab.id !== id);
-      setSessionWebTabs((prev) => ({ ...prev, [key]: next }));
-      if (activeWebTabId === id) {
-        setSessionActiveWebTab((prev) => ({
-          ...prev,
-          [key]: next.length ? next[Math.min(index, next.length - 1)].id : null,
-        }));
-      }
-      void browserBridge.close(id).catch(() => {});
-    },
-    [currentKey, sessionWebTabs, activeWebTabId],
-  );
-
-  // Every session's BrowserViews stay mounted, so a meta push must be routed to
-  // whichever session owns that tab id (ids are globally unique).
-  const onWebTabMeta = useCallback((meta: BrowserTabMeta) => {
-    setSessionWebTabs((prev) => {
-      let changed = false;
-      const next: Record<string, WebTab[]> = {};
-      for (const [key, tabs] of Object.entries(prev)) {
-        const mapped = tabs.map((tab) => {
-          if (tab.id !== meta.tabId) return tab;
-          changed = true;
-          return { ...tab, meta };
-        });
-        next[key] = mapped;
-      }
-      return changed ? next : prev;
-    });
-  }, []);
 
   // Switching Chat / Work within the new-chat flow: create a lazy empty session in the
   // target context (the Chat pseudo project or the first project), thereby switching the
@@ -1725,42 +1656,6 @@ export function App() {
         writeBool(SIDEBAR_STORAGE_KEY, false);
       }}
       onNewChat={() => { if (mobile) setSidebarCollapsed(true); activeProject ? void newSession(activeProject) : void addProject(); }}
-      onAddProject={() => void addProject()}
-      // A browser tab belongs to a session: opening one while the Library is foreground
-      // would create a tab nobody can see (the strip that would show it is hidden there).
-      onNewBrowserTab={browserAvailable && !(libraryOpen && activeProject) ? () => openWebTab() : undefined}
-      topContent={
-        // The tab strip is a desktop affordance: it exists to hold the session's chat surface
-        // plus its in-app browser pages. Phones have no browser tabs and already list sessions
-        // in the sidebar, so the strip there was a permanent row conveying nothing.
-        // The Library is a full-surface inventory page, not a session surface: it owns its own
-        // title row, and every tab in the strip belongs to some session (its chat surface plus
-        // that session's web pages). Rendering it here showed a stray session tab with nothing
-        // to switch to, so the strip is scoped to session destinations only.
-        mobile || (libraryOpen && activeProject) ? undefined : (
-        <HeaderTabs
-          sessionTitle={
-            (currentKey && sessionTitles[currentKey]) || (sessionName ? "New session" : "")
-          }
-          chatActive={activeWebTabId === null}
-          onSelectChat={() => {
-            if (currentKey) setSessionActiveWebTab((prev) => ({ ...prev, [currentKey]: null }));
-          }}
-          webTabs={webTabs}
-          activeWebTabId={activeWebTabId}
-          onSelectWebTab={(id) => {
-            if (currentKey) setSessionActiveWebTab((prev) => ({ ...prev, [currentKey]: id }));
-          }}
-          onCloseWebTab={closeWebTab}
-          onNewSession={() => {
-            if (mobile) setSidebarCollapsed(true);
-            if (activeProject) void newSession(activeProject);
-            else void addProject();
-          }}
-          canNewSession={!!activeProject}
-        />
-        )
-      }
     >
       {/* Left sidebar: NewChat / pinned / projects (multi-project + session navigation). */}
       {mobile && !sidebarCollapsed && (
@@ -1797,12 +1692,7 @@ export function App() {
       )}
       {/* Right main area: fixed-width centered (aligned with shiwen AiConversationSurface's max-w-190 = 760px).
           Neither the chat area nor the input stretches with the window; long text wraps at a comfortable reading width. */}
-      <WorkspaceTabs
-        webTabs={allWebTabs}
-        activeWebTabId={activeWebTabId}
-        onMeta={onWebTabMeta}
-        onCloseWebTab={closeWebTab}
-      >
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">
       {libraryOpen && activeProject ? (
         <LibraryPage
           project={activeProject}
@@ -1837,7 +1727,12 @@ export function App() {
           // Standalone new-chat (Codex-style empty session) flow: welcome content +
           // centered input + Chat/Work and associated-project switching below. It
           // automatically degrades to the normal session layout once the first message is sent.
-          <div className="flex min-h-0 flex-1 flex-col items-center justify-start md:justify-center gap-2 overflow-y-auto">
+          <ScrollArea
+            className="min-h-0 flex-1"
+            // Radix's viewport has one `display: table` content wrapper (inline style). Turn it
+            // into a full-height row so the welcome column keeps centering vertically on md+.
+            viewportClassName="[&>div]:!flex [&>div]:!min-h-full [&>div]:!items-start md:[&>div]:!items-center"
+          >
             <div className="mx-auto flex w-full max-w-190 flex-col items-center gap-2">
               {heroNode}
               {composerNode}
@@ -1850,7 +1745,7 @@ export function App() {
                 onAddProject={() => void addProject()}
               />
             </div>
-          </div>
+          </ScrollArea>
         ) : (
         <AssetUrlProvider project={activeProject}>
         <AiConversationTranscript
@@ -1946,7 +1841,7 @@ export function App() {
         )}
       </main>
       )}
-      </WorkspaceTabs>
+      </div>
       </DesktopChrome>
       {editingProjectEntry && (
         <EditProjectDialog

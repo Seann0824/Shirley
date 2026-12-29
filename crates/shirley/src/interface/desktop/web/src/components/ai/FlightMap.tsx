@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Maximize2, Minus, Plus, RotateCcw, X } from "lucide-react";
 import type { CustomRendererProps } from "streamdown";
 import { Button } from "@/ui/button";
+import { ScrollArea } from "@/ui/scroll-area";
 import { cn } from "@/ui/utils";
 import * as echarts from "echarts/core";
 import { GeoComponent, TooltipComponent } from "echarts/components";
@@ -416,7 +417,7 @@ function FlightMapView({ spec, expanded, onExpand, onClose }: {
           <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-full bg-ink" />{spec.origin ? "Destination" : "Place"} · {spec.points.length} total</span>
           {spec.routes.length > 0 && <span>→ Flight direction · {spec.routes.length} legs{spec.closed ? " · closed loop" : ""}</span>}
         </div>
-        <div className="max-h-24 overflow-y-auto">
+        <ScrollArea viewportClassName="max-h-24 overscroll-contain">
           <div className="flex flex-wrap gap-1.5" role="group" aria-label="Map places">
             {all.map((point, index) => (
               <Button key={index} variant={selected === point ? "secondary" : "ghost"} size="sm" className="min-h-8 px-2" aria-pressed={selected === point} onClick={() => selectPoint(index)}>
@@ -424,13 +425,21 @@ function FlightMapView({ spec, expanded, onExpand, onClose }: {
               </Button>
             ))}
           </div>
-        </div>
-        {spec.routes.length > 0 && <div className="flex max-h-24 flex-wrap gap-1 overflow-y-auto" role="group" aria-label="Leg order">
+        </ScrollArea>
+        {spec.routes.length > 0 && <ScrollArea
+          className="min-w-0"
+          viewportClassName="max-h-24 overscroll-contain [&>div]:!flex [&>div]:!flex-wrap [&>div]:!gap-1"
+          role="group"
+          aria-label="Leg order"
+        >
           {spec.routes.map((route, index) => (
             <Button key={index} variant={selectedRoute === index ? "secondary" : "ghost"} size="sm" className="min-h-8 px-2" aria-pressed={selectedRoute === index} onClick={() => selectRoute(index)}>{routeName(spec, route, index)}</Button>
           ))}
-        </div>}
-        <div className="max-h-28 overflow-y-auto rounded-control bg-inset px-3 py-2 text-ink" aria-live="polite">
+        </ScrollArea>}
+        <ScrollArea
+          viewportClassName="max-h-28 overscroll-contain rounded-control bg-inset px-3 py-2 text-ink"
+          aria-live="polite"
+        >
           {selectedRoute !== null ? <>
             <span className="font-medium">{routeName(spec, spec.routes[selectedRoute], selectedRoute)}</span>
             {spec.routes[selectedRoute].label && <p className="mt-1 whitespace-pre-wrap break-words">{spec.routes[selectedRoute].label}</p>}
@@ -439,7 +448,7 @@ function FlightMapView({ spec, expanded, onExpand, onClose }: {
             {selected.label && <p className="mt-1 whitespace-pre-wrap break-words">{selected.label}</p>}
             <p className="mt-1 text-xs text-muted">Longitude {selected.lon.toFixed(4)} · Latitude {selected.lat.toFixed(4)}</p>
           </>}
-        </div>
+        </ScrollArea>
       </div>
     </div>
   );

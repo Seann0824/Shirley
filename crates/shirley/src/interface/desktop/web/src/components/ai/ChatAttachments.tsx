@@ -1,5 +1,6 @@
 import { File, ImageIcon, LoaderCircle, X } from "lucide-react";
 import { ImageBlock } from "./ImageBlock";
+import { ScrollArea } from "@/ui/scroll-area";
 import { RenderParts, useAssetUrl } from "./RenderParts";
 import type { AiTranscriptMessage } from "./AiConversationTranscript";
 import { CHIP_TOKEN } from "@/lib/file-mentions/editor-dom";
@@ -93,7 +94,11 @@ export function ComposerAttachments({ attachments, uploading, onRemove }: {
 }) {
   if (attachments.length === 0 && uploading === 0) return null;
   return (
-    <div className="order-0 flex max-h-48 flex-wrap gap-2 overflow-y-auto p-1.5" aria-label="Attachments">
+    <ScrollArea
+      className="order-0 min-w-0"
+      aria-label="Attachments"
+      viewportClassName="max-h-48 overscroll-contain [&>div]:!flex [&>div]:!flex-wrap [&>div]:!gap-2 [&>div]:!p-1.5"
+    >
       {attachments.map((reference, index) => (
         <div key={`${reference.path}:${index}`} className="relative shrink-0">
           <AttachmentPreview reference={reference} />
@@ -113,7 +118,7 @@ export function ComposerAttachments({ attachments, uploading, onRemove }: {
           <LoaderCircle className="size-4 animate-spin" /> Uploading {uploading}…
         </div>
       )}
-    </div>
+    </ScrollArea>
   );
 }
 

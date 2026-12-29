@@ -5,6 +5,7 @@ import { AiAssistantMarkdown } from "@/components/ai/AiAssistantMarkdown";
 import { AiToolActivityDisclosure } from "@/components/ai/AiToolActivityDisclosure";
 import { ToolArtifacts } from "@/components/ai/ToolArtifacts";
 import { TextDisclosure } from "@/components/ai/TextDisclosure";
+import { ScrollArea } from "@/ui/scroll-area";
 import type { AiSegment } from "@/types/ai";
 import type { StopReason } from "@/types/wire";
 
@@ -101,9 +102,11 @@ function SegmentView({
         label="Context compacted"
         leading={<Archive size={14} className="shrink-0" aria-hidden="true" />}
         className="min-w-0"
-        contentClassName="mt-2 max-h-80 overflow-auto rounded-control bg-inset p-3"
+        contentClassName="mt-2 rounded-control bg-inset p-3"
       >
-        <AiMarkdown content={segment.text} streaming={false} />
+        <ScrollArea viewportClassName="max-h-80 overscroll-contain">
+          <AiMarkdown content={segment.text} streaming={false} />
+        </ScrollArea>
       </TextDisclosure>
     );
   }

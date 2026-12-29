@@ -2,6 +2,7 @@ import { useState } from "react";
 import { AlertCircle, BookOpen, Globe, ListChecks, LoaderCircle, Terminal, Wrench } from "lucide-react";
 import type { AiToolExecution } from "@/types/ai";
 import { TextDisclosure } from "./TextDisclosure";
+import { ScrollArea } from "@/ui/scroll-area";
 import { aggregateToolExecutions } from "./toolErrorUtils";
 
 const TOOL_LABELS: Record<string, string> = {
@@ -111,11 +112,15 @@ function ToolActivityRow({ execution }: { execution: AiToolExecution }) {
       {execution.input && (
         <div className="mb-3">
           <p className="mb-1 text-muted">Arguments</p>
-          <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-utility text-ink">{JSON.stringify(execution.input, null, 2)}</pre>
+          <ScrollArea className="min-w-0" viewportClassName="max-h-48 overscroll-contain">
+            <pre className="whitespace-pre-wrap break-words font-utility text-ink">{JSON.stringify(execution.input, null, 2)}</pre>
+          </ScrollArea>
         </div>
       )}
       <p className="mb-1 text-muted">{execution.status === "error" ? "Error details" : "Output"}</p>
-      <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words font-utility text-ink">{output ? displayOutput(output) : execution.status === "running" ? "Waiting for the tool to return..." : "No output saved for this record."}</pre>
+      <ScrollArea className="min-w-0" viewportClassName="max-h-80 overscroll-contain">
+        <pre className="whitespace-pre-wrap break-words font-utility text-ink">{output ? displayOutput(output) : execution.status === "running" ? "Waiting for the tool to return..." : "No output saved for this record."}</pre>
+      </ScrollArea>
       </>}
     </TextDisclosure>
   );

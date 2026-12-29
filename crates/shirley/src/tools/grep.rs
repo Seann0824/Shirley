@@ -13,7 +13,7 @@ use regex::bytes::RegexBuilder;
 use shirley_agent_sdk::workspace::{WorkSpace, WorkspaceError};
 use shirley_agent_sdk::{ToolContext, ToolError, tool};
 
-use super::read::{clip_to_budget, is_secret_file, resolve_workspace_roots};
+use super::read::{clip_to_budget, is_secret_file, relative_to_root, resolve_workspace_roots};
 
 const DEFAULT_RESULTS: usize = 100;
 const MAX_RESULTS: usize = 500;
@@ -55,7 +55,7 @@ pub async fn grep(
     )]
     pattern: String,
     #[param(
-        description = "workspace-relative file or directory to search; defaults to the whole workspace"
+        description = "workspace-relative file or directory to search; an absolute path inside the workspace is accepted and translated; defaults to the whole workspace"
     )]
     path: Option<String>,
     #[param(
@@ -125,9 +125,10 @@ fn search_roots(
     let selected: Vec<&PathBuf> = roots
         .iter()
         .filter(|root| {
+            let relative = relative_to_root(root, requested);
             WorkSpace::new((*root).clone())
                 .ok()
-                .and_then(|workspace| workspace.resolve(requested).ok())
+                .and_then(|workspace| workspace.resolve(&relative).ok())
                 .is_some_and(|resolved| resolved.exists())
         })
         .collect();
@@ -198,9 +199,10 @@ fn search(root: &Path, pattern: &str, options: SearchOptions) -> Result<String, 
     let workspace = WorkSpace::new(root.to_path_buf())
         .map_err(|error| ToolError::ExecutionError(error.to_string()))?;
     let root = workspace.resolve(".").map_err(|e| path_error(&e))?;
-    let scope = workspace
-        .resolve(options.path.as_deref().unwrap_or("."))
-        .map_err(|e| path_error(&e))?;
+    // An absolute path inside the workspace is translated to its relative spelling first; a path
+    // outside it stays absolute and is rejected as before (see [`relative_to_root`]).
+    let requested = relative_to_root(&root, options.path.as_deref().unwrap_or("."));
+    let scope = workspace.resolve(&requested).map_err(|e| path_error(&e))?;
     let metadata = std::fs::metadata(&scope).map_err(|error| {
         ToolError::ExecutionError(format!("cannot search requested path: {error}"))
     })?;
@@ -631,6 +633,49 @@ mod tests {
     }
 
     #[test]
+    fn accepts_absolute_paths_inside_the_workspace() {
+        let f = Fixture::new();
+        f.write("web/src/app.rs", "needle\n");
+        f.write("other.txt", "needle\n");
+
+        // Models hand over absolute paths copied out of earlier output; a path that lives inside
+        // the workspace is translated to its relative spelling instead of being rejected as
+        // `[path outside workspace]`.
+        let out = f.search(
+            "needle",
+            SearchOptions {
+                path: Some(f.0.join("web").to_string_lossy().into_owned()),
+                ..Default::default()
+            },
+        );
+        assert!(out.contains("web/src/app.rs:1:needle"), "{out}");
+        assert!(!out.contains("other.txt"), "{out}");
+
+        // A single file spelled absolutely narrows the search the same way.
+        let out = f.search(
+            "needle",
+            SearchOptions {
+                path: Some(f.0.join("other.txt").to_string_lossy().into_owned()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(out, "other.txt:1:needle\n");
+
+        // The root itself spelled absolutely means the whole workspace.
+        let out = f.search(
+            "needle",
+            SearchOptions {
+                path: Some(f.0.to_string_lossy().into_owned()),
+                ..Default::default()
+            },
+        );
+        assert!(
+            out.contains("web/src/app.rs") && out.contains("other.txt"),
+            "{out}"
+        );
+    }
+
+    #[test]
     fn rejects_invalid_patterns_globs_limits_and_workspace_escapes() {
         let f = Fixture::new();
         for pattern in ["", "("] {
@@ -644,8 +689,10 @@ mod tests {
                 path: Some("../outside".into()),
                 ..Default::default()
             },
+            // An absolute path *outside* the workspace is still refused; one inside is translated
+            // (see `accepts_absolute_paths_inside_the_workspace`).
             SearchOptions {
-                path: Some(f.0.to_string_lossy().into_owned()),
+                path: Some("/etc/hosts".into()),
                 ..Default::default()
             },
             SearchOptions {

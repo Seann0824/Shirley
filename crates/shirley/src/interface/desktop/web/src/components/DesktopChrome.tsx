@@ -1,9 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  ArrowLeft, ArrowRight, Folder, FolderPlus, Globe, House, LibraryBig,
-  MessageSquarePlus, Moon, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Settings2, SquarePen, Sun,
+  ArrowLeft, ArrowRight, Folder, House, LibraryBig,
+  Moon, PanelLeftClose, PanelLeftOpen, Settings2, SquarePen, Sun,
 } from "lucide-react";
-import { ContextMenu, ContextMenuItem, ContextMenuSeparator } from "@/ui/context-menu";
 import { cn } from "@/ui/utils";
 import { useMobileLayout } from "@/lib/use-mobile-layout";
 import { SettingsDialog, openSettings } from "@/components/settings/SettingsDialog";
@@ -38,7 +37,7 @@ function IconButton({ label, children, active, className, ...props }: {
 export function DesktopChrome({
   title, projectName, sidebarCollapsed, canGoBack, canGoForward,
   navigationBusy, onBack, onForward, onToggleSidebar, onHome, onLibrary, libraryActive,
-  onNewChat, onAddProject, topContent, onNewBrowserTab, children,
+  onNewChat, children,
 }: {
   title: string;
   projectName?: string;
@@ -55,13 +54,6 @@ export function DesktopChrome({
   /** Whether the library page is the current destination (rail highlight). */
   libraryActive: boolean;
   onNewChat: () => void;
-  onAddProject: () => void;
-  /** Open a new in-app browser tab; the button is hidden when not provided. */
-  onNewBrowserTab?: () => void;
-  /** Custom content for the content-area top bar; falls back to the default
-   *  "folder icon + title + project name". Lets different pages (Home / sessions)
-   *  customize the top-bar right area. */
-  topContent?: ReactNode;
   children: ReactNode;
 }) {
   const mobile = useMobileLayout();
@@ -184,36 +176,12 @@ export function DesktopChrome({
             )}
           />
         </div>
-        {/* Content-area top bar (right area): customized per page, default renders folder icon + title + project name. */}
+        {/* Content-area top bar: just the session name (plus the project it belongs to). */}
         <div className="flex min-w-0 flex-1 items-center gap-2 self-stretch px-3" data-tauri-drag-region>
-          {topContent ?? (
-            <>
-              <Folder className="size-4 shrink-0 text-muted pointer-events-none" />
-              <span className="truncate text-body-sm font-medium pointer-events-none">{title}</span>
-              {projectName && <span className="hidden truncate text-caption text-muted pointer-events-none md:block">{projectName}</span>}
-            </>
-          )}
+          <Folder className="size-4 shrink-0 text-muted pointer-events-none" />
+          <span className="truncate text-body-sm font-medium pointer-events-none">{title}</span>
+          {projectName && <span className="hidden truncate text-caption text-muted pointer-events-none md:block">{projectName}</span>}
         </div>
-        {!mobile && (
-        <>
-        {onNewBrowserTab && (
-          <IconButton label="New browser tab" onClick={onNewBrowserTab}><Globe className="size-4" /></IconButton>
-        )}
-        <IconButton label="Settings" onClick={() => openSettings("general")}><Settings2 className="size-4" /></IconButton>
-        <ContextMenu menu={
-          <>
-            <ContextMenuItem icon={<MessageSquarePlus className="size-4" />} onSelect={onNewChat}>New session</ContextMenuItem>
-            <ContextMenuItem icon={<FolderPlus className="size-4" />} onSelect={onAddProject}>Add project</ContextMenuItem>
-            <ContextMenuSeparator />
-            <ContextMenuItem icon={dark ? <Sun className="size-4" /> : <Moon className="size-4" />} onSelect={toggleTheme}>
-              {dark ? "Switch to light appearance" : "Switch to dark appearance"}
-            </ContextMenuItem>
-          </>
-        }>
-          {(open) => <IconButton label="More actions" aria-haspopup="menu" onClick={open}><MoreHorizontal className="size-4" /></IconButton>}
-        </ContextMenu>
-        </>
-        )}
       </header>
       <div className="flex min-h-0 flex-1">
         <nav aria-label="Main navigation" className="hidden md:flex w-14 shrink-0 flex-col items-center gap-2 bg-frame py-3">

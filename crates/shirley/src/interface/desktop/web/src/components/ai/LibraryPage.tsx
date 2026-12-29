@@ -17,6 +17,7 @@ import { agentBridge, type LibraryEntry } from "@/lib/bridge";
 import { ContextMenu, ContextMenuItem } from "@/ui/context-menu";
 import { Button } from "@/ui/button";
 import { FIELD_SHELL } from "@/ui/field";
+import { ScrollArea } from "@/ui/scroll-area";
 import { cn } from "@/ui/utils";
 
 /**
@@ -233,7 +234,7 @@ export function LibraryPage({
         </nav>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-6 pb-12 md:px-10">
+      <ScrollArea className="min-h-0 flex-1" viewportClassName="px-6 pt-6 pb-12 md:px-10 overscroll-contain">
         <div className="mx-auto w-full max-w-[80rem]">
           {entries === null ? (
             <div className="flex items-center gap-2 py-16 text-body-sm text-muted">
@@ -324,7 +325,7 @@ export function LibraryPage({
             </>
           )}
         </div>
-      </div>
+      </ScrollArea>
 
       {preview && (
         // Preview stays in the page: a separate window would lose the library context (and on the

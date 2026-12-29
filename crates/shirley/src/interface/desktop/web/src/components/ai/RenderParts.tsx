@@ -22,6 +22,7 @@ import {
 } from "react";
 import { AiMarkdown } from "@/components/ai/AiMarkdown";
 import { ImageBlock } from "@/components/ai/ImageBlock";
+import { ScrollArea } from "@/ui/scroll-area";
 import { agentBridge } from "@/lib/bridge";
 import type { AssetSourceWire, RenderPartWire } from "@/types/wire";
 
@@ -224,9 +225,14 @@ function RenderPartView({ part }: { part: RenderPartWire }) {
       return (
         <details className="my-1 text-caption">
           <summary className="cursor-pointer text-muted">{`data: ${part.schema}`}</summary>
-          <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-control bg-inset p-2 font-utility text-ink">
-            {JSON.stringify(part.value, null, 2)}
-          </pre>
+          <ScrollArea
+            className="mt-1 min-w-0 rounded-control bg-inset"
+            viewportClassName="max-h-60 overscroll-contain p-2"
+          >
+            <pre className="whitespace-pre-wrap break-words font-utility text-ink">
+              {JSON.stringify(part.value, null, 2)}
+            </pre>
+          </ScrollArea>
         </details>
       );
     }

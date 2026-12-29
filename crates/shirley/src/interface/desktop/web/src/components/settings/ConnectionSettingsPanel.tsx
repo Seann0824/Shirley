@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { LoaderCircle, RefreshCw } from "lucide-react";
 import { Button } from "@/ui/button";
+import { ScrollArea } from "@/ui/scroll-area";
 import { SettingsRow, SettingsSection } from "@/components/settings/controls";
 
 type SyncStatus = {
@@ -132,12 +133,12 @@ export function ConnectionSettingsPanel() {
           </div>
           {reviewRemote !== null && <div className="mt-3">
             <p className="mb-2 text-caption text-muted">{reviewRemote ? "Cloud" : "Local"} · {memories.length} pending</p>
-            <div className="max-h-60 space-y-3 overflow-auto">
+            <ScrollArea viewportClassName="max-h-60 overscroll-contain [&>div]:!space-y-3">
               {memories.map((entry) => <div key={entry.id} className="rounded-control border border-line p-2">
                 <label className="flex items-start gap-2 text-body-sm"><input type="checkbox" disabled={busy} checked={selected.has(entry.id)} onChange={(event) => setSelected((old) => { const next = new Set(old); if (event.target.checked) next.add(entry.id); else next.delete(entry.id); return next; })} /><span className="break-words">{entry.subject}</span></label>
                 <details className="mt-2 text-caption text-muted"><summary className="cursor-pointer">View full text</summary><p className="mt-2 whitespace-pre-wrap break-words text-ink">{entry.body}</p></details>
               </div>)}
-            </div>
+            </ScrollArea>
             {memories.length > 0 && <Button className="mt-3" size="sm" disabled={busy || selected.size === 0} onClick={() => void confirmMemories()}>Confirm selected as personal memory</Button>}
           </div>}
         </div>

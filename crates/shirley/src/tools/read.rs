@@ -66,6 +66,43 @@ pub(crate) fn resolve_workspace_roots(ctx: &ToolContext) -> Option<Vec<PathBuf>>
         .or_else(|| workspace_root().map(|root| vec![root]))
 }
 
+/// Translate an absolute path that points **inside** `root` into the workspace-relative spelling the
+/// tools' boundary expects.
+///
+/// Models (and people) routinely hand a tool an absolute path copied out of earlier output -- an
+/// `ls` listing, a stack trace, the workspace root the system prompt printed. The SDK's
+/// [`WorkSpace::resolve`] rejects absolute paths **by contract** (that is the security boundary and
+/// stays untouched), so the compatibility shim lives here: a path under a known root is rewritten to
+/// its relative form and then goes through the normal boundary check; anything genuinely outside
+/// every root is returned unchanged, so it still fails with `[path outside workspace]`.
+pub(crate) fn relative_to_root(root: &Path, input: &str) -> String {
+    let input_path = Path::new(input);
+    if !input_path.is_absolute() {
+        return input.to_owned();
+    }
+    // `WorkSpace::new` canonicalizes the root, so compare against the canonical root too (on macOS
+    // a temp root is `/var/...` while the canonical path is `/private/var/...`).
+    let canonical_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    // An existing path canonicalizes directly; a path that does not exist yet (a new file) is
+    // canonicalized through its parent, so the comparison still sees through symlinks.
+    let candidate = if let Ok(canonical) = std::fs::canonicalize(input_path) {
+        canonical
+    } else {
+        let (Some(parent), Some(name)) = (input_path.parent(), input_path.file_name()) else {
+            return input.to_owned();
+        };
+        let Ok(canonical_parent) = std::fs::canonicalize(parent) else {
+            return input.to_owned();
+        };
+        canonical_parent.join(name)
+    };
+    match candidate.strip_prefix(&canonical_root) {
+        Ok(relative) if relative.as_os_str().is_empty() => ".".to_owned(),
+        Ok(relative) => relative.to_string_lossy().into_owned(),
+        Err(_) => input.to_owned(),
+    }
+}
+
 /// Suspected secret file: rejected by default, to avoid reading `.env` / private keys into the context and then sending them to the model
 /// (see `docs/security.md` section 3).
 #[expect(
@@ -114,7 +151,7 @@ pub(crate) fn clip_to_budget(text: &str, budget: usize) -> &str {
 pub async fn read(
     ctx: &ToolContext,
     #[param(
-        description = "file path, relative to the workspace root; absolute paths or paths escaping the workspace are not accepted"
+        description = "file path, relative to the workspace root; an absolute path inside the workspace is accepted and translated, paths outside the workspace are rejected"
     )]
     path: String,
     #[param(description = "start line, 1-based; defaults to line 1")] start_line: Option<usize>,
@@ -127,9 +164,13 @@ pub async fn read(
     // primary root when nothing matches keeps the error message accurate (it will report the
     // missing file relative to the primary root).
     for root in &roots {
+        // Tolerate an absolute path that lives inside this root: it is translated to its relative
+        // spelling before the boundary check (an absolute path *outside* every root stays absolute
+        // and is still rejected). See [`relative_to_root`].
+        let relative = relative_to_root(root, &path);
         let resolved = WorkSpace::new(root.clone())
             .ok()
-            .and_then(|workspace| workspace.resolve(&path).ok())
+            .and_then(|workspace| workspace.resolve(&relative).ok())
             .filter(|resolved| resolved.exists());
         if let Some(resolved) = resolved {
             // A picture (or a PDF / deck / clip) is bytes, and bytes have no business in the
@@ -139,7 +180,8 @@ pub async fn read(
             if let Some(value) = attach_artifact(ctx, &path, &resolved) {
                 return Ok(value);
             }
-            return read_text_range(root, &path, &path, start_line, line_count)
+            // `display` stays the path the caller spelled, so messages quote what was asked for.
+            return read_text_range(root, &relative, &path, start_line, line_count)
                 .await
                 .map(serde_json::Value::String);
         }
@@ -148,7 +190,8 @@ pub async fn read(
         .first()
         .cloned()
         .ok_or_else(|| ToolError::ExecutionError("cannot determine the workspace root".into()))?;
-    read_text_range(&primary, &path, &path, start_line, line_count)
+    let relative = relative_to_root(&primary, &path);
+    read_text_range(&primary, &relative, &path, start_line, line_count)
         .await
         .map(serde_json::Value::String)
 }
@@ -226,11 +269,15 @@ pub(crate) async fn read_text_range(
     }
     let count = requested.min(MAX_LINE_COUNT);
 
-    // 1. Path first goes through the root constraint: absolute paths and `..` escapes are both rejected here.
+    // 1. Path first goes through the root constraint: `..` escapes and out-of-root absolute paths
+    //    are both rejected here. An absolute path that points *inside* `root` is translated to its
+    //    relative form first -- the boundary is unchanged, only the spelling is tolerated
+    //    ([`relative_to_root`]).
     let workspace = WorkSpace::new(root.to_path_buf()).map_err(|error| {
         ToolError::ExecutionError(format!("workspace initialization failed: {error}"))
     })?;
-    let resolved = workspace.resolve(path).map_err(|error| match error {
+    let relative = relative_to_root(root, path);
+    let resolved = workspace.resolve(&relative).map_err(|error| match error {
         // Escape / invalid path are both request-side problems: the model can succeed by changing the path or its spelling,
         // so classify as an argument error rather than an execution failure.
         WorkspaceError::OutsideRoot(_) | WorkspaceError::InvalidPath(_) => {
@@ -497,6 +544,59 @@ mod tests {
             err.to_string().contains("outside workspace"),
             "should explain the escape: {err}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn relative_to_root_translates_only_paths_inside_the_root() {
+        let dir = temp_workspace("relative_to_root");
+        std::fs::create_dir_all(dir.join("nested")).unwrap();
+        std::fs::write(dir.join("nested/a.txt"), "x").unwrap();
+
+        // Relative input is passed through untouched -- the SDK boundary still sees it verbatim.
+        assert_eq!(relative_to_root(&dir, "nested/a.txt"), "nested/a.txt");
+        assert_eq!(relative_to_root(&dir, "."), ".");
+
+        // An absolute path inside the root is rewritten to its relative spelling (the root itself
+        // is "."), including a file that does not exist yet, mapped through its parent.
+        assert_eq!(
+            relative_to_root(&dir, &dir.join("nested/a.txt").to_string_lossy()),
+            "nested/a.txt"
+        );
+        assert_eq!(
+            relative_to_root(&dir, &dir.join("nested/new.txt").to_string_lossy()),
+            "nested/new.txt"
+        );
+        assert_eq!(relative_to_root(&dir, &dir.to_string_lossy()), ".");
+
+        // Outside the root the input is returned untouched, so the boundary still rejects it.
+        assert_eq!(relative_to_root(&dir, "/etc/hosts"), "/etc/hosts");
+        let escaping = dir.join("..").to_string_lossy().into_owned();
+        assert_eq!(relative_to_root(&dir, &escaping), escaping);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn accepts_absolute_path_inside_the_workspace() {
+        let _guard = ENV_LOCK.lock().await;
+        let dir = temp_workspace("absolute_inside");
+        std::fs::write(dir.join("a.txt"), "first\n").unwrap();
+        // SAFETY: test-only env mutation; the test holds ENV_LOCK for its whole duration, so no other env-mutating test runs concurrently.
+        unsafe { std::env::set_var("SHIRLEY_WORKSPACE", &dir) };
+
+        let absolute = dir.join("a.txt").to_string_lossy().into_owned();
+        let out = read_text(&ToolContext::new(), &absolute, None, None)
+            .await
+            .unwrap();
+        assert!(
+            out.contains("     1 | first"),
+            "an absolute path inside the workspace should read: {out}"
+        );
+        // An absolute path outside the workspace is still an argument error naming the boundary.
+        let err = read(&ToolContext::new(), "/etc/hosts".to_string(), None, None)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ToolError::ArgumentsError(_)), "{err:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
