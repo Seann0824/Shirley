@@ -56,10 +56,6 @@
 [data-session-sidebar] .session-row-label {
   mask-image: linear-gradient(to right, #000 calc(100% - 1rem), transparent);
 }
-[data-session-sidebar] .group:hover .session-row-label,
-[data-session-sidebar] .group:focus-within .session-row-label {
-  mask-image: linear-gradient(to right, #000 calc(100% - 3.25rem), transparent);
-}
 
 /* Reinsman desktop UI: keeps only the base styles needed for conversation rendering,
    with shiwen's article-body / annotation / space customization layers stripped. */
@@ -96,6 +92,18 @@
   button,
   a {
     -webkit-tap-highlight-color: transparent;
+  }
+  /* Tailwind 4's preflight leaves `button` on the arrow cursor, so every control in the
+     app lost the hand. Restore it once here instead of repeating `cursor-pointer` on
+     each call site; disabled affordances (which are not clickable) are excluded. */
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  [role="menuitem"]:not([data-disabled]),
+  [role="option"]:not([aria-disabled="true"]),
+  [role="tab"]:not([aria-disabled="true"]),
+  [role="switch"]:not([aria-disabled="true"]),
+  summary {
+    cursor: pointer;
   }
 }
 

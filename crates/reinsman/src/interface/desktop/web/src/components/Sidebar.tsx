@@ -7,7 +7,7 @@ import {
   FolderPlus,
   Loader2,
   MoreHorizontal,
-  MessageSquarePlus,
+  SquarePen,
   Pencil,
   Pin,
   Moon,
@@ -618,12 +618,12 @@ export function Sidebar({
     // rename/delete). Hidden by default, shown on hover or focus; a pinned pin stays
     // visible to indicate the state.
     const actions = (open: (event: React.MouseEvent) => void) => (
-      // Absolutely positioned + faded in: while the actions were `hidden`, revealing them
-      // on hover shrank the label and re-wrapped the title. The overlay keeps the row
-      // geometry fixed; the actions stay an overlay revealed on hover / focus.
+      // In flow, not an overlay: on hover the group takes real row space and the label
+      // truncates to make room, so the buttons never sit on top of the title. The label
+      // clips instead of wrapping (HoverScrollLabel), so the row height never changes.
       <div
         data-session-actions
-        className="pointer-events-none absolute inset-y-0 right-1.5 flex translate-x-1 items-center gap-0.5 opacity-0 transition-interactive group-hover:pointer-events-auto group-hover:translate-x-0 group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:translate-x-0 group-focus-within:opacity-100"
+        className="hidden shrink-0 items-center gap-0.5 group-hover:flex group-focus-within:flex"
       >
         <button
           type="button"
@@ -663,15 +663,6 @@ export function Sidebar({
       >
         {(open) => (
           <>
-            {/* Active marker: grows out of the row's vertical centre instead of appearing at
-                full height, so moving between sessions reads as motion rather than a repaint. */}
-            <span
-              aria-hidden
-              className={cn(
-                "pointer-events-none absolute top-1/2 left-1.5 h-4 w-0.5 -translate-y-1/2 rounded-full bg-ink/40 transition-[opacity,scale] duration-quick ease-product",
-                active ? "scale-y-100 opacity-100" : "scale-y-50 opacity-0",
-              )}
-            />
             {isEditing ? (
               <input
                 autoFocus
@@ -769,7 +760,7 @@ export function Sidebar({
               else onAddProject();
             }}
           >
-            <MessageSquarePlus className="size-4 text-muted" />New session
+            <SquarePen className="size-4 text-muted" />New session
           </button>
         </div>
         {/* Pinned: manually pinned sessions, aggregated across projects (ChatGPT-Work-style
