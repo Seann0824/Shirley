@@ -30,6 +30,8 @@ import type { StateSnapshotWire } from "@/types/wire";
 export function ChatPage({
   activeProject,
   sessionName,
+  sessionTitle,
+  sidebarCollapsed,
   view,
   busy,
   error,
@@ -54,6 +56,10 @@ export function ChatPage({
 }: {
   activeProject: string | null;
   sessionName: string | null;
+  /** The session name shown in the title bar (the same string the OS window title carries). */
+  sessionTitle: string;
+  /** The shell's two floating buttons (expand + new session) own the top row while collapsed. */
+  sidebarCollapsed: boolean;
   view: SessionView;
   busy: boolean;
   error: string;
@@ -80,6 +86,21 @@ export function ChatPage({
 }) {
   return (
     <main ref={mainRef} aria-label="Conversation" className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+      {/* Session name bar. The window has no OS title bar, so the only grab surface used to be the
+          sidebar's top strip — this gives the conversation column its own, and keeps the session
+          name visible where the eye already is. No border: it is a drag surface, not a chrome band.
+          The column is `h-12` to match that strip. While the sidebar is collapsed the shell's two
+          floating buttons (AppLayout) own this row, so the name steps aside instead of colliding
+          with them — the whole row stays a drag region either way. */}
+      <header data-tauri-drag-region className="flex h-12 shrink-0 items-center select-none">
+        {!sidebarCollapsed && (
+          <div data-tauri-drag-region className="mx-auto flex w-full max-w-190 items-center px-6">
+            <span data-tauri-drag-region className="min-w-0 truncate text-body-sm text-muted">
+              {sessionTitle}
+            </span>
+          </div>
+        )}
+      </header>
       {/* Full-width column: the scroll viewport must span the whole right area so the
           wheel works over the side gutters too. The reading column itself stays 760px
           (`max-w-190`) and centered via the per-child wrappers below. */}

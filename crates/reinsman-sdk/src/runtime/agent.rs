@@ -14,6 +14,15 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 
+/// How many times one compaction is attempted before its failure aborts the stream.
+///
+/// A compaction request is a plain text-only completion, and the failures that reach the retry
+/// loop are the transient kind: a truncated stream, or a reply that came back without a usable
+/// summary (tool calls / empty text). Aborting the turn on the first one throws away a long
+/// conversation's chance to continue at all, so a couple of extra attempts are cheap insurance.
+/// It stays bounded: a persistent failure must still surface instead of spinning forever.
+const MAX_COMPACTION_ATTEMPTS: usize = 3;
+
 pub struct Agent {
     model_config: adapter::ModelConfig,
     client: reqwest::Client,
@@ -406,7 +415,7 @@ impl Agent {
             let mut total_usage = message::Usage::default();
             if self.compaction_pending {
                 yield AgentEvent::CompactionStarted;
-                let (usage, summary) = self.compact_context(&client).await?;
+                let (usage, summary) = self.compact_context_with_retry(&client).await?;
                 if let Some(summary) = summary {
                     yield AgentEvent::MessageAdded(summary);
                 }
@@ -444,7 +453,7 @@ impl Agent {
                 steps += 1;
                 if self.compaction_pending {
                     yield AgentEvent::CompactionStarted;
-                    let (usage, summary) = self.compact_context(&client).await?;
+                    let (usage, summary) = self.compact_context_with_retry(&client).await?;
                     if let Some(summary) = summary {
                         yield AgentEvent::MessageAdded(summary);
                     }
@@ -775,6 +784,30 @@ impl Agent {
     /// Difference from the old implementation: the old one **appended** the summary at the end
     /// (effectively eating the tail too), and the summarizer saw the whole conversation without
     /// knowing "what this turn's task is", so it forgot the task and invented next steps.
+    /// One compaction, retried up to [`MAX_COMPACTION_ATTEMPTS`] times.
+    ///
+    /// The retry is a pure re-run: `compact_context` only replaces `self.messages` after a usable
+    /// summary has been accepted, so a failed attempt leaves the working set and the pending flag
+    /// untouched — the next attempt sees exactly the same input. The last attempt's error is the
+    /// one reported, so the failure the user sees is the real one, not an earlier transient one.
+    async fn compact_context_with_retry(
+        &mut self,
+        client: &reqwest::Client,
+    ) -> Result<(message::Usage, Option<message::Message>), AgentError> {
+        let mut attempt = 1usize;
+        loop {
+            match self.compact_context(client).await {
+                Ok(product) => return Ok(product),
+                Err(error)
+                    if attempt < MAX_COMPACTION_ATTEMPTS && is_compaction_retryable(&error) =>
+                {
+                    attempt += 1;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
     async fn compact_context(
         &mut self,
         client: &reqwest::Client,
@@ -941,6 +974,17 @@ impl Agent {
             "compression produced no usage report".into(),
         ))
     }
+}
+
+/// Whether a failed compaction is worth another attempt.
+///
+/// A provider rejection (`BadRequest`, e.g. "context limit exceeded") is deterministic — the same
+/// request fails the same way — so retrying it only multiplies the error into the log and the
+/// bill. Everything transient (transport / rate limit / 5xx, per `is_retryable`) and every
+/// compaction-specific failure (a reply that came back with tool calls or empty text, a stream
+/// with no usage report) gets another attempt.
+fn is_compaction_retryable(error: &AgentError) -> bool {
+    matches!(error, AgentError::Compaction(_)) || error.is_retryable()
 }
 
 fn trim_compaction_tool_outputs(

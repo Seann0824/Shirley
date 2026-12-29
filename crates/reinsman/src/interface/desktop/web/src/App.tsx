@@ -1333,10 +1333,15 @@ export function App() {
     </div>
   );
 
+  // One string for both title surfaces: the OS window title and the chat column's name bar.
+  const sessionTitle =
+    (activeProject && sessionName && sessionTitles[viewKey(activeProject, sessionName)]) ||
+    (sessionName ? "New session" : "Reinsman");
+
   return (
     <>
       <AppLayout
-        title={(activeProject && sessionName && sessionTitles[viewKey(activeProject, sessionName)]) || (sessionName ? "New session" : "Reinsman")}
+        title={sessionTitle}
         sidebarCollapsed={sidebarCollapsed}
         onToggleSidebar={toggleSidebar}
         onNewChat={() => { activeProject ? void newSession(activeProject) : void addProject(); }}
@@ -1365,6 +1370,8 @@ export function App() {
         <ChatPage
           activeProject={activeProject}
           sessionName={sessionName}
+          sessionTitle={sessionTitle}
+          sidebarCollapsed={sidebarCollapsed}
           view={view}
           busy={busy}
           error={error}

@@ -744,11 +744,13 @@ export function Sidebar({
       {/* Window drag strip: the window has no title bar of its own (`titleBarStyle: "Overlay"`),
           so this row does both jobs — it reserves the gutter the macOS traffic lights float over
           (`pl-traffic-inset`) and it drags the window everywhere else. The collapse toggle is the only
-          control that lives here. */}
+          control that lives here, and it sits at the row's right end (the traffic-light gutter is
+          the left end, so the strip reads as a two-ended `justify-between` row — the gutter is a
+          padding, not a child, so `justify-between` alone would leave the toggle at the start). */}
       <div
         data-tauri-drag-region
         className={cn(
-          "flex h-12 shrink-0 items-center pr-2 select-none",
+          "flex h-12 shrink-0 items-center justify-end pr-2 select-none",
           trafficLights ? "pl-traffic-inset" : "pl-3",
         )}
       >
@@ -774,8 +776,8 @@ export function Sidebar({
             "Pinned" block above Projects). Order follows pin insertion order. */}
         {pinnedEntries.length > 0 && (
           <section className="mb-3">
-            <div className="flex h-8 items-center px-2">
-              <span className="min-w-0 truncate text-[0.875rem] font-medium text-muted">Pinned</span>
+            <div className="flex h-7 items-center px-2">
+              <span className="min-w-0 truncate text-label font-normal text-muted">Pinned</span>
             </div>
             <div role="listbox" aria-label="Pinned sessions" className="flex flex-col gap-0.5">
               {pinnedEntries.map(({ project, entry }) =>
@@ -802,9 +804,9 @@ export function Sidebar({
                 </ContextMenuItem>
               }
             >
-              <div className="group flex h-8 items-center gap-1 px-2">
+              <div className="group flex h-7 items-center gap-1 px-2">
                 <CollapsibleTrigger className="flex min-w-0 flex-1 items-center gap-1 text-left">
-                  <span className="min-w-0 truncate text-[0.875rem] font-medium text-muted transition-interactive group-hover:text-ink">
+                  <span className="min-w-0 truncate text-label font-normal text-muted transition-interactive group-hover:text-ink">
                     Projects
                   </span>
                   {/* One chevron rotated by state: swapping two icons pops, a rotation reads
