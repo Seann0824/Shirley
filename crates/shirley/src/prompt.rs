@@ -256,6 +256,31 @@ mod tests {
     }
 
     #[test]
+    fn render_has_no_tool_parameter_constraints() {
+        // Strategy, not schema: system.md says which tool to prefer and when, never how to fill
+        // its arguments. Parameter names and values belong to the tool schema sent with each
+        // request, so the two cannot drift apart when a parameter is renamed.
+        let dir = tempfile_dir("render_no_params");
+        let text = render(&dir);
+        for param in [
+            "start_line",
+            "line_count",
+            "files_only",
+            "include_ignored",
+            "include_hidden",
+            "fixed_strings",
+            "case_insensitive",
+            "max_results",
+            "action=",
+        ] {
+            assert!(
+                !text.contains(param),
+                "system prompt must not carry the parameter `{param}`; leave it to the tool schema"
+            );
+        }
+    }
+
+    #[test]
     fn render_notes_missing_guide() {
         let dir = tempfile_dir("render_missing");
         let text = render(&dir);

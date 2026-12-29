@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工具调用报错确认 — grep（正则 vs 路径）与 read（unknown field limit）</title>
+<style>
+  :root {
+    --bg: #faf9f6; --ink: #1d1c1a; --muted: #6b665e; --line: #e2ded4;
+    --card: #ffffff; --accent: #b4531c; --accent-bg: #fdf1e7;
+    --p0: #a42b2b; --p0-bg: #fbecec; --p1: #8a5a00; --p1-bg: #fdf4dd;
+    --p2: #2c5a7a; --p2-bg: #eaf2f8; --ok: #27633f; --ok-bg: #eaf6ee;
+    --code-bg: #f2efe8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.75 -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    padding: 0 20px 72px;
+  }
+  main { max-width: 920px; margin: 0 auto; }
+  header { padding: 48px 0 8px; border-bottom: 2px solid var(--ink); margin-bottom: 28px; }
+  h1 { font-size: 26px; line-height: 1.35; margin: 0 0 10px; letter-spacing: .01em; }
+  .sub { color: var(--muted); font-size: 13.5px; }
+  h2 { font-size: 19px; margin: 44px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  h3 { font-size: 16px; margin: 26px 0 8px; }
+  p { margin: 10px 0; }
+  code {
+    font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: var(--code-bg); padding: 1px 5px; border-radius: 3px;
+    word-break: break-all;
+  }
+  pre {
+    background: var(--code-bg); border-radius: 6px; padding: 12px 14px; overflow-x: auto;
+    font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  pre code { background: none; padding: 0; }
+  .tag {
+    display: inline-block; font-size: 11.5px; font-weight: 600; letter-spacing: .04em;
+    padding: 1px 7px; border-radius: 3px; vertical-align: 1px; margin-right: 6px;
+  }
+  .t-ok { color: var(--ok); background: var(--ok-bg); }
+  .t-warn { color: var(--p1); background: var(--p1-bg); }
+  .t-bad { color: var(--p0); background: var(--p0-bg); }
+  .t-accent { color: var(--accent); background: var(--accent-bg); }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    padding: 14px 18px; margin: 14px 0;
+  }
+  .card.ok { border-left: 3px solid var(--ok); }
+  .card.note { border-left: 3px solid #c98a1a; }
+  .card h3 { margin-top: 0; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 13.5px; }
+  th, td { border: 1px solid var(--line); padding: 7px 10px; text-align: left; vertical-align: top; }
+  th { background: #f0ece2; font-weight: 600; }
+  td code { font-size: 12px; }
+  ul, ol { margin: 8px 0; padding-left: 22px; }
+  li { margin: 5px 0; }
+  .lead { font-size: 15.5px; }
+  .lead li { margin: 8px 0; }
+  .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .good { color: var(--ok); font-weight: 600; }
+  .flat { color: var(--muted); }
+  .small { font-size: 12.5px; color: var(--muted); }
+  footer { margin-top: 56px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12.5px; }
+</style>
+</head>
+<body>
+<main>
+
+<header>
+  <h1>工具调用报错确认：grep「正则匹配」与 read「unknown field limit」</h1>
+  <p class="sub">Shirley 桌面端 · 只查证不改代码 · 所有结论附 file:line 或真实会话日志证据</p>
+</header>
+
+<h2>一、先回答你的问题：grep 支持正则吗？</h2>
+
+<div class="card ok">
+  <h3><span class="tag t-ok">结论</span>支持。这次失败和正则毫无关系，是 <code>path</code> 指向了不存在的目录。</h3>
+  <ul class="lead">
+    <li>截图里的报错是 <code>[execution error]: cannot search requested path: No such file or directory (os error 2)</code>，
+        它来自 <code>std::fs::metadata</code> 对目标路径的检查失败（<code>crates/shirley/src/tools/grep.rs:205-208</code>），
+        不是正则编译失败（正则编译失败会报 <code>invalid regex: ...</code>，见 <code>grep.rs:184-188</code>）。</li>
+    <li>grep 默认就把 <code>pattern</code> 当正则交给 <code>RegexBuilder</code>（<code>regex::bytes</code>），
+        只有 <code>fixed_strings: true</code> 时才用 <code>regex::escape</code> 转义（<code>grep.rs:179-182</code>）。
+        <code>\b</code> 这类词边界是 regex crate 原生语法，完全支持。</li>
+    <li>真正的错因：<code>path: "prompts"</code> 在工作区根下不存在。仓库根 <code>/Users/sean/Desktop/repo/Shirley</code> 下没有 <code>prompts/</code>，
+        实际目录是 <code>crates/shirley/prompts</code> 和 <code>crates/shirley-agent-sdk/prompts</code>。</li>
+  </ul>
+</div>
+
+<h3>决定性对照：同一条消息里的两路 grep，一通一失败</h3>
+
+<p>真实会话日志 <code>~/.shirley/workspaces/91ccf2c1-5223-5571-8554-84ec812b0220/sessions/20261229-172023.jsonl</code> 第 505 行，
+同一个 assistant 回合并行发了两个 grep：</p>
+
+<pre><code># 调用 A —— path 正确，用的是同一个 \blimit\b 正则
+{"pattern": "param\(description|line_count|start_line|\blimit\b",
+ "path": "crates/shirley/src/tools/read.rs"}
+  → 第 507 行返回正常匹配（read.rs:157 start_line / :159 line_count 等）
+
+# 调用 B —— 正则相同，path 不存在
+{"pattern": "\blimit\b", "path": "prompts"}
+  → 第 506 行：cannot search requested path: No such file or directory (os error 2)</code></pre>
+
+<p>同一个 <code>\blimit\b</code>，A 成功、B 失败，差别只有 <code>path</code>。这直接排除了「不支持正则匹配」。</p>
+
+<h3>顺带发现的两个小问题（不影响可用性）</h3>
+
+<table>
+  <tr><th>项</th><th>证据</th><th>说明</th></tr>
+  <tr>
+    <td>错误语义偏成 <code>ExecutionError</code></td>
+    <td><code>grep.rs:205-208</code>；对比 <code>grep.rs:337-344</code> 的 <code>path_error</code></td>
+    <td>越界 / 非法路径是 <code>ArgumentsError</code>（<code>ErrorKind::BadRequest</code>），但「工作区内路径不存在」走了
+        <code>ToolError::ExecutionError</code>（<code>ErrorKind::ToolFailure</code>，见
+        <code>crates/shirley-agent-sdk/src/tool/mod.rs:42-53</code>）。本质上同样是模型该换参数，
+        分类成 ArgumentsError 更准确。</td>
+  </tr>
+  <tr>
+    <td>报错没有提示工作区根目录</td>
+    <td><code>grep.rs:206</code> 的文案只有 <code>cannot search requested path: {error}</code></td>
+    <td>模型拿不到「<code>prompts</code> 该写成 <code>crates/shirley/prompts</code>」的线索，
+        不过它下一轮就自己用 bash 找到了（同文件第 508 行改用绝对存在的路径成功）。</td>
+  </tr>
+</table>
+
+<p class="small">全量统计（252 个 <code>~/.shirley/**/*.jsonl</code>，只看 role=tool 的字符串 content）：
+真实 <code>cannot search requested path</code> 出现 <b>3 次</b>（2 个文件）；真实 <code>invalid regex</code> 出现 <b>1 次</b>。
+grep 被调用 228 次。</p>
+
+<h2>二、上一张截图：read 的 <code>unknown field limit</code></h2>
+
+<div class="card ok">
+  <h3><span class="tag t-ok">结论</span>不是 bug，是模型自造了字段名，被 <code>deny_unknown_fields</code> 硬拒。</h3>
+  <ul class="lead">
+    <li>read 的真实参数只有三个：<code>path</code> / <code>start_line</code> / <code>line_count</code>
+        （<code>crates/shirley/src/tools/read.rs:153-159</code>）。全仓库（tools、prompts、Agent.md、docs）
+        和历史 git 记录里都<b>没有</b> <code>limit</code> 这个参数。</li>
+    <li>拒绝来自 <code>#[tool]</code> 宏生成的参数结构体：<code>#[serde(deny_unknown_fields)]</code>
+        （<code>crates/shirley-agent-sdk-macros/src/tool.rs:375</code>），
+        <code>serde_json::from_value::&lt;Arguments&gt;</code> 失败后包装成
+        <code>invalid tool arguments: {error}</code>（<code>tool.rs:407-411</code>）。</li>
+    <li>SDK 里<b>没有</b>任何工具参数别名 / 归一化层（全仓搜索 <code>normalize</code> 只命中
+        <code>adapter/tool_calling.rs:736</code> 一条关于 assistant message 的注释），所以不存在「本该兜住却没兜住」。</li>
+    <li>诱因：<code>line_count</code> 的描述写的是 <em>maximum number of lines to read</em>（<code>read.rs:158</code>），
+        <code>system.md:5-6</code> 也只点了 <code>start_line</code> 的名字没点 <code>line_count</code>，
+        模型顺手写了更常见的 <code>limit</code>。</li>
+    <li>可自纠：错误文本由 serde 直接给出 expected 列表并回填成 tool 消息
+        （<code>crates/shirley-agent-sdk/src/runtime/agent.rs:551-555</code>），
+        截图里下一轮 Read 用 <code>line_count:120 / start_line:255</code> 成功返回 lines 255-374。
+        代价 = 浪费一次模型往返。</li>
+  </ul>
+</div>
+
+<h3>不是个例（真实会话日志分布）</h3>
+
+<table>
+  <tr><th>被拒字段</th><th>次数</th><th>工具（expected 首字段）</th></tr>
+  <tr><td><code>findings</code></td><td class="num">12</td><td>todo（expected 以 goal 开头）</td></tr>
+  <tr><td><code>open_questions</code></td><td class="num">8</td><td>todo</td></tr>
+  <tr><td><code>limit</code></td><td class="num">7</td><td>read（expected 以 path 开头）</td></tr>
+  <tr><td><code>count</code></td><td class="num">5</td><td>read</td></tr>
+  <tr><td><code>status</code></td><td class="num">3</td><td>todo</td></tr>
+  <tr><td><code>-n</code></td><td class="num">2</td><td>grep（expected 以 pattern 开头）</td></tr>
+  <tr><td><code>step</code></td><td class="num">2</td><td>todo</td></tr>
+  <tr><td colspan="3" class="small">合计 39 次 / 18810 条 tool 消息 / 21 个文件（252 个文件全扫）。
+      read 参数名失败率 12/1521 = 0.79%；todo 25/2482 = 1.01%。</td></tr>
+</table>
+
+<h3>可选修法（本轮未改代码）</h3>
+<table>
+  <tr><th>方案</th><th>内容</th><th>评估</th></tr>
+  <tr><td>A</td><td>不改</td><td>0.79% 且能自纠，先观察</td></tr>
+  <tr><td>B</td><td><code>crates/shirley/prompts/system.md:5-6</code> 把 <code>line_count</code> 名字写出来</td><td>成本最低，直接消掉诱因</td></tr>
+  <tr><td>C</td><td>宏支持 <code>#[param(alias = "limit")]</code> → <code>serde(alias)</code></td><td>能一并覆盖 todo 的 <code>findings</code> / <code>open_questions</code></td></tr>
+  <tr><td>D</td><td>宏错误信息追加 "valid arguments are ..."</td><td>serde 已给 expected 列表，收益低</td></tr>
+</table>
+
+<h2>三、复算方法</h2>
+<pre><code>cd ~/.shirley &amp;&amp; python3 - &lt;&lt;'EOF'
+import glob, json, re, collections
+files = glob.glob('**/*.jsonl', recursive=True)
+pat = re.compile(r'unknown field `([^`]+)`, expected one of `([^`]+)`')
+fail, hit = collections.Counter(), set()
+for f in files:
+    for line in open(f, encoding='utf-8', errors='ignore'):
+        try: m = json.loads(line)
+        except Exception: continue
+        if m.get('role') != 'tool': continue
+        c = m.get('content')
+        if not isinstance(c, str): continue
+        for x in pat.finditer(c):
+            fail[x.group(1)] += 1; hit.add(f)
+print(len(files), 'files;', sum(fail.values()), 'arg-name rejections;', len(hit), 'files hit')
+print(fail.most_common())
+EOF</code></pre>
+
+<footer>
+  生成自 crates/shirley/src/tools/grep.rs、crates/shirley/src/tools/read.rs、
+  crates/shirley-agent-sdk-macros/src/tool.rs 与 ~/.shirley 真实会话日志。<br>
+  本轮只查证，未修改任何代码。
+</footer>
+
+</main>
+</body>
+</html>

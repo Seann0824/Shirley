@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shirley 工具参数报错反馈 — 现状确认（口径修正版）</title>
+<style>
+  :root {
+    --bg: #faf9f6; --ink: #1d1c1a; --muted: #6b665e; --line: #e2ded4;
+    --card: #ffffff; --accent: #b4531c; --accent-bg: #fdf1e7;
+    --p0: #a42b2b; --p0-bg: #fbecec; --p1: #8a5a00; --p1-bg: #fdf4dd;
+    --p2: #2c5a7a; --p2-bg: #eaf2f8; --ok: #27633f; --ok-bg: #eaf6ee;
+    --code-bg: #f2efe8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.75 -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    padding: 0 20px 72px;
+  }
+  main { max-width: 920px; margin: 0 auto; }
+  header { padding: 48px 0 8px; border-bottom: 2px solid var(--ink); margin-bottom: 28px; }
+  h1 { font-size: 26px; line-height: 1.35; margin: 0 0 10px; letter-spacing: .01em; }
+  .sub { color: var(--muted); font-size: 13.5px; }
+  h2 { font-size: 19px; margin: 44px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  h3 { font-size: 16px; margin: 26px 0 8px; }
+  p { margin: 10px 0; }
+  code {
+    font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: var(--code-bg); padding: 1px 5px; border-radius: 3px;
+    word-break: break-all;
+  }
+  pre {
+    background: var(--code-bg); border-radius: 6px; padding: 12px 14px; overflow-x: auto;
+    font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  pre code { background: none; padding: 0; }
+  .tag {
+    display: inline-block; font-size: 11.5px; font-weight: 600; letter-spacing: .04em;
+    padding: 1px 7px; border-radius: 3px; vertical-align: 1px; margin-right: 6px;
+  }
+  .t-ok { color: var(--ok); background: var(--ok-bg); }
+  .t-warn { color: var(--p1); background: var(--p1-bg); }
+  .t-bad { color: var(--p0); background: var(--p0-bg); }
+  .t-accent { color: var(--accent); background: var(--accent-bg); }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    padding: 14px 18px; margin: 14px 0;
+  }
+  .card.ok { border-left: 3px solid var(--ok); }
+  .card.note { border-left: 3px solid #c98a1a; }
+  .card h3 { margin-top: 0; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 13.5px; }
+  th, td { border: 1px solid var(--line); padding: 7px 10px; text-align: left; vertical-align: top; }
+  th { background: #f0ece2; font-weight: 600; }
+  td code { font-size: 12px; }
+  ul, ol { margin: 8px 0; padding-left: 22px; }
+  li { margin: 5px 0; }
+  .lead { font-size: 15.5px; }
+  .lead li { margin: 8px 0; }
+  .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .good { color: var(--ok); font-weight: 600; }
+  .flat { color: var(--muted); }
+  .small { font-size: 12.5px; color: var(--muted); }
+  footer { margin-top: 56px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12.5px; }
+</style>
+</head>
+<body>
+
+<main>
+<header>
+  <h1>工具参数报错反馈：模型现在到底收到什么？</h1>
+  <div class="sub">只确认，未改任何代码 · 证据取自仓库源码与 ~/.shirley 下 252 个会话 jsonl（数字为撰写时快照）</div>
+</header>
+
+<div class="card note">
+  <h3>先修正上一版的口径</h3>
+  <p>上一版（以及更早的 <code>reports/tool-error-confirmation.html</code>）用「在任何 tool 输出里搜到 <code>unknown field ... expected one of ...</code> 就算一次」的宽松口径，
+  把<strong>引用了错误文本的普通输出</strong>（读 <code>tools.rs</code> 源码、读旧报告本身、bash/grep 的回显）也算进去了 —— 这类噪音当前有 <strong>22 条</strong>，旧报告里
+  <code>limit 7</code> 基本都是这么来的。收紧口径：<strong>只看 tool 消息正文就是以 <code>[invalid arguments]</code> 开头的真报错</strong>。</p>
+</div>
+
+<div class="card ok">
+  <h3>一句话结论</h3>
+  <p class="lead">有「help」，但不是单独的 help 字段 —— 就是 serde 自带的 <code>expected one of ...</code> 合法字段清单，只覆盖「传了不存在的字段名」这一类。
+  模型自己传错参数导致的真报错共有 <strong>77 条</strong>（unknown field 28、path outside workspace 21、arguments not valid JSON 19、语义校验 8、invalid type 1），
+  其中带合法字段列表的只有 <strong>28 条 unknown field</strong>，28/28 都带。其余各类（含 path outside workspace、语义校验）没有 help。</p>
+</div>
+
+<h2>1. 模型真实看到的文本（原样摘自日志）</h2>
+<pre><code>[invalid arguments]: invalid tool arguments: unknown field `findings`, expected one of `goal`, `steps`, `add_findings`, `add_open_questions`, `clear`
+[invalid arguments]: invalid tool arguments: unknown field `step`, expected `text` or `status`
+[invalid arguments]: invalid tool arguments: unknown field `count`, expected one of `path`, `start_line`, `line_count`
+[invalid arguments]: invalid tool arguments: unknown field `-n`, expected one of `pattern`, `path`, `glob`, `case_insensitive`, `fixed_strings`, `files_only`, `max_results`, `include_ignored`, `include_hidden`</code></pre>
+<p>整条消息只有这一段文本，没有别的字段。前缀 <code>[invalid arguments]:</code> 用来和 <code>[execution error]:</code> / <code>[tool not found]:</code> 区分（模型看到的前缀就知道「改参数」还是「换策略」）。</p>
+
+<h2>2. 文本是怎么拼出来的（三步）</h2>
+<table>
+  <tr><th>步骤</th><th>位置</th><th>做了什么</th></tr>
+  <tr><td>解析</td><td><code>crates/shirley-agent-sdk-macros/src/tool.rs:374-375</code></td><td>macro 生成的 <code>Arguments</code> 带 <code>#[derive(Deserialize, JsonSchema)]</code> + <code>#[serde(deny_unknown_fields)]</code>，未知字段被硬拒绝</td></tr>
+  <tr><td>包装</td><td><code>crates/shirley-agent-sdk-macros/src/tool.rs:404-411</code></td><td><code>serde_json::from_value::&lt;Arguments&gt;</code> 失败 → <code>ToolError::ArgumentsError(format!("invalid tool arguments: &#123;error&#125;"))</code>，serde 原文原样拼进去</td></tr>
+  <tr><td>前缀</td><td><code>crates/shirley-agent-sdk/src/tool/mod.rs:39</code></td><td><code>#[error("[invalid arguments]: &#123;0&#125;")]</code>；<code>:46-50</code> 归到 <code>ErrorKind::BadRequest</code></td></tr>
+  <tr><td>回传</td><td><code>crates/shirley-agent-sdk/src/runtime/agent.rs:548-556</code></td><td><code>MessageContent::text(error.to_string())</code> 直接写进 <code>Message::Tool&#123;content&#125;</code>，模型下一轮读到</td></tr>
+</table>
+<p>手写工具（不走 macro）也是同一套写法，报错文本完全一致：
+<code>crates/shirley/src/tools/todo.rs:94-97</code>（<code>TodoUpdate</code> / <code>TodoStep</code> 同样 <code>deny_unknown_fields</code>：<code>crates/shirley/src/domain/todo.rs:79</code> 与 <code>:95</code>）、
+<code>crates/shirley/src/subagent/tool.rs:125-127</code>、<code>crates/shirley/src/tools/media.rs:262-264</code>、<code>crates/shirley/src/tools/recall.rs:76-79</code>。
+整个仓库 5 处 <code>invalid tool arguments:</code> 拼装点，措辞完全统一。</p>
+
+<h2>3. 历史统计（252 个 jsonl，口径收紧 = 正文以 <code>[invalid arguments]</code> 开头）</h2>
+<p>真报错 <strong>77 条</strong>（分布在 48 个文件；同期 tool 消息总数约 1.86 万）：</p>
+<table>
+  <tr><th>类别</th><th class="num">条数</th><th>说明</th></tr>
+  <tr><td>unknown field（serde）</td><td class="num">28</td><td>findings 11 / open_questions 7 / count 4 / status 2 / step 2 / <code>true</code> 1 / <code>-n</code> 1；<strong>28/28 都带 <code>expected ...</code> 列表</strong> —— 唯一的「help」</td></tr>
+  <tr><td>path outside workspace</td><td class="num">21</td><td><code>[path outside workspace]: /abs/path</code>（<code>WorkSpace::resolve</code>），<strong>不告诉模型工作区根在哪</strong></td></tr>
+  <tr><td>arguments not valid JSON</td><td class="num">19</td><td>serde 的位置信息，如 <code>expected `,` or `&#125;` at line 2 column 1</code></td></tr>
+  <tr><td>semantic / custom</td><td class="num">8</td><td>手写校验，如 todo <code>at most one step may be in_progress at a time</code>（<code>domain/todo.rs:144</code>）、<code>`task` exceeds the 4000-char cap</code></td></tr>
+  <tr><td>invalid type（serde）</td><td class="num">1</td><td>把整个值原样回显 → 这条 1392 字符（一整个长字符串被 echo）</td></tr>
+  <tr><td>missing field（serde）</td><td class="num">0</td><td>日志里没出现；serde 对缺必填字段只给 <code>missing field `x`</code>，<strong>不带合法字段列表</strong></td></tr>
+</table>
+<p class="small">为什么和旧报告的 39 对不上：旧口径用正则全文匹配任何 tool 输出，其中 22 条是引用（读源码 / 读文档 / 读旧报告 / bash 回显里的 <code>unknown field ...</code> 字样），并非模型真的收到了该报错。
+另注意：当前活动会话日志在 /rewind 时会被重写，统计数字会随会话写入变化，读的是快照。</p>
+
+<h2>4. 有 vs. 没有</h2>
+<table>
+  <tr><th>场景</th><th>模型现在收到的</th><th></th></tr>
+  <tr><td>传了不存在的字段名</td><td><code>unknown field `x`, expected one of ...</code></td><td><span class="tag t-ok">有 help</span></td></tr>
+  <tr><td>缺必填字段</td><td><code>missing field `x`</code>，无列表</td><td><span class="tag t-warn">弱</span></td></tr>
+  <tr><td>字段类型错</td><td><code>invalid type: &lt;整个值&gt;, expected &lt;类型&gt;</code>，可能很长</td><td><span class="tag t-warn">弱</span></td></tr>
+  <tr><td>参数不是合法 JSON</td><td>serde 位置信息（<code>expected `,` or `&#125;` at line N column M</code>）</td><td><span class="tag t-warn">弱</span></td></tr>
+  <tr><td>枚举值错（subagent action）</td><td><code>unknown action `x` (expected spawn / fork / wait / list / status / cancel)</code>（<code>subagent/tool.rs:224-226</code>）</td><td><span class="tag t-ok">有 help</span></td></tr>
+  <tr><td>语义校验（todo 状态、cap、timeout）</td><td>手写一句话，如 <code>`timeout_ms` must be between 1 and 3600000</code>（<code>subagent/tool.rs:236</code>）</td><td><span class="tag t-warn">无建议</span></td></tr>
+  <tr><td>路径越界</td><td><code>[path outside workspace]: /abs/path</code>，不说工作区根在哪</td><td><span class="tag t-warn">无</span></td></tr>
+  <tr><td>路径不存在（grep）</td><td><code>[execution error]: cannot search requested path: No such file or directory (os error 2)</code>（<code>grep.rs:205-208</code>）</td><td><span class="tag t-warn">无</span></td></tr>
+  <tr><td>「你是不是想用 <code>line_count</code>」之类的别名猜测</td><td>没有</td><td><span class="tag t-bad">无</span></td></tr>
+  <tr><td>回显传入的 parameters / 引用 schema 的 description</td><td>没有</td><td><span class="tag t-bad">无</span></td></tr>
+  <tr><td>报错里点名是哪个工具</td><td>没有（靠 <code>tool_call_id</code> 配对）</td><td><span class="tag t-bad">无</span></td></tr>
+  <tr><td>结构化 help 字段</td><td>没有：<code>ToolError</code> 只有 4 个变体 <code>ExecutionError / RepetitionError / NotFoundError / ArgumentsError</code>（<code>tool/mod.rs:29-40</code>），全部只带一个 String</td><td><span class="tag t-bad">无</span></td></tr>
+</table>
+
+<h2>5. 别混淆：content 模式的纠错模板不是这条路</h2>
+<p><code>crates/shirley-agent-sdk/prompts/tool_calling_errors.md</code> 里有 5 条「可回显纠错」模板（<code>missing_name</code> / <code>invalid_params</code> / <code>truncated_params</code> / <code>leading_text</code> / <code>unclosed_tool</code>）。
+那是 <strong>content 模式（XML 工具调用）解析错误</strong>的回退通道，走的是 <code>__protocol__</code> 这个保留工具名；
+和这次的 function calling 参数校验是两条路，对「传了不存在的参数」不起作用。</p>
+
+<h2>6. 自纠观察</h2>
+<p>截图中 read 那次（传 <code>limit</code> 被拒）下一轮模型自己改成 <code>line_count: 120</code> 就成功了。unknown field 之后模型下一轮自纠属于常态 ——
+代价就是浪费一次模型往返（外加一次 tool 消息的 token）。</p>
+
+<h2>7. 待你拍板（本轮未动代码）</h2>
+<ul>
+  <li><strong>A</strong>：不改。unknown field 已有 serde 的 expected 列表，自纠率看起来够用。</li>
+  <li><strong>B</strong>：把字段名写进 <code>system.md</code> —— <span class="tag t-bad">已作废</span>（与你定的「prompt 只留策略，参数交给 tools schema」冲突）。</li>
+  <li><strong>C</strong>：macro 支持 <code>#[param(alias = ...)]</code> → serde <code>alias</code>，直接接受 <code>limit</code> / <code>findings</code> 这类常见误写。</li>
+  <li><strong>D</strong>：错误文本追加一句「valid arguments: ...」/ 回显传入参数 —— serde 已经给了列表，收益存疑。</li>
+  <li><strong>E</strong>：给「没有 help」的那几类补一句线索：<code>path outside workspace</code> 报出工作区根、语义校验给改法提示、<code>missing field</code> 带合法字段列表。这一类目前<strong>确实没有 help</strong>。</li>
+</ul>
+
+<footer>
+证据来源：仓库源码行号见正文；日志统计脚本扫描 <code>~/.shirley/**/*.jsonl</code>（252 个文件），口径 = <code>role=tool</code> 且正文以 <code>[invalid arguments]</code> 开头。本轮未修改任何代码。
+</footer>
+</main>
+</body>
+</html>

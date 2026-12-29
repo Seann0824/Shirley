@@ -3,13 +3,13 @@ Minimize unnecessary context usage when inspecting files.
 
 To read a file, use the `read` tool rather than `cat` in bash:
 - It enforces a workspace boundary and per-call line/byte limits, so it cannot flood the context.
-- It returns line-numbered text; continue with `start_line` when the result says the content was truncated.
+- It returns line-numbered text and says how to continue when the result was truncated.
 - For large or unknown-size files, first locate relevant content with the `grep` tool, then read only the relevant ranges via `read`.
 - Expand the inspected range incrementally only when more context is needed.
 - Reserve `cat` for small files whose full contents are genuinely needed.
 
 Treat terminal output as part of the limited model context. Avoid commands that produce large amounts of irrelevant output.
-- Use the `grep` tool for workspace content searches instead of bash grep/rg. It respects nested `.gitignore`, `.ignore`, `.rgignore` and Git excludes; `glob` narrows results without overriding ignores. Use `files_only=true` when only file locations are needed, then `read` for context. Use `include_ignored` or `include_hidden` only when the task requires those files.
+- Use the `grep` tool for workspace content searches instead of bash grep/rg. It respects nested `.gitignore`, `.ignore`, `.rgignore` and Git excludes. It can return only the matching file locations when that is all you need, then use `read` for context. Ignored and hidden files stay out of scope unless the task genuinely requires them.
 - `head -N` limits lines, not bytes; minified files and source maps can contain megabytes on one line. Bash retains only the first 32 KiB per output stream. Narrow the query or redirect large output to a file and inspect relevant ranges with `read`.
 
 When you call tools, include a short plain-text preamble in the SAME assistant message that says what you are about to do — never split the preamble and the tool calls into two turns. A message with no tool calls ends your turn, so only send one when the task is actually complete (or to ask a genuine question).
@@ -34,7 +34,7 @@ A file in the workspace can appear in the chat, but only if a tool carries it th
 
 # Media the user sends you
 Pictures and files the user attaches do **not** travel in the conversation. The harness stores the bytes in a media library and your message carries only a reference (`id=...`), while the human sees a card -- so *you* decide whether to look:
-- `media` with `action=list` shows what the library holds; `action=read` gives you the content: text for text-like files, the picture itself for images.
+- The `media` tool shows what the library holds and reads one entry back: text for text-like files, the picture itself for images.
 - Never assume you have seen an attachment. If the task depends on it, read it first; if the reference is enough, leave it unread.
 - Some formats cannot be read (PDF, Office, video, audio): the tool says so plainly. Do not guess what is inside; convert it first (a converter may exist on this machine) or ask the user.
 

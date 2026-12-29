@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shirley system.md 去参数约束 — 策略归 prompt、参数归 schema</title>
+<style>
+  :root {
+    --bg: #faf9f6; --ink: #1d1c1a; --muted: #6b665e; --line: #e2ded4;
+    --card: #ffffff; --accent: #b4531c; --accent-bg: #fdf1e7;
+    --p0: #a42b2b; --p0-bg: #fbecec; --p1: #8a5a00; --p1-bg: #fdf4dd;
+    --p2: #2c5a7a; --p2-bg: #eaf2f8; --ok: #27633f; --ok-bg: #eaf6ee;
+    --code-bg: #f2efe8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.75 -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    padding: 0 20px 72px;
+  }
+  main { max-width: 920px; margin: 0 auto; }
+  header { padding: 48px 0 8px; border-bottom: 2px solid var(--ink); margin-bottom: 28px; }
+  h1 { font-size: 26px; line-height: 1.35; margin: 0 0 10px; letter-spacing: .01em; }
+  .sub { color: var(--muted); font-size: 13.5px; }
+  h2 { font-size: 19px; margin: 44px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  h3 { font-size: 16px; margin: 26px 0 8px; }
+  p { margin: 10px 0; }
+  code {
+    font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: var(--code-bg); padding: 1px 5px; border-radius: 3px;
+    word-break: break-all;
+  }
+  pre {
+    background: var(--code-bg); border-radius: 6px; padding: 12px 14px; overflow-x: auto;
+    font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  pre code { background: none; padding: 0; }
+  .tag {
+    display: inline-block; font-size: 11.5px; font-weight: 600; letter-spacing: .04em;
+    padding: 1px 7px; border-radius: 3px; vertical-align: 1px; margin-right: 6px;
+  }
+  .t-ok { color: var(--ok); background: var(--ok-bg); }
+  .t-warn { color: var(--p1); background: var(--p1-bg); }
+  .t-bad { color: var(--p0); background: var(--p0-bg); }
+  .t-accent { color: var(--accent); background: var(--accent-bg); }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    padding: 14px 18px; margin: 14px 0;
+  }
+  .card.ok { border-left: 3px solid var(--ok); }
+  .card.note { border-left: 3px solid #c98a1a; }
+  .card h3 { margin-top: 0; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 13.5px; }
+  th, td { border: 1px solid var(--line); padding: 7px 10px; text-align: left; vertical-align: top; }
+  th { background: #f0ece2; font-weight: 600; }
+  td code { font-size: 12px; }
+  ul, ol { margin: 8px 0; padding-left: 22px; }
+  li { margin: 5px 0; }
+  .lead { font-size: 15.5px; }
+  .lead li { margin: 8px 0; }
+  .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .good { color: var(--ok); font-weight: 600; }
+  .flat { color: var(--muted); }
+  .small { font-size: 12.5px; color: var(--muted); }
+  footer { margin-top: 56px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12.5px; }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>system.md 只写策略，参数交给 tools schema</h1>
+  <div class="sub">Shirley · crates/shirley/prompts/system.md + subagent_guide.md + prompt.rs 守卫测试 · 2026-12-29</div>
+</header>
+
+<h2>结论</h2>
+<div class="card ok">
+  <p><strong>策略 = 优先使用专用工具。</strong>system prompt 只回答「用哪个工具、什么时候用、什么时候跳过」，不再出现任何参数名与取值（<code>start_line</code> / <code>files_only=true</code> / <code>include_ignored</code> / <code>include_hidden</code> / <code>action=list</code> / <code>action=read</code> / <code>action: spawn</code> / <code>detach: true</code> / <code>tools</code> / <code>deny_tools</code>）。参数一律由每次请求的 <code>tools</code> 字段（JSON Schema）携带，避免两份真相互相漂移。</p>
+</div>
+
+<h2>删掉的参数约束，都在 schema 里都有一份</h2>
+<table>
+  <thead><tr><th>被删的 prompt 文本</th><th>schema 里的对应位置</th><th>状态</th></tr></thead>
+  <tbody>
+    <tr><td><code>continue with `start_line` …</code></td><td><code>read.rs:154-159</code> 参数 <code>path</code> / <code>start_line</code> / <code>line_count</code> 各有描述；截断时输出自带续读提示</td><td>已删，信息不丢</td></tr>
+    <tr><td><code>glob</code> / <code>files_only=true</code> / <code>include_ignored</code> / <code>include_hidden</code></td><td><code>grep.rs:43</code> 工具描述已写明 <code>files_only</code> / <code>include_ignored</code> / <code>include_hidden</code> / <code>glob</code> / <code>fixed_strings</code> 语义</td><td>已删，信息不丢</td></tr>
+    <tr><td><code>`media` with `action=list` … `action=read`</code></td><td><code>media.rs:46-52</code> 工具描述已写 <code>list</code> / <code>info</code> / <code>read</code>；参数 <code>action</code> 有 enum</td><td>已删，信息不丢</td></tr>
+    <tr><td><code>action: spawn</code> / <code>action: fork</code> / <code>detach: true</code> / <code>action: wait</code> / <code>tools</code> / <code>deny_tools</code></td><td><code>subagent/tool.rs:40-85</code> 工具描述与每个参数描述（含 <code>action</code> enum 六值、<code>detach</code>、<code>tools</code>、<code>deny_tools</code>、<code>timeout_ms</code>）</td><td>已删，信息不丢</td></tr>
+  </tbody>
+</table>
+
+<h2>改动</h2>
+<table>
+  <thead><tr><th>文件</th><th>改动</th></tr></thead>
+  <tbody>
+    <tr><td><code>crates/shirley/prompts/system.md</code></td><td>3 处改写成纯策略句：read 截断续读不再点名 <code>start_line</code>；grep 段只保留「代替 bash grep/rg + 尊重 .gitignore」和「能只给文件位置」「忽略/隐藏文件默认在范围外」的策略；media 段改成「`media` shows what the library holds and reads one entry back」</td></tr>
+    <tr><td><code>crates/shirley/prompts/subagent_guide.md</code></td><td>删掉 <code>Usage:</code> 五点参数约束，保留「dispatch 会阻塞直到返回、可一轮并行多个、子 agent 不能再派」「写任务要写成完整独立的 brief」；「用/不用 subagent」的条件清单原样保留</td></tr>
+    <tr><td><code>crates/shirley/src/prompt.rs</code></td><td>新增守卫测试 <code>render_has_no_tool_parameter_constraints</code>：断言渲染后的 system prompt 不含 <code>start_line</code> / <code>line_count</code> / <code>files_only</code> / <code>include_ignored</code> / <code>include_hidden</code> / <code>fixed_strings</code> / <code>case_insensitive</code> / <code>max_results</code> / <code>action=</code></td></tr>
+  </tbody>
+</table>
+
+<pre><code> crates/shirley/prompts/subagent_guide.md |  8 ++------
+ crates/shirley/prompts/system.md         |  6 +++---
+ crates/shirley/src/prompt.rs             | 25 +++++++++++++++++++++++++
+ 3 files changed, 30 insertions(+), 9 deletions(-)</code></pre>
+
+<h2>保留的策略句（改后 system.md 的样子）</h2>
+<pre><code>To read a file, use the `read` tool rather than `cat` in bash:
+- It enforces a workspace boundary and per-call line/byte limits, so it cannot flood the context.
+- It returns line-numbered text and says how to continue when the result was truncated.
+- For large or unknown-size files, first locate relevant content with the `grep` tool, then read only the relevant ranges via `read`.
+- Expand the inspected range incrementally only when more context is needed.
+- Reserve `cat` for small files whose full contents are genuinely needed.
+
+- Use the `grep` tool for workspace content searches instead of bash grep/rg. It respects nested `.gitignore`, `.ignore`, `.rgignore` and Git excludes. It can return only the matching file locations when that is all you need, then use `read` for context. Ignored and hidden files stay out of scope unless the task genuinely requires them.
+
+- The `media` tool shows what the library holds and reads one entry back: text for text-like files, the picture itself for images.</code></pre>
+
+<h2>验证</h2>
+<table>
+  <thead><tr><th>命令</th><th>结果</th></tr></thead>
+  <tbody>
+    <tr><td><code>cargo fmt --all -- --check</code></td><td><span class="tag t-ok">FMT_OK</span></td></tr>
+    <tr><td><code>cargo clippy --workspace --all-targets --features server</code></td><td><span class="tag t-ok">exit 0</span>（既有 129 条 warning，均非本次改动）</td></tr>
+    <tr><td><code>cargo test --workspace --features server</code></td><td><span class="tag t-ok">625 passed / 0 failed</span></td></tr>
+    <tr><td>prompt 单测</td><td><span class="tag t-ok">19 passed</span>，含新守卫测试</td></tr>
+  </tbody>
+</table>
+
+<h2>没动的地方（留着，说明理由）</h2>
+<ul>
+  <li><code>docs/grep.md</code> 仍写着 <code>files_only=true</code> / <code>include_ignored</code> 等 —— 那是工具文档，不是发给模型的 prompt，属于合法位置。</li>
+  <li><code>read.rs:157-159</code> 的 <code>line_count</code> 描述文字仍是 "maximum number of lines to read…"（字段名靠 schema 的 key 本身）；按新策略不改 prompt 去纠偏，字段名就是 schema 的 key。</li>
+  <li><code>system.md</code> 里的 <code>read</code> / <code>grep</code> / <code>todo</code> / <code>recall</code> / <code>media</code> / <code>bash</code> 是工具名而非参数名，属于策略句，保留。</li>
+</ul>
+
+<footer>本报告只覆盖本次 system.md / subagent_guide.md / prompt.rs 改动；上一轮的 grep 正则与 read limit 根因见 <code>reports/tool-error-confirmation.html</code>。</footer>
+</main>
+</body>
+</html>

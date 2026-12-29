@@ -11,10 +11,6 @@ Do not use a subagent when:
 - You need the raw output yourself to reason step by step.
 - The task is a single quick command you could just run directly.
 
-Usage:
-- `action: spawn` gives a clean child (only `task` is visible to it); `action: fork` gives the child a snapshot of this conversation.
-- Both block until the child finishes and return its answer. Pass `detach: true` to run it in the background and collect later with `action: wait`.
-- Narrow the child's tools with `tools` (allowlist) and/or `deny_tools`.
-- A child can never dispatch another child.
+A dispatched child blocks until it finishes and returns its answer, so several independent sub-tasks can be dispatched in one turn. A child can never dispatch another child.
 
-Write `task` as a complete, standalone instruction: state the goal, any constraints, and exactly what to report back.
+Write the instruction as a complete, standalone brief: state the goal, any constraints, and exactly what to report back.
