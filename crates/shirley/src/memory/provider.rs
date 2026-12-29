@@ -102,9 +102,11 @@ impl MemoryRuntime {
             .await
             {
                 Ok(Ok(_)) => {}
-                Ok(Err(error)) => eprintln!("[memory:sync] using offline memory: {error}"),
+                Ok(Err(error)) => crate::log::info!("[memory:sync] using offline memory: {error}"),
                 Err(_) => {
-                    eprintln!("[memory:sync] pre-turn sync timed out; using offline memory");
+                    crate::log::info!(
+                        "[memory:sync] pre-turn sync timed out; using offline memory"
+                    );
                 }
             }
         }
@@ -461,13 +463,13 @@ fn trace_hits(leg: &str, query: &str, has_vector: bool, hits: &[Scored]) {
     if !memory_debug_enabled() {
         return;
     }
-    eprintln!(
+    crate::log::info!(
         "[memory:debug] {leg} query={query:?} semantic_leg={} hits={}",
         if has_vector { "on" } else { "off (bm25 only)" },
         hits.len()
     );
     for (rank, hit) in hits.iter().enumerate() {
-        eprintln!(
+        crate::log::info!(
             "[memory:debug]   #{rank} source={} score={:.4} id={}",
             hit.source.label(),
             hit.score,

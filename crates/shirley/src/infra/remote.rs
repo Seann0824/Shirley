@@ -197,7 +197,7 @@ pub fn start_sync_worker(global: std::path::PathBuf) {
         loop {
             interval.tick().await;
             if let Err(error) = sync_once(&global).await {
-                eprintln!("[memory:sync] {error}");
+                crate::log::info!("[memory:sync] {error}");
             }
         }
     });

@@ -106,7 +106,7 @@ fn scan_root(root: &Path) -> Vec<SkillMeta> {
         match parse_skill(&text, dir_name, dir.clone()) {
             Ok(meta) => skills.push(meta),
             Err(error) => {
-                eprintln!("[skills] skipping {}: {error}", skill_file.display());
+                crate::log::info!("[skills] skipping {}: {error}", skill_file.display());
             }
         }
     }

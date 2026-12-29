@@ -1369,7 +1369,7 @@ impl SessionManager {
         let mut written: Vec<String> = Vec::new();
         match factory.curate(&messages, &session_ref, &model_config).await {
             Ok(outcome) if !outcome.empty || !outcome.written.is_empty() => {
-                eprintln!(
+                crate::log::info!(
                     "[memory] curated `{session_ref}`: {} written, {} rejected",
                     outcome.written.len(),
                     outcome.rejected.len()
@@ -1377,19 +1377,21 @@ impl SessionManager {
                 written.extend(outcome.written);
             }
             Ok(_) => {}
-            Err(error) => eprintln!("[memory] curation for `{session_ref}` failed: {error}"),
+            Err(error) => {
+                crate::log::info!("[memory] curation for `{session_ref}` failed: {error}");
+            }
         }
         // V2-D: write this session's accumulated retrieval hit counts back to the entries (usage_count / utility).
         match memory.flush_usage() {
             Ok(0) => {}
-            Ok(n) => eprintln!("[memory] flushed usage for {n} entr(y/ies)"),
-            Err(error) => eprintln!("[memory] usage flush failed: {error}"),
+            Ok(n) => crate::log::info!("[memory] flushed usage for {n} entr(y/ies)"),
+            Err(error) => crate::log::info!("[memory] usage flush failed: {error}"),
         }
         // V2-B/C: after incremental curation, trigger periodic consolidation by threshold (sleep learning).
         if factory.should_consolidate() {
             match factory.consolidate(&model_config).await {
                 Ok(outcome) if !outcome.empty => {
-                    eprintln!(
+                    crate::log::info!(
                         "[memory] consolidated: {} merged, {} superseded, {} requalified, {} rejected",
                         outcome.merged,
                         outcome.superseded,
@@ -1399,7 +1401,7 @@ impl SessionManager {
                     written.extend(outcome.written);
                 }
                 Ok(_) => {}
-                Err(error) => eprintln!("[memory] consolidation failed: {error}"),
+                Err(error) => crate::log::info!("[memory] consolidation failed: {error}"),
             }
         }
         // The cloud owns memory: upload what we just wrote, then the cloud's authoritative record
@@ -1409,23 +1411,24 @@ impl SessionManager {
             match crate::remote::RemoteConfig::load(global) {
                 Ok(remote) if !remote.url.is_empty() && remote.sync_personal_memory => {
                     match crate::memory::sync::push_written(global, &remote, &written).await {
-                        Ok(report) => eprintln!(
+                        Ok(report) => crate::log::info!(
                             "[memory:sync] pushed {} entr(y/ies) to the cloud, {} reconciled locally",
-                            report.uploaded, report.downloaded
+                            report.uploaded,
+                            report.downloaded
                         ),
-                        Err(error) => eprintln!("[memory:sync] push failed: {error}"),
+                        Err(error) => crate::log::info!("[memory:sync] push failed: {error}"),
                     }
                 }
                 Ok(_) => {}
-                Err(error) => eprintln!("[memory:sync] cloud config unreadable: {error}"),
+                Err(error) => crate::log::info!("[memory:sync] cloud config unreadable: {error}"),
             }
         }
         // V2.5: after both incremental / consolidation are persisted, embed new entries and clean orphan vectors, so the next hybrid retrieval
         // semantic leg is immediately usable (a no-op when embedding is not configured).
         match memory.refresh_vectors().await {
             Ok(0) => {}
-            Ok(n) => eprintln!("[memory] embedded {n} entr(y/ies) into the vector index"),
-            Err(error) => eprintln!("[memory] vector refresh failed: {error}"),
+            Ok(n) => crate::log::info!("[memory] embedded {n} entr(y/ies) into the vector index"),
+            Err(error) => crate::log::info!("[memory] vector refresh failed: {error}"),
         }
     }
 

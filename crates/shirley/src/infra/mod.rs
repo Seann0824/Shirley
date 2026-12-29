@@ -7,6 +7,7 @@
 
 pub mod artifact;
 pub mod asr;
+pub mod log;
 pub mod prompt_template;
 pub mod remote;
 pub mod settings;

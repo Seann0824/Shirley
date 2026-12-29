@@ -49,8 +49,13 @@ pub async fn run(factory: AgentFactory) -> std::io::Result<()> {
         built.subagents,
     );
 
+    // From here on the TUI owns the terminal: any diagnostic written to stderr would land on
+    // top of the rendered frame and scramble the layout, so background side jobs (memory
+    // curation, cloud sync) must go through `crate::log::info!` and stay silent.
+    crate::log::claim_terminal(true);
     let mut terminal = ratatui::init();
     let result = tui::run(&mut terminal, sessions, model_catalog, needs_login).await;
     ratatui::restore();
+    crate::log::claim_terminal(false);
     result
 }

@@ -463,7 +463,7 @@ impl ModelCatalog for ConfiguredCatalog {
             let registry = match load(&self.global) {
                 Ok(registry) => registry,
                 Err(error) => {
-                    eprintln!("[models] {error}");
+                    crate::log::info!("[models] {error}");
                     return Vec::new();
                 }
             };
