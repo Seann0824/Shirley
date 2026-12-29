@@ -11,7 +11,7 @@ import { useTrafficLightsInset } from "@/lib/window-chrome";
  *
  * `App.tsx` owns the state and decides which page the content area shows; this container
  * only holds the geometry — the sidebar is a permanent global column (navigation lives
- * there), and `children` is whatever page is current (chat / library). The page column is
+ * there), and `children` is whatever page is current. The page column is
  * never scrolled as a whole: it has no corner radius and no border, so the single visual
  * seam on the left of the window is the frame/canvas color step. The sidebar is resizable
  * (drag handle on its right edge, `components/Sidebar.tsx`); the column is `min-w-0 flex-1`
@@ -35,7 +35,7 @@ export function AppLayout({
   onNewChat: () => void;
   /** The sidebar: a global column kept mounted across every page. */
   sidebar: ReactNode;
-  /** The current page (chat / library) — swapped, never stacked. */
+  /** The current page — swapped, never stacked. */
   children: ReactNode;
 }) {
   const trafficLights = useTrafficLightsInset();
@@ -53,7 +53,7 @@ export function AppLayout({
           <div
             className={cn(
               "absolute inset-x-0 top-0 z-20 flex h-12 items-center gap-1 pr-3 select-none",
-              trafficLights ? "pl-[88px]" : "pl-3",
+              trafficLights ? "pl-traffic-inset" : "pl-3",
             )}
             data-tauri-drag-region
           >
@@ -67,9 +67,3 @@ export function AppLayout({
     </DesktopChrome>
   );
 }
-
-/**
- * The content-area destinations the sidebar switches between. "chat" is the session view
- * (the default and the only one a session needs); "library" is the project's media library.
- */
-export type AppPage = "chat" | "library";

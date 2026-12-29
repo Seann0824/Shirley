@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AppLayout, type AppPage } from "@/layout/AppLayout";
+import { AppLayout } from "@/layout/AppLayout";
 import {
   AiConversationTranscript,
   type AiTranscriptMessage,
@@ -8,12 +8,10 @@ import { AiChatComposer } from "@/components/ai/AiChatComposer";
 import { ComposerAttachments, attachmentsFromMessage, restoreUserMessage, splitMessageReferences } from "@/components/ai/ChatAttachments";
 import { AssetUrlProvider } from "@/components/ai/RenderParts";
 import { ModelSelector } from "@/components/ai/ModelSelector";
-import { VoiceInputButton } from "@/components/ai/VoiceInputButton";
 import { ComposerAddMenu } from "@/components/ai/ComposerAddMenu";
 import { Sidebar } from "@/components/Sidebar";
 import { notifySessionsChanged, PROJECTS_CHANGED_EVENT } from "@/lib/session-events";
 import { EditProjectDialog } from "@/components/ai/EditProjectDialog";
-import { LibraryPage } from "@/pages/library/LibraryPage";
 import { ChatPage } from "@/pages/chat/ChatPage";
 import { BrandReveal } from "@/components/ai/BrandReveal";
 import { FileMentionPopover } from "@/lib/file-mentions/FileMentionPopover";
@@ -23,22 +21,16 @@ import {
 } from "@/lib/file-mentions/MentionEditor";
 import { useFileMentionSearch } from "@/lib/file-mentions/useFileMentionSearch";
 import { useSkillSlashSearch } from "@/lib/slash/useSkillSlashSearch";
-import { useVoiceInput } from "@/lib/useVoiceInput";
 import { SkillSlashPopover } from "@/lib/slash/SkillSlashPopover";
 import { CHIP_TOKEN, stripTokens } from "@/lib/file-mentions/editor-dom";
 import type { FileReference } from "@/lib/file-mentions/types";
 import {
   agentBridge,
-  projectSource,
-  splitProject,
-  tagProject,
-  type DataSource,
   type ProjectEntry,
   type SessionSubscription,
 } from "@/lib/bridge";
 import type { AgentEventWire, SessionSnapshot, StateSnapshotWire, TaskViewWire, UsageWire } from "@/types/wire";
 import type { AiSegment, AiToolExecution } from "@/types/ai";
-import { cn } from "@/ui/utils";
 import { emptyView, viewKey, type AppMode, type PendingTurn, type SessionView } from "@/lib/session-view";
 
 let messageSeq = 0;
@@ -108,29 +100,12 @@ export function App() {
   const [projects, setProjects] = useState<ProjectEntry[]>([]);
   // Project being edited in the "Edit project" dialog (rename + source folders); null = closed.
   const [editingProjectEntry, setEditingProjectEntry] = useState<ProjectEntry | null>(null);
-  /** Which page the content area shows. A plain state swap, not a route: the desktop shell
-   *  has no URLs and no navigation history. */
-  const [page, setPage] = useState<AppPage>("chat");
   const [activeProject, setActiveProject] = useState<string | null>(null);
   const [sessionName, setSessionName] = useState<string | null>(null);
-  // Which runtime a NEW send / new chat targets. Existing projects & sessions keep their own
-  // source (encoded in the namespaced project id `local::<id>` / `cloud::<id>`); this only seeds
-  // the composer's Local/Cloud choice and which `__chat__` pseudo project is foreground.
-  const [preferredSource, setPreferredSource] = useState<DataSource>("local");
-  // Sources the hybrid bridge can reach (cloud is best-effort; may be local-only).
-  const [availableSources, setAvailableSources] = useState<DataSource[]>(["local"]);
   // False until the first `listProjects` round-trip has answered: the sidebar shows a loading
   // mask instead of claiming "No projects yet" while the list is still on its way.
   const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [input, setInput] = useState("");
-  // Dictation appends to the composer's own text: the editor is a controlled component, so a
-  // plain state update lands the transcript where the user can still edit it. Speech is
-  // free-form prose, so it becomes text -- not a chip / reference.
-  const appendDictation = useCallback((text: string) => {
-    setInput((prev) => (prev.trim() ? `${prev.replace(/\s+$/, "")} ${text}` : text));
-  }, []);
-  // Project-scoped: dictation is answered by the runtime that owns the foreground project.
-  const voice = useVoiceInput(appendDictation);
   const [references, setReferences] = useState<FileReference[]>([]);
   const [attachments, setAttachments] = useState<FileReference[]>([]);
   const [uploadCount, setUploadCount] = useState(0);
@@ -178,14 +153,9 @@ export function App() {
   // project `__chat__` => Chat (no associated project), otherwise => Work. There is no
   // separate mode state — switching projects / switching to Chat switches the mode,
   // avoiding two sources of truth.
-  const isChatProject = (id: string | null): boolean =>
-    id != null && splitProject(id).rawId === CHAT_PROJECT_ID;
+  const isChatProject = (id: string | null): boolean => id === CHAT_PROJECT_ID;
   const mode: AppMode = isChatProject(activeProject) ? "chat" : "work";
-  // Chat pseudo project for the preferred source (both runtimes expose `__chat__`; the
-  // namespaced id keeps the local and cloud ones distinct in one merged view).
-  const chatProjectId = tagProject(preferredSource, CHAT_PROJECT_ID);
-  // Source of the foreground context (drives the composer toggle + source badges).
-  const activeSource: DataSource = activeProject ? projectSource(activeProject) : preferredSource;
+  const chatProjectId = CHAT_PROJECT_ID;
 
   // Persisted setter (the sidebar toggle and the drag-to-collapse handle both go through it).
   const setSidebarCollapsedPersisted = useCallback((next: boolean) => {
@@ -270,9 +240,6 @@ export function App() {
   const reloadProjects = useCallback(async () => {
     try {
       const bridge = await agentBridge();
-      // The reachable sources can grow after the first read (the cloud source connects in
-      // the background), so they are re-read here rather than only once at startup.
-      setAvailableSources(bridge.capabilities().sources ?? ["local"]);
       const active = await bridge.listProjects(false);
       setProjects(active);
       return active;
@@ -526,19 +493,7 @@ export function App() {
     [applyEvent, beginSessionLoad],
   );
 
-  // Select a project: switch foreground + open its current session.
-  useEffect(() => {
-    const recover = (event: Event) => {
-      if ((event as CustomEvent<boolean>).detail && activeProject && sessionName) {
-        void openSession(activeProject, sessionName);
-      }
-    };
-    window.addEventListener("reinsman-remote-connection", recover);
-    return () => window.removeEventListener("reinsman-remote-connection", recover);
-  }, [activeProject, sessionName, openSession]);
-
-  // The project list is no longer a one-shot startup read: the cloud source joins late and
-  // its cached list is refreshed in the background, both announced by PROJECTS_CHANGED_EVENT.
+  // The project list is refreshed in the background whenever the Rust side announces a change.
   useEffect(() => {
     const onProjectsChanged = () => void reloadProjects();
     window.addEventListener(PROJECTS_CHANGED_EVENT, onProjectsChanged);
@@ -579,7 +534,6 @@ export function App() {
   useEffect(() => {
     void (async () => {
       const bridge = await agentBridge();
-      setAvailableSources(bridge.capabilities().sources ?? ["local"]);
       const active = await reloadProjects();
       const first = active[0]?.id ?? null;
       if (!first) return;
@@ -597,15 +551,7 @@ export function App() {
     try {
       setUiError("");
       const bridge = await agentBridge();
-      const caps = bridge.capabilities();
-      let entry: ProjectEntry | null;
-      if (caps.nativeFolderPicker) {
-        entry = await bridge.addProject();
-      } else {
-        const path = window.prompt("Enter the absolute path of the project directory on the server:");
-        if (!path) return; // user cancelled
-        entry = await bridge.addProjectByPath(path.trim());
-      }
+      const entry: ProjectEntry | null = await bridge.addProject();
       if (!entry) return; // user cancelled / failed
       await reloadProjects();
       await selectProject(entry.id);
@@ -726,63 +672,18 @@ export function App() {
     async (next: AppMode) => {
       if (next === mode) return;
       if (next === "chat") {
-        await newSession(tagProject(preferredSource, CHAT_PROJECT_ID));
+        await newSession(CHAT_PROJECT_ID);
         return;
       }
-      const first =
-        projects.find((entry) => projectSource(entry.id) === preferredSource)?.id ?? projects[0]?.id;
+      const first = projects[0]?.id;
       if (!first) {
         await addProject();
         return;
       }
       await newSession(first);
     },
-    [mode, projects, newSession, addProject, preferredSource],
+    [mode, projects, newSession, addProject],
   );
-
-  // Switch the send target between local and cloud. Chat mode jumps to that source's
-  // `__chat__`; Work mode jumps to the same-path sibling project when the other runtime has it.
-  const switchSource = useCallback(
-    async (next: DataSource) => {
-      setPreferredSource(next);
-      if (!availableSources.includes(next) || !activeProject) return;
-      if (splitProject(activeProject).rawId === CHAT_PROJECT_ID) {
-        await newSession(tagProject(next, CHAT_PROJECT_ID));
-        return;
-      }
-      const activeEntry = projects.find((entry) => entry.id === activeProject);
-      const sibling = activeEntry
-        ? projects.find((entry) => projectSource(entry.id) === next && entry.path === activeEntry.path)
-        : undefined;
-      if (sibling && sibling.id !== activeProject) await selectProject(sibling.id);
-    },
-    [availableSources, activeProject, projects, newSession, selectProject],
-  );
-
-  // Local / Cloud segmented control shown in the composer (only when both are reachable).
-  const sourceToggleNode =
-    availableSources.length > 1 ? (
-      <div className="flex items-center gap-0.5 rounded-control bg-inset p-0.5" role="tablist" aria-label="Send via">
-        {(["local", "cloud"] as const).map((s) =>
-          availableSources.includes(s) ? (
-            <button
-              key={s}
-              type="button"
-              role="tab"
-              aria-selected={activeSource === s}
-              title={s === "cloud" ? "Send via cloud" : "Send via local"}
-              className={cn(
-                "rounded-[6px] px-2 py-1 text-caption font-medium transition-colors",
-                activeSource === s ? "bg-canvas text-ink shadow-sm" : "text-muted hover:text-ink",
-              )}
-              onClick={() => void switchSource(s)}
-            >
-              {s === "cloud" ? "Cloud" : "Local"}
-            </button>
-          ) : null,
-        )}
-      </div>
-    ) : null;
 
   const renameSession = useCallback(
     async (project: string, name: string, title: string) => {
@@ -1303,7 +1204,7 @@ export function App() {
   // positioned relative to this container, so both must reuse the same container structure.
   const composerNode = (
     <div
-      className="chat-composer-shell relative w-full shrink-0 px-3 pb-3"
+      className="chat-composer-shell relative w-full shrink-0 px-6 pb-3"
       onDragOver={(event) => {
         // Must preventDefault, otherwise the browser refuses the drop.
         if (event.dataTransfer.types.includes("Files")) event.preventDefault();
@@ -1312,13 +1213,13 @@ export function App() {
         if (event.dataTransfer.files.length === 0) return;
         event.preventDefault();
         // Tauri already delivered this via `onDragDropEvent` (real paths); a webview drop
-        // only carries `File` blobs, so this branch is the browser/cloud path.
+        // only carries `File` blobs, so this branch is the browser path.
         if ("__TAURI_INTERNALS__" in window) return;
         void uploadFiles(Array.from(event.dataTransfer.files));
       }}
     >
       {slashSearch.open && (
-        <div className="absolute inset-x-3 bottom-full z-30 mb-1">
+        <div className="absolute inset-x-6 bottom-full z-30 mb-1">
           <SkillSlashPopover
             open={slashSearch.open}
             query={slashSearch.query}
@@ -1331,7 +1232,7 @@ export function App() {
         </div>
       )}
       {!slashSearch.open && mentionSearch.popoverOpen && (
-        <div className="absolute inset-x-3 bottom-full z-30 mb-1">
+        <div className="absolute inset-x-6 bottom-full z-30 mb-1">
           <FileMentionPopover
             open={mentionSearch.popoverOpen}
             query={mentionSearch.query}
@@ -1347,18 +1248,6 @@ export function App() {
       )}
       {isNewChat && error && (
         <p className="mb-2 px-2 text-body-sm text-danger-ink" role="alert">{error}</p>
-      )}
-      {/* Dictation feedback: the browser engine streams a partial transcript, the upload
-          engines only report errors. One line above the composer, never a modal. */}
-      {(voice.interim || voice.error) && (
-        <div
-          className={cn(
-            "mb-1 flex items-center gap-2 px-2 font-utility text-caption",
-            voice.error ? "text-danger-ink" : "text-muted",
-          )}
-        >
-          <span className="truncate">{voice.error || voice.interim}</span>
-        </div>
       )}
       <AiChatComposer
         id="reinsman-composer"
@@ -1406,15 +1295,11 @@ export function App() {
                 if (files.length > 0) void uploadFiles(files);
               }}
             />
-            {isNewChat ? sourceToggleNode : null}
           </>
         }
         trailingAction={
           <div className="flex items-center gap-1.5">
             <ModelSelector project={activeProject ?? ""} current={model} onSelect={(value) => void switchModel(value)} />
-            {/* Dictation belongs with the send button, not with the "add content" cluster:
-                the right side is "how this turn goes out", the left is "what goes in it". */}
-            <VoiceInputButton voice={voice} />
           </div>
         }
         inputSlot={
@@ -1451,92 +1336,59 @@ export function App() {
   return (
     <>
       <AppLayout
-        title={page === "library" ? "Library" : (activeProject && sessionName && sessionTitles[viewKey(activeProject, sessionName)]) || (sessionName ? "New session" : "Reinsman")}
+        title={(activeProject && sessionName && sessionTitles[viewKey(activeProject, sessionName)]) || (sessionName ? "New session" : "Reinsman")}
         sidebarCollapsed={sidebarCollapsed}
         onToggleSidebar={toggleSidebar}
         onNewChat={() => { activeProject ? void newSession(activeProject) : void addProject(); }}
         sidebar={
-          <>
-            {/* Kept mounted on every page: the sidebar is the only navigation surface (it is
-                what swaps the content area), so unmounting it would strand the Library page on
-                desktop. */}
-            <Sidebar
-              collapsed={sidebarCollapsed}
-              onSetCollapsed={setSidebarCollapsedPersisted}
-              chatProjectIds={availableSources.map((source) => tagProject(source, CHAT_PROJECT_ID))}
-              onCurrentTitleChange={updateCurrentTitle}
-              page={page}
-              onSelectPage={setPage}
-              projects={projects}
-              projectsLoading={!projectsLoaded}
-              activeProject={activeProject}
-              current={sessionName}
-              onAddProject={() => void addProject()}
-              onEditProject={(entry) => setEditingProjectEntry(entry)}
-              onRenameProject={(id, name) => void renameProject(id, name)}
-              onArchiveProject={(id) => void archiveProject(id)}
-              onSelect={(project, name) => {
-                setPage("chat");
-                void switchSession(project, name);
-              }}
-              onNew={(project) => {
-                setPage("chat");
-                void newSession(project);
-              }}
-              onRename={(project, name, title) => void renameSession(project, name, title)}
-              onDelete={(project, name) => void deleteSession(project, name)}
-              onMove={(project, name, targetProject) => void moveSession(project, name, targetProject)}
-            />
-          </>
+          <Sidebar
+            collapsed={sidebarCollapsed}
+            onSetCollapsed={setSidebarCollapsedPersisted}
+            chatProjectIds={[CHAT_PROJECT_ID]}
+            onCurrentTitleChange={updateCurrentTitle}
+            projects={projects}
+            projectsLoading={!projectsLoaded}
+            activeProject={activeProject}
+            current={sessionName}
+            onAddProject={() => void addProject()}
+            onEditProject={(entry) => setEditingProjectEntry(entry)}
+            onRenameProject={(id, name) => void renameProject(id, name)}
+            onArchiveProject={(id) => void archiveProject(id)}
+            onSelect={(project, name) => void switchSession(project, name)}
+            onNew={(project) => void newSession(project)}
+            onRename={(project, name, title) => void renameSession(project, name, title)}
+            onDelete={(project, name) => void deleteSession(project, name)}
+            onMove={(project, name, targetProject) => void moveSession(project, name, targetProject)}
+          />
         }
       >
-        {page === "library" && activeProject ? (
-          <LibraryPage
-            project={activeProject}
-            onReference={(entry) => {
-              // A reference carries the artifact id, not bytes: re-sending an old file costs nothing
-              // and goes through the same attachment path as a fresh drop.
-              setAttachments((prev) => [...prev, {
-                path: entry.id,
-                name: entry.name,
-                kind: "media",
-                artifactId: entry.id,
-                mime: entry.mime,
-                bytes: entry.bytes,
-              }]);
-              setPage("chat");
-              requestAnimationFrame(() => editorRef.current?.focus());
-            }}
-          />
-        ) : (
-          <ChatPage
-            activeProject={activeProject}
-            sessionName={sessionName}
-            view={view}
-            busy={busy}
-            error={error}
-            isNewChat={isNewChat}
-            editing={editing !== null}
-            editingMessageId={editing?.messageId ?? null}
-            onEditMessage={beginEdit}
-            status={status}
-            taskPanelOpen={!!activeProject && !!sessionName && taskPanelKey === viewKey(activeProject, sessionName)}
-            onCloseTaskPanel={() => setTaskPanelKey(null)}
-            onRemovePending={(id) => {
-              if (activeProject && sessionName) removePending(viewKey(activeProject, sessionName), id);
-            }}
-            mode={mode}
-            projects={projects}
-            onSelectMode={(next) => void switchNewChatMode(next)}
-            onSelectProject={(project) => void newSession(project)}
-            onAddProject={() => void addProject()}
-            hero={heroNode}
-            composer={composerNode}
-            mainRef={mainRef}
-            transcriptViewportRef={transcriptViewportRef}
-            minimapFits={minimapFits}
-          />
-        )}
+        <ChatPage
+          activeProject={activeProject}
+          sessionName={sessionName}
+          view={view}
+          busy={busy}
+          error={error}
+          isNewChat={isNewChat}
+          editing={editing !== null}
+          editingMessageId={editing?.messageId ?? null}
+          onEditMessage={beginEdit}
+          status={status}
+          taskPanelOpen={!!activeProject && !!sessionName && taskPanelKey === viewKey(activeProject, sessionName)}
+          onCloseTaskPanel={() => setTaskPanelKey(null)}
+          onRemovePending={(id) => {
+            if (activeProject && sessionName) removePending(viewKey(activeProject, sessionName), id);
+          }}
+          mode={mode}
+          projects={projects}
+          onSelectMode={(next) => void switchNewChatMode(next)}
+          onSelectProject={(project) => void newSession(project)}
+          onAddProject={() => void addProject()}
+          hero={heroNode}
+          composer={composerNode}
+          mainRef={mainRef}
+          transcriptViewportRef={transcriptViewportRef}
+          minimapFits={minimapFits}
+        />
       </AppLayout>
       {editingProjectEntry && (
         <EditProjectDialog

@@ -12,22 +12,6 @@ fn main() {
         build_web_bundle();
         tauri_build::build();
     }
-
-    // Dictation needs the microphone, and macOS gates that on a usage description (TCC). A
-    // bundled `.app` reads it from its Info.plist, but `cargo desktop` runs the bare binary --
-    // for those, macOS reads the `__TEXT,__info_plist` Mach-O section instead. Without either,
-    // `getUserMedia` is rejected with `NotAllowedError` and the composer just says
-    // "Microphone permission denied." (see `docs/voice-input.md`).
-    #[cfg(all(target_os = "macos", feature = "desktop"))]
-    {
-        let plist = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Info.plist");
-        println!("cargo:rerun-if-changed=Info.plist");
-        println!("cargo:rerun-if-changed=Entitlements.plist");
-        println!(
-            "cargo:rustc-link-arg-bins=-Wl,-sectcreate,__TEXT,__info_plist,{}",
-            plist.display()
-        );
-    }
 }
 
 /// Build the React bundle that Tauri embeds **at compile time**, so `cargo desktop` is the only

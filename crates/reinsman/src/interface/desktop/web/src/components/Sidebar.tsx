@@ -5,7 +5,6 @@ import {
   FolderInput,
   FolderOpen,
   FolderPlus,
-  LibraryBig,
   Loader2,
   MoreHorizontal,
   MessageSquarePlus,
@@ -28,13 +27,12 @@ import { openSettings } from "@/components/settings/SettingsDialog";
 import { SidebarToggle } from "@/components/ShellControls";
 import { useTrafficLightsInset } from "@/lib/window-chrome";
 import { getThemeMode, resolveTheme, setThemeMode, THEME_CHANGE_EVENT, type ThemeMode } from "@/lib/theme";
-import { projectSource, type ProjectEntry, type SessionEntry } from "@/lib/bridge";
+import type { ProjectEntry, SessionEntry } from "@/lib/bridge";
 import { SESSIONS_CHANGED_EVENT } from "@/lib/session-events";
-import type { AppPage } from "@/layout/AppLayout";
 
 /**
  * One compact icon button of the sidebar's bottom row (Settings / appearance). The other
- * destinations are rows in the list itself: Library sits right above "New session".
+ * destinations are rows in the list itself.
  */
 function NavButton({
   label,
@@ -90,10 +88,9 @@ function AppearanceButton() {
  * Left sidebar: multi-project + session navigation.
  *
  * Structure (top to bottom):
- * 1. **Library**: a row right above "New session" that opens the media library page.
- * 2. **NewChat**: always-visible "new session" (acting on the current context: a project
+ * 1. **NewChat**: always-visible "new session" (acting on the current context: a project
  *    session or a Chat session).
- * 3. **Pinned**: manually pinned sessions, aggregated across projects (local
+ * 2. **Pinned**: manually pinned sessions, aggregated across projects (local
  *    `localStorage` only; not synced / persisted). Pinned sessions are removed from the
  *    Projects list so they appear exactly once.
  * 4. **Projects**: associated workspace directories — **each project is a collapsible
@@ -173,7 +170,8 @@ function writeBool(key: string, value: boolean) {
 const SIDEBAR_WIDTH_KEY = "reinsman.desktop.sidebar-width";
 /** Default = the old fixed `w-64` (16rem), so an untouched install looks unchanged. */
 const SIDEBAR_DEFAULT_WIDTH = 256;
-/** Dragged narrower than this and the sidebar collapses instead of shrinking further. */
+/** Lower bound of the drag / keyboard range: dragging past it clamps here.
+ *  A drag never collapses the sidebar — collapsing is the toggle's job only. */
 const SIDEBAR_MIN_WIDTH = 208;
 /** Hard upper bound; the content column keeps at least `SIDEBAR_RESERVED_CONTENT_PX`. */
 const SIDEBAR_MAX_WIDTH = 420;
@@ -206,15 +204,6 @@ function writeSidebarWidth(width: number) {
   }
 }
 
-/** Small inline marker so cloud-hosted projects / sessions are distinguishable in the merged view. */
-function CloudBadge() {
-  return (
-    <span className="shrink-0 rounded-[4px] border border-line bg-inset px-1 text-[0.625rem] font-medium uppercase leading-4 tracking-wide text-muted">
-      cloud
-    </span>
-  );
-}
-
 /**
  * Human-readable session title.
  *
@@ -231,6 +220,34 @@ function sessionDisplayLabel(entry: Pick<SessionEntry, "label" | "preview" | "na
   if (preview) return preview;
   if (label) return label; // custom-less but still the identity; better than nothing for a named session
   return "Untitled session";
+}
+
+/**
+ * Split a pin key into its `(project, name)` parts.
+ *
+ * The key is `${project}::${name}`. A project id is a filesystem path (which may itself contain
+ * `::` only in pathological cases) while a session name is a file stem, so the project/name
+ * boundary is the **last** separator.
+ */
+function splitPinKey(key: string): { project: string; name: string } | null {
+  const sep = key.lastIndexOf("::");
+  if (sep <= 0) return null;
+  const project = key.slice(0, sep);
+  const name = key.slice(sep + 2);
+  return project && name ? { project, name } : null;
+}
+
+/**
+ * Drop the old source namespace from a stored project id / pin key.
+ *
+ * Values written before the multi-source view was removed carry a `local::` or `cloud::`
+ * prefix (`local::<id>`, and `local::<id>::<name>` for a pin key). The cloud ones point at a
+ * source that no longer exists, so they are dropped; the local prefix is stripped so the id
+ * matches the plain project id the Rust side reports today.
+ */
+function migrateStoredId(value: string): string[] {
+  if (value.startsWith("cloud::")) return [];
+  return [value.startsWith("local::") ? value.slice("local::".length) : value];
 }
 
 /** A project group: project metadata + its sessions (the current project passed from App decides whether to fetch). */
@@ -256,8 +273,6 @@ export function Sidebar({
   chatProjectIds = [],
   projectsLoading = false,
   onCurrentTitleChange,
-  page = "chat",
-  onSelectPage,
   onSetCollapsed,
   className,
 }: {
@@ -283,20 +298,13 @@ export function Sidebar({
   onMove: (project: string, name: string, targetProject: string) => void;
   /** Collapsed: hidden entirely (width zero), expanded via the top toolbar. */
   collapsed?: boolean;
-  /** Pseudo project ids hosting the "no associated project" Chat sessions, one per reachable source
-   *  (namespaced: `local::__chat__` / `cloud::__chat__`). */
+  /** Pseudo project id hosting the "no associated project" Chat sessions (`__chat__`). */
   chatProjectIds?: string[];
   /** True until the first `listProjects` round-trip has answered. The list area is masked
    *  while it is true, so an empty list is never mistaken for "you have no projects yet". */
   projectsLoading?: boolean;
   onCurrentTitleChange: (title: string) => void;
-  /** The page the content area is showing; the Library row is highlighted when it is "library". */
-  page?: AppPage;
-  /** Switch the content area to another page (global navigation — the sidebar is the only
-   *  navigation surface, so every destination lives here). */
-  onSelectPage: (page: AppPage) => void;
-  /** Collapse / expand the sidebar — the toggle lives on the sidebar's own drag strip, and a
-   *  drag narrower than `SIDEBAR_MIN_WIDTH` collapses it too. */
+  /** Collapse / expand the sidebar — the toggle lives on the sidebar's own drag strip. */
   onSetCollapsed: (collapsed: boolean) => void;
   className?: string;
 }) {
@@ -338,9 +346,9 @@ export function Sidebar({
   // Session list per project (cached by project id; App does not hold it). All loaded projects share one poll.
   const [sessionsByProject, setSessionsByProject] = useState<Record<string, SessionEntry[]>>({});
   const aliveRef = useRef(true);
-  const [pinned, setPinned] = useState<string[]>(() => readStringArray(PINNED_STORAGE_KEY));
+  const [pinned, setPinned] = useState<string[]>(() => readStringArray(PINNED_STORAGE_KEY).flatMap(migrateStoredId));
   // Collapsed project ids (all expanded by default).
-  const [collapsedProjects, setCollapsedProjects] = useState<string[]>(() => readStringArray(COLLAPSED_STORAGE_KEY));
+  const [collapsedProjects, setCollapsedProjects] = useState<string[]>(() => readStringArray(COLLAPSED_STORAGE_KEY).flatMap(migrateStoredId));
   // Collapse state of group headers (expanded by default).
   const [projectsCollapsed, setProjectsCollapsed] = useState(() => readBool(COLLAPSED_PROJECTS_KEY));
   // Rename target (project id or session name) and draft value.
@@ -370,9 +378,9 @@ export function Sidebar({
 
   // Unified list: chat pseudo project + all projects (session names are unique only within a project).
   // **Pinned projects are included even when they are no longer in the active project list** (archived /
-  // deleted / a cloud source that is currently offline): a pinned row must stay resolvable, otherwise the
+  // deleted): a pinned row must stay resolvable, otherwise the
   // session disappears entirely (it is filtered out of the Projects group and never rendered in Pinned).
-  const pinnedProjectIds = pinned.map((key) => (key.includes("::") ? key.slice(0, key.indexOf("::")) : ""));
+  const pinnedProjectIds = pinned.map((key) => splitPinKey(key)?.project ?? "");
   const projectIdsKey = [...new Set([...chatProjectIds, ...projects.map((entry) => entry.id), ...pinnedProjectIds])]
     .filter((id): id is string => Boolean(id))
     .join("\n");
@@ -392,13 +400,12 @@ export function Sidebar({
       } catch {
         return; // bridge unavailable: keep the previous result.
       }
-      // Per-project tolerance: one unreachable project (cloud offline, archived / deleted
-      // project, source not connected) must not blank out **every** project's session list.
-      // A failed project keeps its previous cached list instead of being dropped.
+      // Per-project tolerance: one unreachable project (archived / deleted project) must not
+      // blank out **every** project's session list. A failed project keeps its previous cached
+      // list instead of being dropped.
       //
       // Each project commits as soon as its own answer arrives (never `Promise.allSettled` +
-      // one setState): the slowest project used to hold the whole column hostage, and the
-      // cloud-backed rows carry a network round-trip, so one straggler delayed every list.
+      // one setState): the slowest project used to hold the whole column hostage.
       await Promise.all(
         ids.map(async (id) => {
           try {
@@ -492,15 +499,14 @@ export function Sidebar({
   // any project. Order follows the pin insertion order; keys are `project::name`.
   //
   // A pinned row must never silently vanish: when its project's session list has not been
-  // loaded yet (archived project, an offline cloud source, a list that failed to refresh) the
+  // loaded yet (archived project, a list that failed to refresh) the
   // row is rendered with a placeholder entry so unpinning / re-opening stays possible instead
   // of the session disappearing into nothing (the Projects group already filters it out).
   const pinnedEntries = pinned
     .map((key) => {
-      const sep = key.indexOf("::");
-      if (sep < 0) return null;
-      const project = key.slice(0, sep);
-      const name = key.slice(sep + 2);
+      const parsed = splitPinKey(key);
+      if (!parsed) return null;
+      const { project, name } = parsed;
       const entry = (sessionsByProject[project] ?? []).find((item) => item.name === name);
       return { project, name, entry: entry ?? null };
     })
@@ -651,7 +657,7 @@ export function Sidebar({
         key={`${project}::${entry.name}`}
         menu={sessionMenu(entry, group, project)}
         className={cn(
-          "group relative flex h-8 animate-row-in items-center gap-1.5 rounded-control pr-2 pl-[26px] transition-interactive",
+          "group relative flex h-8 animate-row-in items-center gap-1.5 rounded-control pr-2 pl-rail-indent transition-interactive",
           active ? "bg-selected" : "hover:bg-quiet active:bg-selected",
         )}
       >
@@ -701,7 +707,6 @@ export function Sidebar({
                       {projectName}
                     </span>
                   )}
-                  {projectSource(project) === "cloud" && <CloudBadge />}
                   {entry.running && (
                     <Loader2 className="size-3.5 shrink-0 animate-spin text-muted" aria-label="Running" />
                   )}
@@ -716,6 +721,7 @@ export function Sidebar({
   };
 
   return (
+    <>
     <aside
       id="session-sidebar"
       aria-label="Projects and sessions"
@@ -737,32 +743,20 @@ export function Sidebar({
     >
       {/* Window drag strip: the window has no title bar of its own (`titleBarStyle: "Overlay"`),
           so this row does both jobs — it reserves the gutter the macOS traffic lights float over
-          (`pl-[88px]`) and it drags the window everywhere else. The collapse toggle is the only
+          (`pl-traffic-inset`) and it drags the window everywhere else. The collapse toggle is the only
           control that lives here. */}
       <div
         data-tauri-drag-region
         className={cn(
           "flex h-12 shrink-0 items-center pr-2 select-none",
-          trafficLights ? "pl-[88px]" : "pl-3",
+          trafficLights ? "pl-traffic-inset" : "pl-3",
         )}
       >
         <SidebarToggle collapsed={collapsed} onToggle={() => onSetCollapsed(!collapsed)} />
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col">
       <ScrollArea type="scroll" className="min-h-0 flex-1" viewportClassName="px-2 pt-2 pb-3">
-        {/* Library sits above "New session" (it used to be a footer icon). */}
-        <div className="mb-4 flex flex-col gap-0.5">
-          <button
-            type="button"
-            aria-pressed={page === "library"}
-            className={cn(
-              "flex h-9 w-full items-center gap-2 rounded-control px-2 text-body-sm transition-interactive hover:bg-selected",
-              page === "library" && "bg-selected",
-            )}
-            onClick={() => onSelectPage("library")}
-          >
-            <LibraryBig className="size-4 text-muted" />Library
-          </button>
+        <div className="mb-2 flex flex-col gap-0.5">
           <button
             type="button"
             className="flex h-9 w-full items-center gap-2 rounded-control px-2 text-body-sm hover:bg-selected"
@@ -938,10 +932,6 @@ export function Sidebar({
                               <span className="min-w-0 flex-1 truncate text-body-sm text-ink">
                                 {entry.name}
                               </span>
-                              {projectSource(entry.id) === "cloud" && <CloudBadge />}
-                              <span className="shrink-0 text-caption text-muted">
-                                {projectSessions.length}
-                              </span>
                             </CollapsibleTrigger>
                           )}
                           {!isEditing && (
@@ -975,7 +965,7 @@ export function Sidebar({
                               {visibleProjectSessions.length < projectSessions.length && (
                                 <button
                                   type="button"
-                                  className="flex h-8 animate-row-in items-center rounded-control pr-2 pl-[26px] text-left text-body-sm text-muted transition-interactive hover:bg-quiet hover:text-ink"
+                                  className="flex h-8 animate-row-in items-center rounded-control pr-2 pl-rail-indent text-left text-body-sm text-muted transition-interactive hover:bg-quiet hover:text-ink"
                                   onClick={() =>
                                     setSessionLimits((prev) => ({
                                       ...prev,
@@ -1002,9 +992,9 @@ export function Sidebar({
         </section>
 
       </ScrollArea>
-      {/* First-load mask: the project list is still on its way (local read + a background
-          cloud source). Covering the list keeps the placeholder honest -- before this the
-          sidebar rendered "No projects yet" for the whole first-load window. */}
+      {/* First-load mask: the project list read is still on its way. Covering the list keeps
+          the placeholder honest -- before this the sidebar rendered "No projects yet" for the
+          whole first-load window. */}
       {projectsLoading && (
         <div
           className="pointer-events-none absolute inset-0 flex flex-col items-center gap-2 bg-surface/70 pt-16 backdrop-blur-[1px]"
@@ -1017,7 +1007,7 @@ export function Sidebar({
       )}
       </div>
       {/* Bottom row: Settings and the appearance toggle — two compact icon buttons, not a
-          full-width navigation bar. (Home is gone; Library is a row above "New session".) */}
+          full-width navigation bar. */}
       <div className="flex shrink-0 items-center gap-1 px-2 pb-2 pt-1">
         <NavButton
           label="Settings"
@@ -1027,59 +1017,68 @@ export function Sidebar({
         </NavButton>
         <AppearanceButton />
       </div>
-      {/* Resize handle: an invisible strip on the right edge, tinted only while hovered or
-          dragged (no permanent border — the frame/canvas color step is the seam). Pointer capture
-          keeps the drag alive when the pointer leaves the strip; dragging narrower than
-          SIDEBAR_MIN_WIDTH collapses the sidebar instead of shrinking it further. */}
-      {!collapsed && (
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize sidebar"
-          aria-valuenow={Math.round(width)}
-          aria-valuemin={SIDEBAR_MIN_WIDTH}
-          aria-valuemax={SIDEBAR_MAX_WIDTH}
-          tabIndex={0}
-          data-sidebar-resizer
-          className={cn(
-            "absolute inset-y-0 right-0 z-20 w-2 cursor-col-resize touch-none outline-none",
-            resizing ? "bg-ink/20" : "hover:bg-ink/10 focus-visible:bg-ink/10",
-          )}
-          onPointerDown={(event) => {
-            if (event.button !== 0) return;
-            event.preventDefault();
-            event.currentTarget.setPointerCapture(event.pointerId);
-            dragRef.current = { startX: event.clientX, startWidth: widthRef.current };
-            setResizing(true);
-            // Suppress text selection / keep the resize cursor over the whole window while dragging.
-            document.body.style.userSelect = "none";
-            document.body.style.cursor = "col-resize";
-          }}
-          onPointerMove={(event) => {
-            const drag = dragRef.current;
-            if (!drag) return;
-            const next = drag.startWidth + (event.clientX - drag.startX);
-            if (next < SIDEBAR_MIN_WIDTH) {
-              endResize(event);
-              onSetCollapsed(true);
-              return;
-            }
-            commitWidth(next);
-          }}
-          onPointerUp={endResize}
-          onPointerCancel={endResize}
-          onKeyDown={(event) => {
-            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-            event.preventDefault();
-            const next = widthRef.current + (event.key === "ArrowRight" ? SIDEBAR_KEY_STEP : -SIDEBAR_KEY_STEP);
-            if (next < SIDEBAR_MIN_WIDTH) {
-              onSetCollapsed(true);
-              return;
-            }
-            commitWidth(next);
-          }}
-        />
-      )}
     </aside>
+    {/* Resize handle: an invisible strip filling the sidebar's last 8px, plus a short vertical
+        pill whose centre line sits exactly on the sidebar's right edge — it straddles the seam,
+        so the handle is rendered as a sibling of the aside (the aside clips its own content with
+        `overflow-hidden`, which would cut the pill in half). The pill is the only thing that
+        lights up on hover / drag / keyboard focus; there is no permanent border, the frame /
+        canvas color step remains the seam. Pointer capture keeps the drag alive when the pointer
+        leaves the strip; dragging narrower than SIDEBAR_MIN_WIDTH clamps at that width (it no
+        longer collapses the sidebar). */}
+    {!collapsed && (
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize sidebar"
+        aria-valuenow={Math.round(width)}
+        aria-valuemin={SIDEBAR_MIN_WIDTH}
+        aria-valuemax={SIDEBAR_MAX_WIDTH}
+        tabIndex={0}
+        data-sidebar-resizer
+        style={{ left: width }}
+        className="group absolute inset-y-0 z-30 w-2 -translate-x-full cursor-col-resize touch-none outline-none"
+        onPointerDown={(event) => {
+          if (event.button !== 0) return;
+          event.preventDefault();
+          event.currentTarget.setPointerCapture(event.pointerId);
+          dragRef.current = { startX: event.clientX, startWidth: widthRef.current };
+          setResizing(true);
+          // Suppress text selection / keep the resize cursor over the whole window while dragging.
+          document.body.style.userSelect = "none";
+          document.body.style.cursor = "col-resize";
+        }}
+        onPointerMove={(event) => {
+          const drag = dragRef.current;
+          if (!drag) return;
+          // Past the minimum the width clamps (`clampSidebarWidth`) instead of collapsing, so
+          // the sidebar can never snap shut mid-drag.
+          commitWidth(drag.startWidth + (event.clientX - drag.startX));
+        }}
+        onPointerUp={endResize}
+        onPointerCancel={endResize}
+        onKeyDown={(event) => {
+          if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+          event.preventDefault();
+          commitWidth(
+            widthRef.current + (event.key === "ArrowRight" ? SIDEBAR_KEY_STEP : -SIDEBAR_KEY_STEP),
+          );
+        }}
+      >
+        {/* The pill is 4px wide and centred on the strip's right edge (= the sidebar edge), so it
+            bleeds 2px into each column. It grows out of its own vertical centre instead of
+            fading in at full height, matching the sidebar's active-session marker. */}
+        <span
+          aria-hidden
+          className={cn(
+            "pointer-events-none absolute top-1/2 right-0 h-12 w-1 translate-x-1/2 -translate-y-1/2 rounded-full bg-ink/40 transition-[opacity,scale] duration-quick ease-product",
+            resizing
+              ? "scale-y-100 bg-ink/60 opacity-100"
+              : "scale-y-50 opacity-0 group-hover:scale-y-100 group-hover:opacity-100 group-focus-visible:scale-y-100 group-focus-visible:opacity-100",
+          )}
+        />
+      </div>
+    )}
+    </>
   );
 }

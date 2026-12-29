@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Padding 审计：先看证据，再谈 token</title>
+<style>
+  :root {
+    --canvas: #f7f7f5; --surface: #fdfdfc; --sidebar: #f1f1ee; --frame: #ececee;
+    --ink: #171715; --ink-soft: rgb(23 23 21 / 62%); --ink-faint: rgb(23 23 21 / 42%);
+    --line: rgb(23 23 21 / 9%); --line-strong: rgb(23 23 21 / 16%);
+    --quiet: rgb(23 23 21 / 4%); --accent: #dbe66a; --warn: #c2410c; --ok: #15803d;
+    --radius-micro: 4px; --radius-control: 8px; --radius-card: 12px;
+    --radius-sheet: 16px; --radius-field: 16px;
+    --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", sans-serif;
+    --font-util: "SFMono-Regular", "Roboto Mono", monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --canvas: #131312; --surface: #191918; --sidebar: #20201e; --frame: #1c1c1e;
+      --ink: #f1f1ed; --ink-soft: rgb(241 241 237 / 66%); --ink-faint: rgb(241 241 237 / 42%);
+      --line: rgb(241 241 237 / 10%); --line-strong: rgb(241 241 237 / 18%);
+      --quiet: rgb(241 241 237 / 5%); --accent: #dbe66a; --warn: #f59e0b; --ok: #4ade80;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--canvas); color: var(--ink);
+    font-family: var(--font-sans); font-size: 14px; line-height: 1.65; -webkit-font-smoothing: antialiased; }
+  .page { max-width: 900px; margin: 0 auto; padding: 56px 32px 96px; }
+  h1 { font-size: 30px; line-height: 1.25; letter-spacing: -0.02em; margin: 0 0 10px; }
+  h2 { font-size: 18px; letter-spacing: -0.01em; margin: 56px 0 14px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+  h3 { font-size: 14px; margin: 28px 0 10px; color: var(--ink); }
+  p { margin: 0 0 12px; color: var(--ink-soft); }
+  .lede { font-size: 15px; color: var(--ink-soft); margin-bottom: 4px; }
+  .kicker { font-family: var(--font-util); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-faint); margin-bottom: 14px; }
+  code, .mono { font-family: var(--font-util); font-size: 12px; }
+  code { background: var(--quiet); padding: 1px 5px; border-radius: 4px; }
+  em { font-style: normal; color: var(--ink-faint); }
+  .cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 22px 0 6px; }
+  .stat { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 14px 16px; }
+  .stat b { display: block; font-size: 24px; line-height: 1.2; letter-spacing: -0.02em; }
+  .stat span { font-size: 11.5px; color: var(--ink-faint); }
+  table { width: 100%; border-collapse: collapse; margin: 16px 0 6px; font-size: 13px; }
+  th { text-align: left; font-weight: 500; font-size: 11.5px; color: var(--ink-faint);
+    padding: 0 10px 7px; border-bottom: 1px solid var(--line-strong); }
+  td { padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; color: var(--ink-soft); }
+  td.code, td.mono { font-family: var(--font-util); font-size: 12px; color: var(--ink); }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.old { color: var(--ink-faint); }
+  td.new { color: var(--ink); font-weight: 500; }
+  .bars { display: grid; gap: 3px; margin: 18px 0 8px; }
+  .bar-row { display: grid; grid-template-columns: 78px 1fr 46px; align-items: center; gap: 10px; font-size: 12px; }
+  .bar-label { font-family: var(--font-util); color: var(--ink-soft); text-align: right; }
+  .bar-track { position: relative; height: 18px; background: var(--quiet); border-radius: var(--radius-micro); overflow: hidden; }
+  .bar-fill { height: 100%; background: var(--ink); border-radius: var(--radius-micro); }
+  .bar-fill.half { background: var(--warn); }
+  .bar-count { font-family: var(--font-util); color: var(--ink-faint); text-align: right; }
+  .legend { display: flex; gap: 16px; font-size: 11.5px; color: var(--ink-faint); margin-bottom: 4px; }
+  .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+  .note { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-card);
+    padding: 14px 16px; margin: 16px 0 6px; font-size: 13px; color: var(--ink-soft); }
+  .note strong { color: var(--ink); font-weight: 500; }
+  .note.warn { border-color: rgb(194 65 12 / 30%); background: rgb(194 65 12 / 5%); }
+  .note.warn strong { color: var(--warn); }
+  .note.ok { border-color: rgb(21 128 61 / 28%); background: rgb(21 128 61 / 5%); }
+  .note.ok strong { color: var(--ok); }
+  ul, ol { margin: 8px 0 12px; padding-left: 20px; color: var(--ink-soft); }
+  li { margin-bottom: 6px; }
+  .opt { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-card);
+    padding: 16px 18px; margin: 12px 0; }
+  .opt h3 { margin: 0 0 6px; font-size: 14px; }
+  .opt .tag { display: inline-block; font-family: var(--font-util); font-size: 10.5px; letter-spacing: .06em;
+    text-transform: uppercase; padding: 1px 7px; border-radius: var(--radius-control); background: var(--quiet);
+    color: var(--ink-faint); margin-left: 8px; vertical-align: 2px; }
+  .opt.rec { border-color: rgb(23 23 21 / 24%); box-shadow: 0 1px 0 rgb(23 23 21 / 4%); }
+  .opt.rec .tag { background: var(--accent); color: #171715; }
+  .opt dl { margin: 8px 0 0; display: grid; grid-template-columns: 56px 1fr; gap: 4px 12px; font-size: 12.5px; }
+  .opt dt { font-family: var(--font-util); font-size: 11px; color: var(--ink-faint); padding-top: 1px; }
+  .opt dd { margin: 0; color: var(--ink-soft); }
+  .q { counter-reset: q; list-style: none; padding-left: 0; }
+  .q li { counter-increment: q; padding-left: 26px; position: relative; margin-bottom: 9px; }
+  .q li::before { content: counter(q); position: absolute; left: 0; top: 1px; font-family: var(--font-util);
+    font-size: 10.5px; color: var(--ink-faint); border: 1px solid var(--line); border-radius: 50%;
+    width: 18px; height: 18px; display: grid; place-items: center; }
+  footer { margin-top: 56px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--ink-faint); }
+</style>
+</head>
+<body>
+<div class="page">
+
+<div class="kicker">Design tokens · 家族 2 / spacing（只看 padding）</div>
+<h1>Padding 审计：先看证据，再谈 token</h1>
+<p class="lede">桌面端 <code>web/src</code> 里 298 处 padding 用法、56 个类名、零个 spacing token。这一稿只做分析，代码一行没动；拍板了再改。</p>
+
+<div class="cards">
+  <div class="stat"><b>298</b><span>padding 用法（.ts/.tsx）</span></div>
+  <div class="stat"><b>56</b><span>唯一类名</span></div>
+  <div class="stat"><b>46</b><span>2px 半档（15%）</span></div>
+  <div class="stat"><b>0</b><span>spacing token</span></div>
+</div>
+<p><em>口径：剥掉注释后按 <code>p/px/py/pt/pr/pb/pl/ps/pe</code> 匹配，含任意值、含响应式前缀。与早前一次粗计（302 / 60）差 4，是正则边界不同，以本表为准。</em></p>
+
+<h2>一、现状：padding 是一个没人管的自由数字</h2>
+
+<h3>值分布（按解析后的 px）</h3>
+<div class="legend"><span><i style="background:var(--ink)"></i>4px 网格内</span><span><i style="background:var(--warn)"></i>2px 半档（网格外）</span></div>
+<div class="bars">
+  <div class="bar-row"><div class="bar-label">8px</div><div class="bar-track"><div class="bar-fill" style="width:100%"></div></div><div class="bar-count">84</div></div>
+  <div class="bar-row"><div class="bar-label">12px</div><div class="bar-track"><div class="bar-fill" style="width:82.1%"></div></div><div class="bar-count">69</div></div>
+  <div class="bar-row"><div class="bar-label">4px</div><div class="bar-track"><div class="bar-fill" style="width:39.3%"></div></div><div class="bar-count">33</div></div>
+  <div class="bar-row"><div class="bar-label">16px</div><div class="bar-track"><div class="bar-fill" style="width:25%"></div></div><div class="bar-count">21</div></div>
+  <div class="bar-row"><div class="bar-label">6px ⚠</div><div class="bar-track"><div class="bar-fill half" style="width:23.8%"></div></div><div class="bar-count">20</div></div>
+  <div class="bar-row"><div class="bar-label">20px</div><div class="bar-track"><div class="bar-fill" style="width:15.5%"></div></div><div class="bar-count">13</div></div>
+  <div class="bar-row"><div class="bar-label">2px ⚠</div><div class="bar-track"><div class="bar-fill half" style="width:13.1%"></div></div><div class="bar-count">11</div></div>
+  <div class="bar-row"><div class="bar-label">10px ⚠</div><div class="bar-track"><div class="bar-fill half" style="width:10.7%"></div></div><div class="bar-count">9</div></div>
+  <div class="bar-row"><div class="bar-label">0</div><div class="bar-track"><div class="bar-fill" style="width:9.5%"></div></div><div class="bar-count">8</div></div>
+  <div class="bar-row"><div class="bar-label">24px</div><div class="bar-track"><div class="bar-fill" style="width:9.5%"></div></div><div class="bar-count">8</div></div>
+  <div class="bar-row"><div class="bar-label">14px ⚠</div><div class="bar-track"><div class="bar-fill half" style="width:7.1%"></div></div><div class="bar-count">6</div></div>
+  <div class="bar-row"><div class="bar-label">任意值</div><div class="bar-track"><div class="bar-fill" style="width:6%"></div></div><div class="bar-count">5</div></div>
+  <div class="bar-row"><div class="bar-label">64px</div><div class="bar-track"><div class="bar-fill" style="width:4.8%"></div></div><div class="bar-count">4</div></div>
+  <div class="bar-row"><div class="bar-label">40px</div><div class="bar-track"><div class="bar-fill" style="width:3.6%"></div></div><div class="bar-count">3</div></div>
+  <div class="bar-row"><div class="bar-label">48px</div><div class="bar-track"><div class="bar-fill" style="width:3.6%"></div></div><div class="bar-count">3</div></div>
+  <div class="bar-row"><div class="bar-label">32px</div><div class="bar-track"><div class="bar-fill" style="width:1.2%"></div></div><div class="bar-count">1</div></div>
+</div>
+
+<p>主峰在 4/8/12/16，占 70%。一半以上的用量集中在 <code>px-2</code>、<code>px-3</code>、<code>py-2</code>、<code>py-1</code>、<code>py-1.5</code> 这五个类上。剩下的长尾里，<strong>2px 半档 46 处</strong>（6px ×20、2px ×11、10px ×9、14px ×6）是网格外的值，大概率是「差一点，随手补一个」而不是有意的设计决定。</p>
+
+<h3>高频类名 Top 15</h3>
+<table>
+  <thead><tr><th>类名</th><th class="num">次数</th><th>大概是什么</th></tr></thead>
+  <tbody>
+    <tr><td class="code">px-3</td><td class="num">43</td><td>十二像素横向：按钮、行、输入</td></tr>
+    <tr><td class="code">px-2</td><td class="num">35</td><td>八像素横向：列表行、侧栏条目</td></tr>
+    <tr><td class="code">py-2</td><td class="num">30</td><td>八像素纵向：行高主要来源</td></tr>
+    <tr><td class="code">py-1 / py-1.5</td><td class="num">14 / 14</td><td>四像素 / 六像素纵向：密集行、chip</td></tr>
+    <tr><td class="code">px-4</td><td class="num">11</td><td>十六像素横向：按钮 default、对话框头</td></tr>
+    <tr><td class="code">px-5</td><td class="num">9</td><td>二十像素横向：卡片</td></tr>
+    <tr><td class="code">px-1 / p-0</td><td class="num">8 / 7</td><td>极小内缩；清零</td></tr>
+    <tr><td class="code">px-2.5</td><td class="num">7</td><td>十像素横向：小号按钮、搜索框</td></tr>
+    <tr><td class="code">p-3</td><td class="num">7</td><td>十二像素全向：小卡片、容器</td></tr>
+    <tr><td class="code">p-2</td><td class="num">7</td><td>八像素全向：输入壳、弹层</td></tr>
+    <tr><td class="code">p-0.5</td><td class="num">6</td><td>二像素全向：贴边容器</td></tr>
+    <tr><td class="code">pb-3 / pb-2</td><td class="num">6 / 6</td><td>滚动区底部留白</td></tr>
+  </tbody>
+</table>
+
+<h3>只有 5 处任意值，但每一处都不是 padding 问题</h3>
+<table>
+  <thead><tr><th>位置</th><th>写法</th><th>它其实是什么</th></tr></thead>
+  <tbody>
+    <tr><td class="code">layout/AppLayout.tsx:56</td><td class="code">pl-[88px]</td><td>macOS 红绿灯让位（窗口按钮覆盖区）</td></tr>
+    <tr><td class="code">components/Sidebar.tsx:746</td><td class="code">pl-[88px]</td><td>同上（侧栏顶栏同款）</td></tr>
+    <tr><td class="code">components/Sidebar.tsx:654</td><td class="code">pl-[26px]</td><td>图标列对齐缩进（26 = 8 + 图标 + 间距）</td></tr>
+    <tr><td class="code">components/Sidebar.tsx:975</td><td class="code">pl-[26px]</td><td>同上</td></tr>
+    <tr><td class="code">components/Sidebar.tsx:740</td><td class="code">pl-[88px]</td><td>注释里提到——不是类名不是写法</td></tr>
+  </tbody>
+</table>
+<p>这四处都是「系统/布局驱动的固定值」，不是间距刻度问题。要做也只是给两个名字（比如 <code>--padding-titlebar-lead</code> / <code>--padding-rail-indent</code>），别进 padding 刻度。</p>
+
+<h3>7 处裸 CSS</h3>
+<table>
+  <thead><tr><th>位置</th><th>写法</th><th>用途</th></tr></thead>
+  <tbody>
+    <tr><td class="code">index.css:203</td><td class="code">padding: 0.1em 0.35em</td><td>行内 code（比例值，跟字号走）</td></tr>
+    <tr><td class="code">index.css:214</td><td class="code">padding-left: 1.25rem</td><td>某种列表项缩进</td></tr>
+    <tr><td class="code">index.css:217/218</td><td class="code">padding-top/bottom: 0.125rem</td><td>两像素上下补丁</td></tr>
+    <tr><td class="code">index.css:226</td><td class="code">padding-left: 0.875rem</td><td>十四像素缩进</td></tr>
+    <tr><td class="code">index.css:301 / 316</td><td class="code">padding: 0 / 0.25rem 0</td><td>清零 / 上下四像素</td></tr>
+  </tbody>
+</table>
+<p><em>index.css:139 的 <code>background-clip: padding-box</code> 和 FlightMap 的 <code>padding:[6,10]</code>（布局算法参数）已排除。</em></p>
+
+<h2>二、机制：radius 那套「关掉默认档」不能照搬</h2>
+<p>圆角能干净地做两层，是因为 <code>--radius-*: initial</code> 只影响圆角一个命名空间。spacing 不是。Tailwind v4 里 <code>--spacing: 0.25rem</code> 是一个<strong>共享乘数</strong>：padding、gap、margin、width、height、size、inset、translate 全部从它乘出来。关掉它，padding 是没了，整个布局体系也没了。</p>
+
+<div class="note warn">
+  <strong>实测（把 <code>--spacing: initial</code> 注入 @theme 后重新构建）：</strong><br>
+  产物里 <code>.p-4</code>、<code>.px-3</code>、<code>.gap-2</code>、<code>.h-9</code>、<code>.size-4</code> 全部消失，class 选择器从 877 掉到 689。<br>
+  源码里被连带波及的非 padding 类共 <strong>592 处</strong>：size- 142 · gap 155 · m- 110 · top/left/right/bottom 52 · min-h- 35 · h- 31 · max-w- 25 · w- 20 · translate 13 · space- 9。<br>
+  <em>结论：不能走 <code>initial</code>。这是本次和圆角最大的区别。</em>
+</div>
+
+<div class="note ok">
+  <strong>可以走的是命名命名空间（也实测过）：</strong><br>
+  在 <code>@theme</code> 里加 <code>--padding-xxx: 0.75rem</code> 会直接生成 <code>.px-xxx{padding-inline:var(--padding-xxx)}</code>，而且只生成 p/px/py 系列（<code>gap-xxx</code> / <code>mt-xxx</code> 不会生成）。<br>
+  加 <code>--spacing-xxx</code> 则同时生成 p/px/py <em>以及</em> gap/w/size 系列。<br>
+  <em>所以 <code>--padding-*</code> 是 padding 专属的别名层，不会污染别的东西——这就是「两层」里第二层的落点。</em>
+</div>
+
+<h2>三、漂移证据：同一意图，三种档</h2>
+<p>这不是假想的问题。菜单/列表行这个东西在仓库里有三套 padding：</p>
+<table>
+  <thead><tr><th>档位</th><th>用在哪</th><th class="num">处数</th></tr></thead>
+  <tbody>
+    <tr><td class="code">px-2 py-1.5</td><td class="code">ui/select.tsx:216 · ui/context-menu.tsx:58 · NewChatControls.tsx:118,133</td><td class="num">约 7</td></tr>
+    <tr><td class="code">px-3 py-2</td><td class="code">SettingsDialog.tsx:161 · ComposerAddMenu.tsx:127 · ModelSelector.tsx:131</td><td class="num">约 10</td></tr>
+    <tr><td class="code">px-3 py-1.5</td><td class="code">FileMentionPopover.tsx:128 · SkillSlashPopover.tsx:93</td><td class="num">约 2</td></tr>
+  </tbody>
+</table>
+<p>三种都是「一排可点的东西」，视觉上分别是 24×24、28×28、30×24（含行高）。另外还有两处同类漂移：</p>
+<ul>
+  <li><strong>输入壳</strong>：<code>FIELD_SHELL</code> 自己不带 padding，各调用点自己加——全局输入 <code>AiChatComposer.tsx:82</code> 用 <code>p-2</code>（8px），库页搜索 <code>LibraryPage.tsx:149</code> 用 <code>px-3.5</code>（14px）。<code>ui/textarea.tsx:12</code> 又自己写 <code>p-3.5</code>，根本没走 field.ts。</li>
+  <li><strong>按钮</strong>：各尺寸的横向 padding 和高度是分开手写的、没有配对规则（default <code>min-h-11 px-4</code> · sm <code>min-h-10 px-3</code> · lg <code>min-h-13 px-5</code> · xs <code>min-h-8 px-2.5</code>）。</li>
+  <li><strong>卡片</strong>：<code>ui/card.tsx</code> 是 <code>py-5</code> / <code>px-5 pb-5</code> / <code>px-5 pt-5</code> 的拼盘（20px 纵横向），<code>AggregatedToolErrorCard.tsx:40</code> 又是 <code>px-5 py-4</code>（20/16）。</li>
+</ul>
+<p>顺带发现一个死代码：<code>ui/field.ts:17</code> 的 <code>FIELD_INSET</code> 没有任何调用点。</p>
+
+<h2>四、业界刻度对照（一手）</h2>
+<table>
+  <thead><tr><th>来源</th><th>刻度</th><th>规律</th></tr></thead>
+  <tbody>
+    <tr><td>Tailwind v4（本仓 theme.css:325）</td><td class="code">--spacing: 0.25rem</td><td>单基准无限乘数，4px 网格，含 0.5 步（2px）</td></tr>
+    <tr><td>Radix Themes 3.0 tokens.css</td><td class="code">--space-1..9 = 4/8/12/16/24/32/40/48/64</td><td>9 档，4px 网格，乘 <code>--scaling</code>；<strong>没有 20px、没有半档</strong></td></tr>
+    <tr><td>NSW Design System @nswds/tokens</td><td class="code">$space-0..16 = 0..4rem（0.25 步进）</td><td>17 档，4px 网格</td></tr>
+  </tbody>
+</table>
+<p>三家都在 4px 网格上。差异在于：我们现在的 46 处半档（2/6/10/14px）在 Radix 的刻度里一个都不存在。也就是说，<strong>如果要对齐业界，半档要么消掉，要么明确地列为「微调档」并管住数量</strong>。</p>
+
+<h2>五、可选方案</h2>
+
+<div class="opt rec">
+  <h3>A · 刻度收敛 + <code>--padding-*</code> 语义别名<span class="tag">推荐</span></h3>
+  <p>把 padding 做成和圆角同构的两层，但不碰 <code>--spacing</code>。</p>
+  <dl>
+    <dt>刻度</dt><dd>沿用 Tailwind 数字档，但收敛成一张明面表：0 / 4 / 8 / 12 / 16 / 20 / 24 / 32 / 40 / 48 / 64（对应 <code>p-0..p-16</code> 的整档）。半档只保留 2px、6px 两个微调档；10px、14px 折叠进 8/12/16（影响 15 处）。</dd>
+    <dt>别名</dt><dd>在 tokens.css 定义 4–6 个意图别名（<code>--padding-row-x/y</code>、<code>--padding-field-x</code>、<code>--padding-card-x</code>、<code>--padding-sheet-x</code>、<code>--padding-page-x</code>），组件尽量只写别名；不能表达的特例继续用数字档。</dd>
+    <dt>门禁</dt><dd>扩 <code>check-design-tokens.mjs</code>：允许的数字档白名单 + 禁止新写 <code>px-2.5/px-3.5</code> 这类折叠档 + 禁止 <code>pl-[…]</code> 裸任意值（除白名单的两个布局常量）。</dd>
+    <dt>改动</dt><dd>约 15 处视觉变化（10/14px → 8/12/16）；菜单行三个档统一成一个（约 19 处）；输入壳/卡片 padding 收进共享常量；index.css 7 处裸 padding 改 token 变量。不动 gap/margin/size。</dd>
+    <dt>代价</dt><dd>数字档关不掉，只能靠门禁脚本管——治的是「新代码」，旧代码靠这轮迁移。</dd>
+  </dl>
+</div>
+
+<div class="opt">
+  <h3>B · 只加语义别名，不动数字档<span class="tag">最小</span></h3>
+  <p>在 tokens.css 加 <code>--padding-*</code> 别名（例如 <code>--padding-menu-row-x: 0.75rem</code> 等），组件里能套就套，套不了继续用 Tailwind 数字档。半档和漂移原样保留。</p>
+  <dl>
+    <dt>优点</dt><dd>零视觉变化，改动小、可回滚。</dd>
+    <dt>缺点</dt><dd>两套词并存、没有门禁就会继续漂；46 处半档仍在；等于把问题留给下一个接手的人。</dd>
+  </dl>
+</div>
+
+<div class="opt">
+  <h3>C · 只清漂移，不引入任何 token<span class="tag">保守</span></h3>
+  <p>把三套菜单行统一、<code>FIELD_SHELL</code> 收进 padding、按钮尺寸成对、卡片统一，不去碰 tokens.css 和门禁。</p>
+  <dl>
+    <dt>优点</dt><dd>直接对着「同类东西长得不一样」的问题，改动集中在少量组件。</dd>
+    <dt>缺点</dt><dd>语义层没建立起来，下一批家族又得重来；没有门禁，漂移会回来。</dd>
+  </dl>
+</div>
+
+<div class="opt">
+  <h3>D · 全量接管 spacing（自建刻度 + 关掉默认档）</h3>
+  <p><code>--spacing-*: initial</code> + 自定义 <code>--spacing-scale-N</code>，把 <code>p/gap/m/w/h/size</code> 全部迁移。</p>
+  <dl>
+    <dt>现实</dt><dd>要动 <strong>592 处</strong>非 padding 用法（gap 155、margin 125、size 142、w/h/inset 等）。工作量和风险都不是这一批该做的事，而且和「先做 padding」的需求对不上。</dd>
+  </dl>
+</div>
+
+<h2>六、需要你拍板的问题</h2>
+<ol class="q">
+  <li><strong>走 A 还是 B/C？</strong> 我的倾向是 A：这是唯一能同时解决漂移和「下个家族又要重来」的选项，且机制已实测可行。</li>
+  <li><strong>2px 半档怎么处理？</strong> A 里我的建议是保留 2px / 6px（chip、密集行的微调确实需要），把 10px / 14px 折进 8/12/16（影响 15 处）。是否接受这 15 处视觉变化？</li>
+  <li><strong>菜单行统一到哪一档？</strong> <code>px-3 py-2</code>（12/8，出现最多）还是 <code>px-2 py-1.5</code>（8/6，更紧凑）？这个决定涉及约 19 处视觉变化。</li>
+  <li><strong>别名清单定哪几个？</strong> 我提议先用 5 个：row（菜单/列表行）、field（输入壳）、card、sheet（对话框/sheet 内容区）、page（页面留白）。够不够，还是先只做 row + field 两个？</li>
+  <li><strong>四处任意值</strong>（<code>pl-[88px]</code> ×2、<code>pl-[26px]</code> ×2）要不要收成两个命名常量？还是保留任意值当「系统常量」记在文档里。</li>
+  <li><strong>index.css 7 处裸 padding</strong> 要不要这轮改成 token 变量？（其中 inline code 的 <code>0.1em 0.35em</code> 是比例值，跟字号走，建议保留。）</li>
+  <li><strong>要不要顺手清死代码</strong> <code>FIELD_INSET</code>（无调用点）？</li>
+  <li><strong>gap / margin 这轮要不要动？</strong> 建议不动——这一批只做 padding，gap/margin 下一批按同样方法单独过（它们共享 <code>--spacing</code>，所以无法在本批被 <code>initial</code> 关掉，本来也是要分家的理由之一）。</li>
+</ol>
+
+<footer>
+  证据来源：工作树 <code>web/src</code> 扫描（剥注释后）、Tailwind v4 <code>node_modules/tailwindcss/theme.css</code>、构建产物 <code>dist/assets/*.css</code>、unpkg @radix-ui/themes@3.0.0 tokens.css、jsdelivr @nswds/tokens scss。<br>
+  本轮所有探针已还原：<code>tokens.css</code> 恢复原样、临时 <code>src/__probe.ts</code> 已删、<code>npm run build</code> 通过且产物无残留 token。未改动任何产品代码。
+</footer>
+
+</div>
+</body>
+</html>

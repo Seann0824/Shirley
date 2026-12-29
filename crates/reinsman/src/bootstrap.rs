@@ -1198,7 +1198,7 @@ mod tests {
     }
 
     // ---- benchmark harness -------------------------------------------------
-    // Run: cargo test -p Reinsman --features server --lib bench_ -- --ignored --nocapture
+    // Run: cargo test -p Reinsman --lib bench_ -- --ignored --nocapture
 
     /// What used to block window creation: the whole `AgentFactory::assemble_at` (settings, skills
     /// discovery, embedder, catalog) plus the eager runtime build. Startup now only loads the

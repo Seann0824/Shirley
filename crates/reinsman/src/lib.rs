@@ -1,6 +1,6 @@
 //! # Reinsman — application crate
 //!
-//! A runnable coding-agent application (TUI + desktop + cloud server) built on
+//! A runnable coding-agent application (TUI + desktop) built on
 //! top of [`reinsman_sdk`]. The SDK owns business-agnostic agent
 //! fundamentals (messages, tools, the ReAct runtime, sandbox, workspace); this
 //! crate owns everything that is a *product* decision: how sessions are stored,
@@ -20,15 +20,15 @@
 //! ## Layering (dependency direction points downward)
 //!
 //! ```text
-//! interface/        ← rendering: tui / desktop / server
+//! interface/        ← rendering: tui / desktop
 //!   ├─ session/     ← interface-agnostic multi-session orchestration (shared)
-//!   └─ runtime/     ← desktop+server shared runtime state (shared)
+//!   └─ runtime/     ← desktop runtime core (shared with the session layer)
 //! bootstrap.rs      ← assembly: builds the AgentFactory everything hangs off
 //!   prompt.rs       ← application-side system-prompt construction
 //! domain/           ← application domain state & types (sessions, projects,
 //!                      status projection, model catalog, task ledger, …)
 //! infra/            ← infrastructure with no agent semantics (settings,
-//!                      storage paths, remote cloud sync, prompt templating)
+//!                      storage paths, prompt templating)
 //! memory/ skills/ subagent/ tools/   ← capabilities
 //! ```
 //!
@@ -38,8 +38,8 @@
 //!
 //! ## Known structural debt (deliberately not fixed here)
 //!
-//! Four production **module cycles** remain; breaking them needs type
-//! relocation, not directory moves: `settings ↔ storage`, `remote ↔ memory`,
+//! Three production **module cycles** remain; breaking them needs type
+//! relocation, not directory moves: `settings ↔ storage`,
 //! `models ↔ model_providers`, `bootstrap ↔ subagent`. See `Agent.md` §8.
 
 // ── entry / assembly layer ────────────────────────────────────────────────
@@ -64,11 +64,7 @@ pub(crate) mod infra;
 pub(crate) use domain::{
     model_providers, models, project, session, status, todo, workspace_search,
 };
-pub(crate) use infra::{artifact, log, prompt_template, remote, settings, storage};
-// Dictation is reached only from the desktop commands (`crate::asr::…`), so the flat alias is
-// gated with them instead of warning as an unused import in a server-only build.
-#[cfg(feature = "desktop")]
-pub(crate) use infra::asr;
+pub(crate) use infra::{artifact, log, prompt_template, settings, storage};
 
 use reinsman_sdk::AgentError;
 
@@ -80,18 +76,12 @@ use reinsman_sdk::AgentError;
 enum Mode {
     Tui,
     Desktop,
-    /// Cloud web interface: HTTP + WebSocket server, only-chat UI (no project
-    /// management). Gated behind the `server` cargo feature (`--features server`).
-    Server,
 }
 
 impl Mode {
     fn from_env_and_args() -> Self {
         let interface = std::env::var("REINSMAN_INTERFACE").ok();
-        if std::env::args().any(|arg| arg == "--server") || interface.as_deref() == Some("server") {
-            Mode::Server
-        } else if std::env::args().any(|arg| arg == "--desktop")
-            || interface.as_deref() == Some("desktop")
+        if std::env::args().any(|arg| arg == "--desktop") || interface.as_deref() == Some("desktop")
         {
             Mode::Desktop
         } else {
@@ -100,8 +90,8 @@ impl Mode {
     }
 }
 
-/// Application entry point: migrate legacy state, assemble the [`bootstrap::AgentFactory`],
-/// start the shared sync worker, and hand off to the selected interface.
+/// Application entry point: assemble the [`bootstrap::AgentFactory`] and hand off to the
+/// selected interface.
 ///
 /// This is the crate's **only** public item. Everything else is `pub(crate)` — the
 /// application is not a reusable library, so it exposes just this one door.
@@ -112,7 +102,7 @@ impl Mode {
 pub fn run() -> Result<(), AgentError> {
     let _ = dotenvy::dotenv();
 
-    // All interfaces (desktop / TUI / cloud server) share one state root: `~/.reinsman`.
+    // Both interfaces (desktop / TUI) share one state root: `~/.reinsman`.
     // Running them on the same machine under the same OS user intentionally means they
     // see the same projects / sessions / config.
     // Workspace root: decides "which project this run is for", and is the source of workspace-level config.
@@ -127,12 +117,6 @@ pub fn run() -> Result<(), AgentError> {
         // Assembly and catalog prewarming may spawn background tasks.
         let factory = bootstrap::AgentFactory::assemble(working_dir)?;
         factory.prewarm_model_catalog();
-        // REMOTE LOADING DISABLED: the background cloud-sync worker no longer starts with the
-        // app, so nothing reaches the remote host until the cloud branch is re-enabled
-        // (uncomment below; the frontend side is commented out in `createHybridBridge`).
-        //
-        // A local offline copy is used by every interface. The worker shares only personal entries.
-        // remote::start_sync_worker(storage::global_root());
         Ok::<_, AgentError>(factory)
     })?;
 
@@ -145,13 +129,6 @@ pub fn run() -> Result<(), AgentError> {
             tauri::async_runtime::set(runtime.handle().clone());
             interface::desktop::run(factory)
         }
-        // Cloud web interface: run the HTTP + WebSocket server on the tokio runtime.
-        #[cfg(feature = "server")]
-        Mode::Server => runtime.block_on(interface::server::run(factory)),
-        #[cfg(not(feature = "server"))]
-        Mode::Server => Err(std::io::Error::other(
-            "server mode requires building with `--features server`",
-        )),
     }
     .map_err(|error| AgentError::Other(Box::new(error)))?;
 

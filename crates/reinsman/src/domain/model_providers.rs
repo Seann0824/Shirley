@@ -872,7 +872,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "server")]
     #[test]
     fn session_remembers_its_provider_after_default_changes_and_blocks_deleted_provider() {
         use crate::bootstrap::test_support::test_factory;
@@ -940,52 +939,90 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "server")]
+    /// A loopback HTTP server that answers exactly one request with `body` as JSON, then closes.
+    ///
+    /// Returns the `http://127.0.0.1:<port>` origin plus a handle resolving to the raw request
+    /// text (head + body), so a test can assert on what the client actually sent.
+    async fn mock_json_server(
+        body: serde_json::Value,
+    ) -> (String, tokio::task::JoinHandle<String>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let payload = serde_json::to_string(&body).unwrap();
+        let task = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0u8; 8192];
+            let mut head_end = None;
+            let mut content_length = 0usize;
+            loop {
+                let read = stream.read(&mut buf).await.unwrap();
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buf[..read]);
+                if head_end.is_none()
+                    && let Some(pos) = request.windows(4).position(|window| window == b"\r\n\r\n")
+                {
+                    head_end = Some(pos + 4);
+                    let head = String::from_utf8_lossy(&request[..pos]).to_ascii_lowercase();
+                    content_length = head
+                        .lines()
+                        .find_map(|line| {
+                            line.strip_prefix("content-length:")
+                                .and_then(|value| value.trim().parse().ok())
+                        })
+                        .unwrap_or(0);
+                }
+                if let Some(head_end) = head_end
+                    && request.len() >= head_end + content_length
+                {
+                    break;
+                }
+            }
+            let response = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                payload.len(),
+                payload
+            );
+            let _ = stream.write_all(response.as_bytes()).await;
+            let _ = stream.shutdown().await;
+            String::from_utf8_lossy(&request).into_owned()
+        });
+        (format!("http://{addr}"), task)
+    }
+
     #[tokio::test]
     async fn fetch_uses_correct_auth_and_does_not_save_draft_or_replace_model_metadata() {
-        use axum::{Json, Router, http::HeaderMap, routing::get};
         let dir = Temp::new();
-        let app = Router::new().route("/v1/models", get(|headers: HeaderMap| async move {
-            assert_eq!(headers.get("authorization").unwrap(), "Bearer private-key");
-            Json(serde_json::json!({"data": [{"id":"a", "name":"Model A"}, {"id":"a"}, {"id":"b"}]}))
-        }));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (origin, request) = mock_json_server(serde_json::json!({
+            "data": [{"id":"a", "name":"Model A"}, {"id":"a"}, {"id":"b"}]
+        }))
+        .await;
         let mut draft = provider("draft");
-        draft.base_url = format!("http://{}/v1", listener.local_addr().unwrap());
+        draft.base_url = format!("{origin}/v1");
         draft.api_key = Some("private-key".into());
         draft.models.clear();
-        let task = tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
         let models = fetch_models(&dir.0, draft, false).await.unwrap();
         assert_eq!(models.len(), 2);
         assert_eq!(models[0].name, "Model A");
         assert!(!dir.0.join(FILE).exists());
-        task.abort();
+        let sent = request.await.unwrap().to_ascii_lowercase();
+        assert!(sent.contains("authorization: bearer private-key"), "{sent}");
+        assert!(sent.contains("get /v1/models"), "{sent}");
     }
-    #[cfg(feature = "server")]
     #[tokio::test]
     async fn child_request_uses_parent_selected_service_instead_of_factory_default() {
-        use axum::{Json, Router, http::HeaderMap, routing::post};
         let dir = Temp::new();
-        let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let request_log = Arc::clone(&captured);
-        let app = Router::new().route("/v1/chat/completions", post(move |headers: HeaderMap, Json(body): Json<serde_json::Value>| {
-            let log = Arc::clone(&request_log);
-            async move {
-                assert_eq!(headers.get("authorization").unwrap(), "Bearer selected-service-key");
-                log.lock().unwrap().push(body);
-                Json(serde_json::json!({"id":"mock", "object":"chat.completion", "created":0, "model":"selected-model", "choices":[{"index":0,"message":{"role":"assistant","content":"child completed"},"finish_reason":"stop"}], "usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}))
-            }
-        }));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!(
-            "http://{}/v1/chat/completions",
-            listener.local_addr().unwrap()
-        );
-        let task = tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
+        let (origin, request) = mock_json_server(serde_json::json!({
+            "id":"mock", "object":"chat.completion", "created":0, "model":"selected-model",
+            "choices":[{"index":0,"message":{"role":"assistant","content":"child completed"},"finish_reason":"stop"}],
+            "usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}
+        }))
+        .await;
+        let url = format!("{origin}/v1/chat/completions");
         let factory = Arc::new(crate::bootstrap::test_support::test_factory_with_base(
             dir.0.clone(),
             "http://127.0.0.1:9/v1/chat/completions",
@@ -1030,8 +1067,9 @@ mod tests {
             outcome.info.status,
             crate::subagent::SubagentStatus::Completed
         );
-        assert_eq!(captured.lock().unwrap()[0]["model"], "selected-model");
-        task.abort();
+        let sent = request.await.unwrap();
+        assert!(sent.contains("Bearer selected-service-key"), "{sent}");
+        assert!(sent.contains("\"model\":\"selected-model\""), "{sent}");
     }
     #[test]
     fn conversation_model_binding_moves_and_deletes_with_its_log() {
@@ -1059,28 +1097,23 @@ mod tests {
         assert!(!target_dir.join(&binding_name).exists());
     }
 
-    #[cfg(feature = "server")]
     #[tokio::test]
     async fn unauthenticated_anthropic_catalog_still_sends_version_header() {
-        use axum::{Json, Router, http::HeaderMap, routing::get};
         let dir = Temp::new();
-        let app = Router::new().route("/v1/models", get(|headers: HeaderMap| async move {
-            assert_eq!(headers.get("anthropic-version").unwrap(), "2023-06-01");
-            assert!(headers.get("authorization").is_none());
-            assert!(headers.get("x-api-key").is_none());
-            Json(serde_json::json!({"data":[{"id":"example-model", "context_length":200_000, "tool_mode":"content"}]}))
-        }));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (origin, request) = mock_json_server(serde_json::json!({
+            "data":[{"id":"example-model", "context_length":200_000, "tool_mode":"content"}]
+        }))
+        .await;
         let mut draft = provider("anthropic");
-        draft.base_url = format!("http://{}/v1", listener.local_addr().unwrap());
+        draft.base_url = format!("{origin}/v1");
         draft.api_key = None;
         draft.protocol = Protocol::AnthropicMessages;
-        let task = tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
         let models = fetch_models(&dir.0, draft, false).await.unwrap();
         assert_eq!(models[0].context_window_tokens, 200_000);
         assert_eq!(models[0].tool_mode, "content");
-        task.abort();
+        let sent = request.await.unwrap().to_ascii_lowercase();
+        assert!(sent.contains("anthropic-version: 2023-06-01"), "{sent}");
+        assert!(!sent.contains("authorization:"), "{sent}");
+        assert!(!sent.contains("x-api-key:"), "{sent}");
     }
 }

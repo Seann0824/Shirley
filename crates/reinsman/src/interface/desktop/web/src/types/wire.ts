@@ -122,7 +122,7 @@ export type SessionSnapshot = {
 /**
  * Content-free runtime-status snapshot (aligned with the Rust `StateSnapshotWire`).
  *
- * Delivered on the **separate** `status://event` channel (cloud: `/api/status` SSE), never
+ * Delivered on the **separate** `status://event` channel, never
  * inside `AgentEventWire`: the render channel carries content and only fires on an
  * `AgentEvent`, whereas this ticks even when nothing else happens (that is what makes stall
  * detection possible). Contains **no** prompt / output / tool-argument text.

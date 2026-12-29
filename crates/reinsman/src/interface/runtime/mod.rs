@@ -1,8 +1,7 @@
 //! Shared multi-project runtime core.
 //!
-//! This module is the **interface-agnostic orchestration layer** that both transports
-//! (the Tauri shell `interface/desktop/shell.rs` and the HTTP/SSE server
-//! `interface/server.rs`) are thin wrappers over. It owns:
+//! This module is the **interface-agnostic orchestration layer** that the Tauri shell
+//! (`interface/desktop/shell.rs`) is a thin wrapper over. It owns:
 //!
 //! - the [`ProjectRegistry`] (which directories are projects),
 //! - the lazily-loaded per-project [`ProjectRuntime`] map (each = one [`AgentFactory`]
@@ -16,16 +15,15 @@
 //!
 //! The core never holds a socket or a Tauri handle. Events leave it through a
 //! `sink: Arc<dyn Fn(AgentEventWire)>`: the desktop passes a **no-op** sink (its events
-//! flow through the per-session `Session::publish` channel, drained by a Tauri pump),
-//! while the server passes a sink that serialises to its global SSE broadcast.
+//! flow through the per-session `Session::publish` channel, drained by a Tauri pump).
 //!
-//! See `docs/cloud-server.md` for the design rationale.
+//! See `docs/desktop-interface.md` for the design rationale.
 
 #![cfg_attr(
-    not(any(feature = "desktop", feature = "server")),
+    not(feature = "desktop"),
     allow(
         dead_code,
-        reason = "only used when the relevant interface feature is enabled"
+        reason = "only the desktop shell consumes this core; a TUI-only build compiles it unused"
     )
 )]
 
@@ -55,7 +53,7 @@ use crate::subagent::{SubagentInfo, SubagentManager};
 use crate::todo::TaskView;
 
 /// Pseudo project id for Chat mode: a project not in the registry, assembled from a
-/// fixed chat root shared by desktop and server transports.
+/// fixed chat root.
 pub const CHAT_PROJECT_ID: &str = "__chat__";
 
 /// Runtime for a single project: one assembled factory + its multi-session orchestrator.
@@ -67,8 +65,8 @@ pub struct ProjectRuntime {
 /// Event sink the transport supplies to receive wire events from the turn driver.
 pub type EventSink = Arc<dyn Fn(AgentEventWire) + Send + Sync>;
 
-/// Status sink for the **content-free** runtime-status stream (`status://event` on desktop,
-/// `/api/status` SSE on the cloud). Deliberately separate from [`EventSink`]: the render channel
+/// Status sink for the **content-free** runtime-status stream (`status://event` on desktop).
+/// Deliberately separate from [`EventSink`]: the render channel
 /// carries content and only fires on `AgentEvent`; the status channel ticks even when nothing else
 /// happens (that is the whole point of stall detection). See `docs/agent-status.md` §6.1.
 pub type StatusSink = Arc<dyn Fn(StateSnapshotWire) + Send + Sync>;
@@ -88,10 +86,10 @@ pub struct ProjectRuntimeManager {
     ///
     /// The render channel never accepts a path. A `RenderPart` carries an opaque artifact id and
     /// nothing else; [`Self::asset_handle`] validates that id against the *project's* artifact jail
-    /// and mints a handle; the transport (`reinsman-asset://` on desktop, `/api/asset/` on the
-    /// cloud) turns the handle back into bytes. A handle is unguessable and revocable (drop the
-    /// entry), and it is only mintable through an authenticated/app-local command -- which is also
-    /// how the cloud solves "an `<img>` tag cannot carry an Authorization header".
+    /// and mints a handle; the transport (`reinsman-asset://` on desktop) turns the handle back
+    /// into bytes. A handle is unguessable and revocable (drop the entry), and it is only mintable
+    /// through an app-local command -- which is also how "an `<img>` tag cannot carry an
+    /// Authorization header" is solved.
     ///
     /// A `std::sync::Mutex` on purpose: the Tauri scheme handler is a synchronous function.
     assets: Arc<std::sync::Mutex<HashMap<String, AssetEntry>>>,
@@ -145,14 +143,14 @@ impl ProjectRuntimeManager {
         }
     }
 
-    /// Install the content-free status sink (desktop emits `status://event`; the server fans out
-    /// `/api/status`). Kept as a builder so existing `new()` call sites are untouched.
+    /// Install the content-free status sink (desktop emits `status://event`). Kept as a builder
+    /// so existing `new()` call sites are untouched.
     pub fn with_status_sink(mut self, sink: StatusSink) -> Self {
         self.status_sink = sink;
         self
     }
 
-    /// Register (or refresh) a project at `working_dir` so the server always has at
+    /// Register (or refresh) a project at `working_dir` so the app always has at
     /// least one project to show. Best-effort: returns the entry, or an error string.
     pub async fn register_default(&self, working_dir: PathBuf) -> Result<ProjectEntry, String> {
         self.registry
@@ -232,7 +230,7 @@ impl ProjectRuntimeManager {
             .collect()
     }
 
-    /// Register a project from a server-side path (cloud `agent_add_project { path, name? }`).
+    /// Register a project from a filesystem path (`agent_add_project { path, name? }`).
     /// Canonicalises the path, dedupes via the registry, assembles its runtime eagerly.
     pub async fn add_project(
         &self,
@@ -565,7 +563,7 @@ impl ProjectRuntimeManager {
                             {
                                 let mut rt = runtime_for_task.lock().await;
                                 rt.sessions.apply_event(&session_name, Ok(event.clone()));
-                                // The cloud cursor and view must advance under the same lock.
+                                // The status cursor and view must advance under the same lock.
                                 sink_event(&sink, &project_owned, &session_name, event);
                                 if is_todo {
                                     let todo = rt.sessions.session(&session_name).and_then(super::session::Session::todo_view);
@@ -867,11 +865,11 @@ impl ProjectRuntimeManager {
         Ok((entries, errors))
     }
 
-    /// Take **raw bytes** into the library: the cloud door into the jail.
+    /// Take **raw bytes** into the library (the inbound channel for pasted / dropped files).
     ///
-    /// A browser cannot hand us a path, and a `data:` URL means the whole file is base64 in a
-    /// JSON body (33% bigger, parsed twice). So the cloud takes the upload as an opaque byte
-    /// stream and names it from the request (`docs/render-parts.md` inbound channels).
+    /// A webview cannot hand us a path, and a `data:` URL means the whole file is base64 in a
+    /// JSON body (33% bigger, parsed twice). So the upload arrives as an opaque byte stream and
+    /// is named from the request (`docs/render-parts.md` inbound channels).
     ///
     /// # Errors
     /// Unknown project, or a type/size the jail rejects.
@@ -890,24 +888,6 @@ impl ProjectRuntimeManager {
         store
             .put_named(mime, name, bytes)
             .map_err(|error| error.to_string())
-    }
-
-    /// What is in this project's media library, newest first.
-    ///
-    /// The library is an inventory, not a conversation: it survives session switches and shows
-    /// everything the user has ever handed us (pasted, dropped, uploaded, or produced), so the
-    /// "which file was that again?" question has an answer that is not "scroll the transcript".
-    /// The store owns the ordering (`added_ms` descending); this only adds the project jail.
-    ///
-    /// # Errors
-    /// Unknown project.
-    pub async fn library_list(&self, project: &str) -> Result<Vec<LibraryEntry>, String> {
-        let runtime = self.ensure_runtime(project).await?;
-        let store = {
-            let guard = runtime.lock().await;
-            Arc::clone(&guard.factory.artifacts)
-        };
-        Ok(store.list())
     }
 
     /// Resolve a minted handle back to a jail file and its mime.

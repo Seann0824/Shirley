@@ -149,8 +149,8 @@ redundant_closure_for_method_calls = "deny"
 CI 只把 **Tier 1 当硬门禁**，Tier 2 只展示不阻塞：
 
 - `cargo build --workspace`（默认 feature）
-- `cargo build --workspace --features server` + `cargo test --features server`（**固定带 `server` feature**：默认 feature 下 `crates/reinsman/src/model_providers.rs` 的 `crate::interface::runtime` 被 `cfg(any(desktop, server))` 门控，无 feature 会编译失败——这是既有问题，非本次引入）
-- `cargo clippy --workspace --all-targets --features server`：Tier 1 已 `deny`，任何 Tier 1 回归都会让 clippy 非零退出 → 门禁生效；Tier 2 的 warning 只是打印。
+- `cargo build --workspace` + `cargo test --workspace`（默认 feature 即可编译全量，`crate::interface::runtime` 已不再被 feature 门控）
+- `cargo clippy --workspace --all-targets`：Tier 1 已 `deny`，任何 Tier 1 回归都会让 clippy 非零退出 → 门禁生效；Tier 2 的 warning 只是打印。
 - `cargo fmt --all --check`：**阻塞**。一次性 `cargo fmt --all` 已全量落地（591 处 diff → 0），fmt 现在是硬门禁。
 - `cargo-audit` job：扫 `Cargo.lock` 对照 RustSec 漏洞库，发现已知漏洞即失败（用 `taiki-e/install-action` 装预编译二进制）。
 - `cargo-hack` job：`cargo hack check --workspace --all-targets --feature-powerset --exclude-features desktop` 验证各 feature 组合能编译（排除需要 webview 工具链的 `desktop`）。
@@ -164,7 +164,7 @@ CI 只把 **Tier 1 当硬门禁**，Tier 2 只展示不阻塞：
 4. ✅ 给测试里的 15 处 `set_var/remove_var` 补 `// SAFETY:`，`undocumented_unsafe_blocks` 已清零并翻 `deny`。
 5. ✅ 接入 MS 推荐的其它工具链：`cargo-audit`（依赖漏洞）、`cargo-hack`（feature 组合矩阵）已加进 CI；`cargo-udeps` / `miri`（需 nightly，暂缓）。
 6. ✅ 清 `pedantic` / `restriction` 的结构型子集：批次 A（16 条机械型：`uninlined_format_args` … `too_long_first_doc_paragraph`）+ 批次 B（7 条：`assigning_clones` / `match_same_arms` / `map_unwrap_or` / `float_cmp` / `trivially_copy_pass_by_ref` / `unnecessary_wraps` / `redundant_closure_for_method_calls`）已全部清零并逐条翻 `deny`。
-7. ✅ **lib 门面化后暴露的 `dead_code` / `unused_imports` 存量清零**（`cargo build -p Reinsman --all-targets --features server` 曾报 19 lib + 10 lib-test 警告）。按证据分四类处理：①纯未用导入 → 直接删；②仅测试用 → `#[cfg(test)]`；③仅某 feature 用 → `#[cfg(feature = "...")]`（如 `interface::runtime::subscribe` → `desktop`，`remote::{save,command,EventDecoder}` → `any(desktop,test)`）；④保留但暂无调用者（公共 API 面/为未来预留）→ `#[expect(dead_code, reason = "...")]`。**注意**：`prompt::build` 这类被 `build_with_subagents` 取代的旧入口直接删，其测试改测新入口。清完后 clippy `--workspace --all-targets --features server` exit 0。
+7. ✅ **lib 门面化后暴露的 `dead_code` / `unused_imports` 存量清零**（`cargo build -p Reinsman --all-targets` 曾报 19 lib + 10 lib-test 警告）。按证据分四类处理：①纯未用导入 → 直接删；②仅测试用 → `#[cfg(test)]`；③仅某 feature 用 → `#[cfg(feature = "...")]`（如 `interface::runtime::subscribe` → `desktop`）；④保留但暂无调用者（公共 API 面/为未来预留）→ `#[expect(dead_code, reason = "...")]`。**注意**：`prompt::build` 这类被 `build_with_subagents` 取代的旧入口直接删，其测试改测新入口。清完后 clippy `--workspace --all-targets` exit 0。
 8. **下一步**：继续清 `pedantic` 剩余存量（`missing_errors_doc` / `needless_pass_by_value` / `too_many_lines` 等）与 restriction 剩余（`clone_on_ref_ptr` / `unused_result_ok` / `map_err_ignore`）。
 
 ## 7. 与其它规范的取舍

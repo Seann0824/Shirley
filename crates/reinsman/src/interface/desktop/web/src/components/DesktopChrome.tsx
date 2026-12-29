@@ -22,7 +22,7 @@ export function DesktopChrome({ title, children }: {
   }, [title]);
 
   return (
-    <div className="app-shell flex h-dvh min-h-0 w-full overflow-hidden bg-frame">
+    <div className="app-shell relative flex h-dvh min-h-0 w-full overflow-hidden bg-frame">
       {children}
       <SettingsDialog />
     </div>

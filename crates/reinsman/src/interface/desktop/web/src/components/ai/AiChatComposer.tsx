@@ -39,9 +39,11 @@ type AiChatComposerProps = Omit<ComponentPropsWithoutRef<"form">, "children" | "
 };
 
 /**
- * The chat composer: a single rounded pill that mirrors the reference layout — the text
- * area sits on top, and an action row runs along the bottom with a left cluster (attach /
- * access) and a right cluster (model switcher + round send button). It is a pure layout
+ * The chat composer: a single `rounded-field` shell (12px — the card step, not the sheet
+ * step) — the text area sits on top, and an action row runs along the bottom with a left
+ * cluster (attach / access) and a right cluster (model switcher + send button,
+ * `rounded-control` from the Button base — never a circle: a circle beside a 12px shell
+ * reads as a second vocabulary). It is a pure layout
  * shell; all controls are supplied by the caller through `leadingAction` / `trailingAction`
  * / `inputSlot`, so it never owns business state.
  */
@@ -77,7 +79,7 @@ export function AiChatComposer({
   return (
     <form
       className={cn(
-        cn("relative flex shrink-0 flex-col gap-0.5 p-2", FIELD_SHELL),
+        cn("relative flex shrink-0 flex-col gap-0.5 py-2", FIELD_SHELL),
         className,
       )}
       data-ai-chat-composer
@@ -109,7 +111,7 @@ export function AiChatComposer({
               maxLength={maxLength}
               enterKeyHint="enter"
               className={cn(
-                "reinsman-scrollbar max-h-40 min-h-9 resize-none overflow-y-auto rounded-none border-0 bg-transparent p-0 [field-sizing:content] hover:bg-transparent focus:border-transparent focus:bg-transparent focus:ring-0",
+                "reinsman-scrollbar max-h-40 min-h-12 resize-none overflow-y-auto rounded-none border-0 bg-transparent p-0 [field-sizing:content] hover:bg-transparent focus:border-transparent focus:bg-transparent focus:ring-0",
                 textareaClassName,
               )}
               placeholder={placeholder}
@@ -137,7 +139,6 @@ export function AiChatComposer({
               size="icon-xs"
               aria-label="Stop generating"
               disabled={disabled}
-              className="rounded-full"
               onClick={(event) => {
                 event.preventDefault();
                 onStop?.();
@@ -152,7 +153,6 @@ export function AiChatComposer({
               size="icon-xs"
               aria-label={busy ? "Add to queue, send after the previous turn finishes" : sendLabel}
               disabled={disabled || uploading || !hasContent}
-              className="rounded-full"
             >
               <ArrowUp data-icon="inline-start" />
             </Button>

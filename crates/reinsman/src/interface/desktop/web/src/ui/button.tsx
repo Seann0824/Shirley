@@ -22,7 +22,7 @@ export const buttonVariants = cva(
         // Compact row controls (composer action row, tabs): 32px, the size a chat
         // composer's own buttons should be — big enough to hit, small enough that the
         // input box is not dominated by its own chrome.
-        xs: "min-h-8 rounded-control px-2.5 text-caption",
+        xs: "min-h-8 rounded-control px-2 text-caption",
         "icon-xs": "size-8 rounded-control p-0",
       },
     },

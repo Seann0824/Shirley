@@ -77,7 +77,7 @@ export function SettingsRow({
   className?: string;
 }) {
   return (
-    <div className={cn("flex items-center gap-4 px-4 py-3.5", className)}>
+    <div className={cn("flex items-center gap-4 px-4 py-3", className)}>
       <div className="min-w-0 flex-1">
         <p className="text-body-sm text-ink">{title}</p>
         {description && <p className="mt-0.5 text-label leading-relaxed text-muted">{description}</p>}

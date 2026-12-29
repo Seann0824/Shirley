@@ -172,10 +172,10 @@ export function Select<T extends string>({
         }}
         onKeyDown={onTriggerKeyDown}
         className={cn(
-          "flex h-9 min-w-[8rem] max-w-[16rem] items-center justify-between gap-2 rounded-control border border-line bg-canvas px-2.5 text-body-sm text-ink transition-colors",
-          "hover:bg-quiet focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ink",
+          "flex h-9 min-w-[8rem] max-w-[16rem] items-center justify-between gap-2 rounded-control border border-line bg-canvas px-field text-body-sm text-ink transition-interactive",
+          "hover:bg-quiet focus-visible:border-transparent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-line-focus",
           "disabled:pointer-events-none disabled:opacity-50",
-          open && "border-line-strong",
+          open && "border-transparent ring-2 ring-line-focus",
           className,
         )}
       >
@@ -213,7 +213,7 @@ export function Select<T extends string>({
                     onMouseEnter={() => setActiveIndex(index)}
                     onClick={() => commit(index)}
                     className={cn(
-                      "flex w-full items-center justify-between gap-2 rounded-control px-2 py-1.5 text-left text-body-sm text-ink transition-colors",
+                      "flex w-full items-center justify-between gap-2 rounded-control px-row-x py-row-y text-left text-body-sm text-ink transition-colors",
                       "disabled:pointer-events-none disabled:opacity-45",
                       index === activeIndex && "bg-quiet",
                       isSelected && "bg-selected",

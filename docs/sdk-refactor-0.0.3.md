@@ -331,9 +331,9 @@ flowchart LR
 1. 批次 1-4 全部合入，或明确标注「deferred 到 0.0.4」。
 2. 门禁全绿：
    ```sh
-   cargo build --workspace --all-targets --features server
-   cargo test --workspace --features server
-   cargo clippy --workspace --all-targets --features server   # exit 0
+   cargo build --workspace --all-targets
+   cargo test --workspace
+   cargo clippy --workspace --all-targets   # exit 0
    cargo fmt --all -- --check
    ```
 3. 三 crate 版本 + `[workspace.dependencies]` 全部 `0.0.3`。

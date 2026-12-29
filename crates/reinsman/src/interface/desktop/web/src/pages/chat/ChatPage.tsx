@@ -24,7 +24,7 @@ import type { StateSnapshotWire } from "@/types/wire";
  * scroll viewport, minimap in the left gutter) plus the render wiring for transcript rows.
  *
  * `hero` / `composer` stay composed by `App.tsx`: both read a dozen pieces of app-level
- * state (editor DOM, dictation, slash search, uploads), so passing them as slots keeps this
+ * state (editor DOM, slash search, uploads), so passing them as slots keeps this
  * page a pure layout instead of forwarding that whole state bag twice.
  */
 export function ChatPage({
@@ -127,7 +127,9 @@ export function ChatPage({
         }
         onEditMessage={onEditMessage}
         editingMessageId={editingMessageId}
-        renderEditContent={() => composer}
+        // The inline editor sits inside the transcript's own 24px gutter; cancel the
+        // composer shell's matching gutter so it lands at the same inset as the messages.
+        renderEditContent={() => <div className="-mx-6">{composer}</div>}
         renderMessageAttachments={(message) => <UserMessageAttachments parts={message.parts} />}
         renderMessageContent={(message) =>
           message.role === "assistant" ? (

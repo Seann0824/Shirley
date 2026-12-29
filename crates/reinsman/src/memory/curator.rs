@@ -532,7 +532,7 @@ pub struct ConsolidateOutcome {
     /// Nothing to consolidate (too few entries or the model produced no operations).
     pub empty: bool,
     /// Ids of entries this run wrote (merged targets, replacements, requalified entries, and the
-    /// old entries it flipped to superseded). The caller pushes exactly these to the cloud.
+    /// old entries it flipped to superseded).
     pub written: Vec<String>,
 }
 
@@ -1345,13 +1345,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
     #[test]
-    fn consolidation_cannot_overwrite_a_newly_synced_revision() {
-        let root = tmpdir("stale_cloud_revision");
+    fn consolidation_cannot_overwrite_a_newer_revision() {
+        let root = tmpdir("stale_revision");
         let store = MemoryStore::new(&root);
         let old = write_entry(&store, "topic", EntryStatus::Active);
         let existing = [(old.id.clone(), old.clone())].into_iter().collect();
         let mut fresh = old;
-        fresh.body = "New content received from cloud".into();
+        fresh.body = "New content written elsewhere".into();
         store.write_entry(&fresh).unwrap();
         let op = ConsolidateOp::Requalify {
             id: "topic".into(),

@@ -1365,8 +1365,6 @@ impl SessionManager {
             session_ref,
         } = inputs;
 
-        // Every id the curator persisted this round, uploaded to the cloud in one batch below.
-        let mut written: Vec<String> = Vec::new();
         match factory.curate(&messages, &session_ref, &model_config).await {
             Ok(outcome) if !outcome.empty || !outcome.written.is_empty() => {
                 crate::log::info!(
@@ -1374,7 +1372,6 @@ impl SessionManager {
                     outcome.written.len(),
                     outcome.rejected.len()
                 );
-                written.extend(outcome.written);
             }
             Ok(_) => {}
             Err(error) => {
@@ -1398,29 +1395,9 @@ impl SessionManager {
                         outcome.requalified,
                         outcome.rejected.len()
                     );
-                    written.extend(outcome.written);
                 }
                 Ok(_) => {}
                 Err(error) => crate::log::info!("[memory] consolidation failed: {error}"),
-            }
-        }
-        // The cloud owns memory: upload what we just wrote, then the cloud's authoritative record
-        // set is installed back over the local mirror. A failed upload leaves the local copy in
-        // place only as a transient cache; the next pull overwrites it either way.
-        if let Some(global) = factory.memory_store().primary_root().parent() {
-            match crate::remote::RemoteConfig::load(global) {
-                Ok(remote) if !remote.url.is_empty() && remote.sync_personal_memory => {
-                    match crate::memory::sync::push_written(global, &remote, &written).await {
-                        Ok(report) => crate::log::info!(
-                            "[memory:sync] pushed {} entr(y/ies) to the cloud, {} reconciled locally",
-                            report.uploaded,
-                            report.downloaded
-                        ),
-                        Err(error) => crate::log::info!("[memory:sync] push failed: {error}"),
-                    }
-                }
-                Ok(_) => {}
-                Err(error) => crate::log::info!("[memory:sync] cloud config unreadable: {error}"),
             }
         }
         // V2.5: after both incremental / consolidation are persisted, embed new entries and clean orphan vectors, so the next hybrid retrieval

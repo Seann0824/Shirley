@@ -3,13 +3,13 @@
 //! **Why this exists**: the TUI owns the terminal. It draws with ratatui on the
 //! alternate screen, so anything written to stderr while it runs lands on top of
 //! the rendered frame and scrambles the layout. Background side jobs (memory
-//! curation, cloud sync, vector refresh) are best-effort and log without being
-//! asked; in TUI mode that output must not reach the terminal.
+//! curation, vector refresh) are best-effort and log without being asked; in TUI
+//! mode that output must not reach the terminal.
 //!
 //! The rule is therefore: **never `eprintln!` from a path that can run while an
 //! interface owns the terminal** -- go through [`emit`] instead. It writes to
-//! stderr normally (CLI / desktop / server, where stderr is a log) and drops the
-//! line while a terminal-owning interface (the TUI) has claimed the terminal.
+//! stderr normally (desktop, where stderr is a log) and drops the line while a
+//! terminal-owning interface (the TUI) has claimed the terminal.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

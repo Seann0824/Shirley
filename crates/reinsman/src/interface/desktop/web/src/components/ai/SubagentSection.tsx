@@ -95,7 +95,7 @@ export function SubagentSection({
           <div role="listbox" aria-label="Subagents" className="flex flex-col gap-0.5">
             {items.map((item) => (
               <div key={item.id}>
-                <div className="group flex items-start gap-1.5 rounded-control px-2 py-1.5 transition-colors hover:bg-quiet">
+                <div className="group flex items-start gap-1.5 rounded-control px-row-x py-row-y transition-colors hover:bg-quiet">
                   <button
                     type="button"
                     className="flex min-w-0 flex-1 items-start gap-1.5 text-left"

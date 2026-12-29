@@ -107,7 +107,7 @@ export function ComposerAttachments({ attachments, uploading, onRemove }: {
             aria-label={`Remove attachment: ${reference.name}`}
             title={`Remove ${reference.name}`}
             onClick={() => onRemove(index)}
-            className="absolute -top-1 -right-1 flex size-5 items-center justify-center rounded-full border border-line bg-surface text-ink shadow-sm hover:bg-selected focus-visible:ring-2 focus-visible:ring-ink/35"
+            className="absolute -top-1 -right-1 flex size-5 items-center justify-center rounded-control border border-line bg-surface text-ink shadow-sm hover:bg-selected focus-visible:ring-2 focus-visible:ring-ink/35"
           >
             <X className="size-3" />
           </button>

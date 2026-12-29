@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>设计 token 体系：业界案例、现状对比与候选方案</title>
+<style>
+  :root { --canvas:#f7f7f5; --surface:#fdfdfc; --inset:#f1f1ee; --ink:#171715; --muted:#676763; --line:rgba(23,23,21,.09); --line-strong:rgba(23,23,21,.16); --accent:#dbe66a; --danger:#b94436; --ok:#4b7a2a; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--canvas); color:var(--ink); font: 15px/1.65 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 48px 24px 96px; }
+  h1 { font-size: 30px; letter-spacing: -.02em; margin: 0 0 6px; }
+  h2 { font-size: 21px; margin: 44px 0 10px; letter-spacing: -.01em; padding-bottom: 6px; border-bottom: 1px solid var(--line-strong); }
+  h3 { font-size: 16px; margin: 24px 0 8px; }
+  p { margin: 8px 0; }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 24px; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin: 12px 0; }
+  .card.accent { border-left: 3px solid var(--accent); }
+  .card.warn { border-left: 3px solid var(--danger); }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 13.5px; background: var(--surface); border-radius: 12px; overflow: hidden; border: 1px solid var(--line); }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: var(--inset); font-weight: 600; font-size: 12.5px; letter-spacing: .01em; }
+  tr:last-child td { border-bottom: none; }
+  code { font-family: "SFMono-Regular", ui-monospace, monospace; font-size: 12.5px; background: var(--inset); padding: 1px 5px; border-radius: 4px; }
+  pre { background: #1c1c1b; color: #e8e8e3; padding: 14px 16px; border-radius: 10px; overflow-x: auto; font-size: 12.5px; line-height: 1.55; }
+  pre code { background: none; padding: 0; color: inherit; font-size: inherit; }
+  .swatches { display: flex; flex-wrap: wrap; gap: 14px; margin: 14px 0; }
+  .sw { width: 104px; text-align: center; font-size: 11.5px; color: var(--muted); }
+  .sw .box { width: 100%; height: 64px; background: var(--inset); border: 1px solid var(--line-strong); margin-bottom: 6px; }
+  .sw .v { color: var(--ink); font-weight: 600; }
+  .tag { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 9999px; background: var(--inset); color: var(--muted); margin-right: 4px; }
+  .tag.ok { background: #e8f0d8; color: var(--ok); }
+  .tag.bad { background: #f8e2dd; color: var(--danger); }
+  ul, ol { margin: 8px 0; padding-left: 22px; }
+  li { margin: 4px 0; }
+  .q { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; margin: 10px 0; }
+  .q b { display: block; }
+  .q span { color: var(--muted); font-size: 13px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } }
+  .num { font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>设计 token 体系：业界案例、现状对比与候选方案</h1>
+<div class="sub">讨论稿 · 2026-11 · 覆盖 Reinsman 桌面端前端 <code>crates/reinsman/src/interface/desktop/web</code><br>
+证据分一手（源码/规范原文）与二手（转写、博客），后者已标注。</div>
+
+<div class="card accent">
+<b>先给结论（供你打断用）</b>
+<ol>
+<li>圆角「奇怪」的根因不是数值不对，而是 <b>不存在一套尺度</b>：6 个语义 token 只折叠出 3 个不同数值（8/12/16），而代码里真实在用的有 <b>9 个数值</b>（3 / 4 / 4.8 / 6 / 8 / 12 / 16 / 24 / 9999）。</li>
+<li>业界成熟做法几乎都是 <b>两层</b>：一层数值刻度（primitive）+ 一层语义别名（semantic）。我们目前只有语义层，缺刻度层，所以新需求（24px 的输入框）只能靠任意值逃生。</li>
+<li>要「统一成一套」，必须做一件事：<b>用 <code>--radius-*: initial</code> 关掉 Tailwind 的默认 8 档</b>。只要默认档位还开着，就永远有第二套并存（现在有 13 处）。</li>
+<li>扩大到整个项目：目前有 7 个 token 家族是自建的，还有 5 类（间距 / z-index / 透明度 / 模糊 / 断点）完全没 token，直接吃 Tailwind 默认。<b>建议先钉圆角，再按家族逐个收编，而不是一次性重写。</b></li>
+</ol>
+</div>
+
+<h2>一、业界怎么做圆角尺度</h2>
+
+<h3>1.1 四家一线设计系统的实际刻度（数值为 px）</h3>
+<table>
+<tr><th>体系</th><th>档位命名</th><th>数值</th><th>命名哲学</th></tr>
+<tr><td>Tailwind v4 默认 <span class="tag ok">一手</span></td><td>xs / sm / md / lg / xl / 2xl / 3xl / 4xl（+ 裸 <code>rounded</code>）</td><td class="num">2 / 4 / 6 / 8 / 12 / 16 / 24 / 32（裸 = 4）</td><td>数值刻度</td></tr>
+<tr><td>Radix Themes <span class="tag ok">一手</span></td><td>radius-1 … radius-6 + full</td><td class="num">3 / 4 / 6 / 8 / 12 / 16</td><td>数值刻度（乘 <code>--radius-factor</code>，可全局缩放）</td></tr>
+<tr><td>Shopify Polaris <span class="tag ok">一手</span></td><td>0 / 050 / 100 / 150 / 200 / 300 / 400 / 500 / 750 + full</td><td>直接引用 <code>size</code> 刻度，不另设值</td><td>数值刻度（与间距共用一格）</td></tr>
+<tr><td>Material 3 <span class="tag">二手</span></td><td>none / extra-small / small / medium / large / extra-large（+ increased 变体）</td><td class="num">0 / 4 / 8 / 12 / 16 / 28（+ 20 / 32 / 48）</td><td>尺寸语义（不是组件）</td></tr>
+<tr><td><b>Reinsman 现状</b></td><td>control / card / overlay / sheet / hero / profile <b>+</b> Tailwind 默认 8 档 <b>+</b> 6 处任意值</td><td class="num">3 / 4 / 4.8 / 6 / 8 / 12 / 16 / 24 / 9999</td><td>组件语义（只有 3 个真值）</td></tr>
+</table>
+
+<div class="swatches">
+  <div class="sw"><div class="box" style="border-radius:0"></div><div class="v">0</div>none</div>
+  <div class="sw"><div class="box" style="border-radius:4px"></div><div class="v">4px</div>micro</div>
+  <div class="sw"><div class="box" style="border-radius:6px"></div><div class="v">6px</div>—</div>
+  <div class="sw"><div class="box" style="border-radius:8px"></div><div class="v">8px</div>control</div>
+  <div class="sw"><div class="box" style="border-radius:12px"></div><div class="v">12px</div>card</div>
+  <div class="sw"><div class="box" style="border-radius:16px"></div><div class="v">16px</div>sheet</div>
+  <div class="sw"><div class="box" style="border-radius:24px"></div><div class="v">24px</div>field</div>
+  <div class="sw"><div class="box" style="border-radius:9999px"></div><div class="v">9999px</div>pill</div>
+</div>
+
+<h3>1.2 从案例里能抄的三条规律</h3>
+<ul>
+<li><b>档位是连续阶梯，不是组件清单。</b>四家都没有「card / sheet / overlay」这种命名——这些是 Radix 的 <em>组件 API</em>（<code>radius="large"</code>）或应用层的别名，底层始终是数字刻度。我们现在的 <code>--radius-card</code> 其实是组件别名，缺了它下面的台阶。</li>
+<li><b>台阶密度在 2–4px 一档，上限 16–28px。</b>我们中间的 gap 从 4 直跳 8（缺 6 的正式归属），上限 16 但真实需求到了 24（<code>FIELD_SHELL</code>），所以那个 24 只能写 <code>rounded-[1.5rem]</code>。</li>
+<li><b>形状（pill / circle）单独一类，不占刻度。</b>四家都有 <code>full: 9999px</code> 这个特例；我们有 21 处 <code>rounded-full</code> + 2 处裸 CSS <code>9999px</code>，却没有一个 token 名。</li>
+</ul>
+
+<h2>二、设计 token 的方法论：三层 + DTCG</h2>
+
+<p>业界共识是把 token 分三层（zeroheight / 多家设计系统文档一致）：</p>
+<table>
+<tr><th>层</th><th>作用</th><th>命名示例</th><th>我们现状</th></tr>
+<tr><td>primitive / 基础层</td><td>原始值，不含用途</td><td><code>--radius-4</code> · <code>--color-gray-900</code></td><td><span class="tag bad">缺</span> 圆角没有这一层</td></tr>
+<tr><td>semantic / 语义层</td><td>表达用途或角色</td><td><code>--radius-card</code> · <code>--color-surface</code></td><td><span class="tag ok">有</span> 圆角只有这层</td></tr>
+<tr><td>component / 组件层</td><td>单组件覆盖（可选）</td><td><code>--dialog-radius</code></td><td>没有（也先不需要）</td></tr>
+</table>
+
+<p><b>W3C DTCG 规范</b>（designtokens.org format 草稿，一手）定义了 token 的类型系统：<code>$type</code> 取 <code>color / dimension / fontFamily / fontWeight / duration / cubicBezier / number / strokeStyle / border / transition / shadow / gradient / typography</code>。重点是「圆角值就是 <code>dimension</code>，跟间距同类型」——这也是 Polaris 让 radius 直接引用 <code>size</code> 刻度的原因。我们目前只有 CSS <code>@theme</code>，没有 JSON 单一来源；这条要不要上，见第六节问题 7。</p>
+
+<h2>三、现状盘点：不止圆角，是整个 token 覆盖面</h2>
+
+<h3>3.1 已自建的 7 个家族</h3>
+<table>
+<tr><th>家族</th><th>token 数</th><th>覆盖情况</th></tr>
+<tr><td>字体 family</td><td class="num">3</td><td>display / sans / utility，完整</td></tr>
+<tr><td>字号 text-*</td><td class="num">11</td><td>从 0.5rem 到 4rem，含 3 个 clamp 响应式，完整但 <code>text-[0.875rem]</code> 有 3 处任意值逃逸</td></tr>
+<tr><td>行高 / 字距</td><td class="num">3 + 6</td><td>稀疏（只有 auth/card/detail 三档行高），当特例用</td></tr>
+<tr><td>颜色</td><td class="num">≈30 + 16 shadcn 别名</td><td>完整，含 <code>data-theme=dark</code> 覆盖；但组件里有 15 处硬编码 hex/rgb</td></tr>
+<tr><td>圆角 radius</td><td class="num">6（2 个死 token）</td><td><b>只有语义层，无刻度层</b>；数值实际 9 档</td></tr>
+<tr><td>阴影 shadow</td><td class="num">6</td><td>nav / sheet / overlay / card / detail / snapshot，浅深各一套</td></tr>
+<tr><td>动效</td><td class="num">5 duration + 3 ease + ~14 animate</td><td>最干净的一个家族：注释明确「组件只选 role 不写毫秒值」，且有全局 reduced-motion</td></tr>
+</table>
+
+<h3>3.2 完全没有 token 的 5 类</h3>
+<p>间距（<code>p-* / gap-* / w-*</code>，使用量 155+44+229）、z-index、透明度、模糊、断点——这些目前全部直接吃 Tailwind 默认值。不是说必须自建，但要说清「哪些有意交给 Tailwind、哪些要自己管」。</p>
+
+<h3>3.3 圆角的漂移证据（这就是「奇怪」的来源）</h3>
+<div class="card warn">
+<ul>
+<li><b>数值 9 档，语义 token 只声明 3 个</b>：<code>control</code>=8 / <code>card</code>=<code>overlay</code>=12 / <code>hero</code>=<code>profile</code>=<code>sheet</code>=16。其中 <code>hero</code> 和 <code>profile</code> 全仓 0 次引用（死 token）。</li>
+<li><b>数值重合纯属巧合</b>：<code>rounded-lg</code>=8px=<code>rounded-control</code>，<code>rounded-xl</code>=12px=<code>rounded-card</code>，<code>rounded-2xl</code>=16px=<code>rounded-sheet</code>。但它们互不引用，改一个另一个不动。</li>
+<li><b>Default 档位仍然活着</b>：13 处（<code>rounded-lg</code>×5、裸 <code>rounded</code>×12 中的一部分、<code>rounded-md</code>×2、<code>rounded-xl</code>×2、<code>rounded-2xl</code>×1、<code>rounded-tl-2xl</code>×1）。集中在 <code>FlightMap.tsx</code> / <code>FlightMapRenderer.tsx</code>（7 处）。</li>
+<li><b>天花板挡路</b>：<code>ui/field.ts:15</code> 的 <code>FIELD_SHELL</code> 用 <code>rounded-[1.5rem]</code>（24px），旁边注释写着「两个输入外观只在这里定义，免得漂移」——注释是对的，但语义体系最大只有 16px，只能写任意值。</li>
+<li><b>3px / 4px 的小圆角到处散</b>：<code>rounded-[3px]</code>×2（<code>FileChips.tsx</code>）、<code>rounded-[4px]</code>×1（<code>Sidebar.tsx:175</code>）、<code>rounded-[6px]</code>×2。</li>
+<li><b>无任何约束</b>：<code>web/package.json</code> 只有 <code>dev / build / preview / typecheck</code>，没有 lint / stylelint；<code>docs/*.md</code> 里 <code>radius</code> 的命中全是 "blast radius"，没有一份设计规范文档。</li>
+</ul>
+</div>
+
+<h2>四、三个候选方案</h2>
+
+<div class="grid">
+<div class="card">
+<b>方案 A · 收编现有语义（最小改动）</b>
+<p>补 <code>micro</code>(4) / <code>field</code>(24) / <code>pill</code>(9999)，删 <code>hero</code> / <code>profile</code>，关掉 Tailwind 默认档位，把 13 处默认档 + 6 处任意值改成语义名。</p>
+<p><span class="tag ok">优点</span> 改动最小，74 处 <code>rounded-control</code> 一行不用动。</p>
+<p><span class="tag bad">缺点</span> 还是没有刻度层。下次出现新需求（比如 tag 用 6px），又要发明一个新名字——我们现在已经因此有了 9 个值。</p>
+</div>
+
+<div class="card accent">
+<b>方案 B · 两层结构（primitive + semantic）← 我倾向这个</b>
+<p>先定一条数值阶梯，再让语义名指向阶梯。Tailwind 侧用 <code>--radius-*: initial</code> 清空默认档位，只留我们这套。</p>
+<p><span class="tag ok">优点</span> 调一次数值全站跟着走；语义名继续可读；和 Radix / Polaris 的结构一致；新增组件时「先选档、再决定要不要立语义名」有明确动作。</p>
+<p><span class="tag bad">缺点</span> 多写一层 <code>var()</code>；需要一次性迁移 100 多处（但有脚本可扫）。</p>
+</div>
+</div>
+
+<div class="card">
+<b>方案 C · 全套 token 重构（含 DTCG JSON 单一来源）</b>
+<p>把 color / typography / radius / shadow / motion / spacing / z-index 全部按三层重写，写成 DTCG JSON 再生成 CSS。</p>
+<p><span class="tag ok">优点</span> 对齐业界标准，未来接 Figma / 其他端都有据可依。</p>
+<p><span class="tag bad">缺点</span> 成本高出一个量级；我们目前只有一个消费方（这个 web 前端），<b>没有 Figma、没有第二端</b>，多一层构建链的收益还很虚。建议作为「圆角跑通后再评估」的选项，不是这一轮。</p>
+</div>
+
+<h3>推荐：方案 B 的具体形状（供你改）</h3>
+<pre><code>@theme {
+  /* 关掉 Tailwind 默认 8 档：不给「第二套」留活口 */
+  --radius-*: initial;
+
+  /* 第一层 · 数值阶梯（只有这一层允许写死 px） */
+  --radius-scale-1: 4px;    /* 小控件、chip */
+  --radius-scale-2: 8px;    /* 常规控件 */
+  --radius-scale-3: 12px;   /* 卡片、浮层 */
+  --radius-scale-4: 16px;   /* 面板、sheet */
+  --radius-scale-5: 24px;   /* 大输入框 */
+  --radius-full: 9999px;    /* 形状特例：胶囊、圆 */
+
+  /* 第二层 · 语义别名（组件只用这一层） */
+  --radius-micro: var(--radius-scale-1);
+  --radius-control: var(--radius-scale-2);
+  --radius-card: var(--radius-scale-3);
+  --radius-overlay: var(--radius-scale-3);
+  --radius-sheet: var(--radius-scale-4);
+  --radius-field: var(--radius-scale-5);
+}</code></pre>
+<p class="sub">几个待你拍板的取舍：6px 收纳成 8 还是留成独立一档？3px / 4px 是不是都并到 4px？24px 保留一档还是让 field 改成 16px / pill？「scale-1…5」还是「100/200/300」式命名（Polaris 风格）？</p>
+
+<h3>迁移策略（无论选 A 还是 B）</h3>
+<ol>
+<li><b>先关默认档位</b>：<code>--radius-*: initial</code> 加进 <code>@theme</code>，Tailwind 默认的 <code>rounded-lg</code> 等立刻失效——13 处编译期就报不出来但会变成无圆角，所以和第二步同一次提交做。</li>
+<li><b>机械替换</b>：<code>rounded-lg</code> → <code>rounded-control</code> 等；6 处任意值按语义归位（3px → micro 或统一 4px，<code>rounded-[1.5rem]</code> → <code>rounded-field</code>，<code>rounded-[6px]</code> → 归到 8 或留一档 6）。</li>
+<li><b>加门禁</b>：装 stylelint + <code>declaration-property-value-allowed-list</code>，禁止 <code>border-radius</code> 写裸数值；或者更轻：一个 20 行的脚本在 CI 里 grep <code>rounded-[</code> 和裸 <code>rounded-(sm|md|lg|xl|\d)</code>。</li>
+<li><b>写十行文档</b>：<code>docs/design-tokens.md</code>——现在的 <code>docs/</code> 里没有这条。</li>
+</ol>
+
+<h2>五、范围问题：整个项目的 token 要不要一起重做</h2>
+<p>你的原话是「整个项目都要重新设计一套完整的设计 token」。我的看法是：<b>目标对，但节奏要分</b>。理由是现在 7 个自建家族里，动效和阴影其实已经写得比圆角好（动效有 role 体系 + 全局 reduced-motion，阴影只有 6 个且都是语义名），把它们推倒重来收益不大；真正有问题的只有两类：</p>
+<ul>
+<li><b>缺刻度层的</b>：radius（本文）、shadow（6 个都是语义，以后要加就又要发明名字）。</li>
+<li><b>完全没有的</b>：spacing / z-index / opacity / blur / breakpoint。</li>
+</ul>
+<p>所以我的建议路线是：<b>圆角</b>（这轮）→ <b>间距</b>（下一轮，改动面最大但也最值钱，因为 <code>gap-155</code> 次用量里有一堆 2.5/3.5 这种半档）→ <b>z-index</b> → 其他按需。<b>不建议</b>一次提交把所有家族一起改——那种 PR 没法审，也没法回滚。</p>
+
+<h2>六、想先问你的几点</h2>
+<div class="q"><b>1. 圆角「奇怪」具体是哪里刺到你？</b><span>是某个界面的具体位置（比如 FlightMap 那几个 <code>rounded-lg</code>、或者 24px 的输入框和 16px 的面板挨着看着不协调）？还是有具体截图？如果有具体的点，我先修那些，再谈抽象。</span></div>
+<div class="q"><b>2. 命名风格你偏哪边？</b><span>(a) 纯语义角色（<code>rounded-control</code>，延续现在）；(b) 数值刻度 + 语义别名（方案 B，两层）；(c) 纯数值（<code>rounded-1/2/3</code>，Polaris / Radix 式）。我个人偏 (b)，但如果你觉得两层太重，(c) 更简洁。</span></div>
+<div class="q"><b>3. 档位数量：收紧到 4–5 档还是保留 6 档？</b><span>我倾向 5 档阶梯 + full：4 / 8 / 12 / 16 / 24。3px、6px 收进去（会带来 4 处视觉微调），换来的是一套能一眼记住的尺度。</span></div>
+<div class="q"><b>4. <code>FIELD_SHELL</code> 的 24px 要不要升成正式档？</b><span>它是当前唯一超出 16px 的真实需求（输入框 / composer）。要么升成 <code>--radius-field</code>（24px），要么把它改成 pill（9999px），要么压回 16px。这个视觉差别很大，需要你看一眼。</span></div>
+<div class="q"><b>5. 迁移方式：一次性还是渐进？</b><span>我建议一次性（139 处里只有约 45 处需要动，脚本能扫），配一个 lint 门禁防止复发。如果你担心一次性改动太大，也可以先关默认档位（让 13 处立刻暴露）再逐文件改。</span></div>
+<div class="q"><b>6. 「整个项目」的范围，你心里的边界是什么？</b><span>是「所有视觉 token 家族都要自己管（含间距 / z-index / 断点）」，还是「先把圆角这一套做对，其他家族按同样方法逐个过」？前者是几周的活，后者这轮就能落地。</span></div>
+<div class="q"><b>7. 要不要引入 DTCG JSON 作为单一来源？</b><span>现在只有 <code>tokens.css</code> 一个消费方（这个 web 前端），没有 Figma、没有第二端。上 JSON + 生成脚本是多一层构建链。我的默认是「先不上」，等真的有第二个消费方再说。</span></div>
+<div class="q"><b>8. 要不要顺手把 <code>docs/design-tokens.md</code> 建起来？</b><span>现在 <code>docs/</code> 下 17 份文档里没有一份写设计规范。如果这次要「统一成一套」，一份 20 行的规范文档 + CI 门禁比代码改动更能防漂移。</span></div>
+
+<h2>七、来源</h2>
+<ul>
+<li>一手 · Tailwind v4 默认档位：<code>node_modules/tailwindcss/theme.css</code>（xs 2 / sm 4 / md 6 / lg 8 / xl 12 / 2xl 16 / 3xl 24 / 4xl 32，裸 <code>rounded</code> = 0.25rem）</li>
+<li>一手 · Radix Themes：<code>@radix-ui/themes@3.1.3/tokens.css</code>（radius-1..6 = 3/4/6/8/12/16 px，乘 <code>--radius-factor</code>；radius-full）</li>
+<li>一手 · Shopify Polaris：<code>polaris-tokens/src/themes/base/border.ts</code>（刻度 0/050/100/150/200/300/400/500/750 + full，值引用 <code>size</code>）</li>
+<li>二手 · Material 3 corner radius：<code>docs.rs/aphrody-m3-tokens</code> shape.rs 转写（NONE 0 / XS 4 / S 8 / M 12 / L 16 / XL 28 / 32 / 48）</li>
+<li>一手 · W3C DTCG Design Tokens Format Module 草稿：designtokens.org/tr/third-editors-draft/format/（<code>$type</code> 类型表）</li>
+<li>方法论 · token 三层（primitive → semantic → component）：zeroheight《How design tokens work: types, structure, and hierarchy》与《Figma variables and design tokens》</li>
+<li>方法论 · Tailwind v4 命名空间可整体置空（<code>--radius-*: initial</code>）：tailwindlabs/tailwindcss discussion #13420（automatic namespace detection）；本次也在 <code>node_modules/tailwindcss/dist/lib.mjs</code> 里确认了 <code>initial</code> 分支存在</li>
+<li>项目数据：本仓 <code>crates/reinsman/src/interface/desktop/web/src</code> 全量 grep（139 处圆角用法）+ <code>styles/tokens.css</code> + <code>package.json</code> + <code>docs/</code></li>
+</ul>
+
+</main>
+</body>
+</html>

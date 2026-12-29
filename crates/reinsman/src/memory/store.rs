@@ -196,7 +196,8 @@ impl MemoryStore {
             super::vector::invalidate(root, &entry.id)?;
         }
         let mut rendered = entry.render();
-        // A usage-statistics/curation rewrite must not silently enroll legacy entries in cloud sync.
+        // A usage-statistics/curation rewrite must not silently stamp an explicit domain onto a
+        // legacy entry that never had one.
         if entry.domain == Domain::Personal
             && std::fs::read_to_string(&path)
                 .is_ok_and(|old| !super::format::has_explicit_domain(&old))

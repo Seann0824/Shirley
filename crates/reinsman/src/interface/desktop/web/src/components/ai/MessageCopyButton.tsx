@@ -62,7 +62,7 @@ export function MessageCopyButton({
         // changes on hover, so revealing it can never reflow the message around it. Touch
         // devices have no hover, so they keep it permanently visible (same rule as
         // `index.css`'s `(hover: none)` block, which already forces it to display).
-        "message-edit-action flex shrink-0 items-center self-center rounded-md p-1.5 opacity-0 pointer-events-none transition-opacity hover:bg-surface-2 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
+        "message-edit-action flex shrink-0 items-center self-center rounded-control p-1.5 opacity-0 pointer-events-none transition-opacity hover:bg-surface-2 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
         copied ? "text-ink" : "text-muted hover:text-ink",
         className,
       )}

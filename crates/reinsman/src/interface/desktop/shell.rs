@@ -13,8 +13,7 @@
 //!   transport-specific command is `agent_add_project` (it opens the **native folder
 //!   picker** first, then hands the path to `manager.add_project`).
 //!
-//! See `docs/cloud-server.md` for the design rationale (the HTTP/SSE `server.rs` is the
-//! sibling transport over the exact same core).
+//! See `docs/desktop-interface.md` for the design rationale.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -56,7 +55,6 @@ fn chat_root() -> PathBuf {
 struct DesktopState {
     manager: Arc<ProjectRuntimeManager>,
     pumps: Arc<Mutex<HashMap<String, tauri::async_runtime::JoinHandle<()>>>>,
-    remote_pump: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 #[tauri::command]
@@ -70,170 +68,6 @@ async fn agent_model_providers(
         input.unwrap_or_default(),
     )
     .await
-}
-
-#[tauri::command]
-async fn agent_remote_info() -> Result<crate::remote::RemoteInfo, String> {
-    crate::remote::info(&crate::storage::global_root())
-}
-
-#[tauri::command]
-async fn agent_remote_save(
-    state: State<'_, DesktopState>,
-    url: String,
-    token: Option<String>,
-    sync_personal_memory: bool,
-) -> Result<(), String> {
-    let global = crate::storage::global_root();
-    let previous = crate::remote::RemoteConfig::load(&global)?;
-    let url = url.trim().trim_end_matches('/').to_string();
-    let destination_changed = previous.url != url;
-    // Never silently reuse a credential for a different host.
-    let token = token
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| (previous.url == url).then_some(previous.token))
-        .unwrap_or_default();
-    let remote = crate::remote::RemoteConfig {
-        url,
-        token,
-        sync_personal_memory,
-    };
-    // Saving a new destination requires a successful connection, before any memories are sent.
-    if !remote.url.is_empty() {
-        remote
-            .command("agent_list_projects", serde_json::json!({}))
-            .await?;
-    }
-    remote.save(&global)?;
-    if destination_changed {
-        // Reset stale sync counters, but write a well-formed status: a bare `{}` is not a
-        // valid `SyncStatus` and would make the next `remote::info` fail to deserialize.
-        let reset =
-            serde_json::to_vec(&crate::remote::SyncStatus::default()).map_err(|e| e.to_string())?;
-        crate::memory::store::atomic_write(&global.join("remote-sync-status.json"), &reset)
-            .map_err(|e| e.to_string())?;
-    }
-    if let Some(pump) = state.remote_pump.lock().await.take() {
-        pump.abort();
-    }
-    Ok(())
-}
-
-#[tauri::command]
-async fn agent_remote_sync() -> Result<crate::remote::SyncStatus, String> {
-    crate::remote::sync_once(&crate::storage::global_root()).await
-}
-
-#[tauri::command]
-async fn agent_memory_review(remote: bool) -> Result<serde_json::Value, String> {
-    let global = crate::storage::global_root();
-    if remote {
-        crate::remote::RemoteConfig::load(&global)?
-            .post("api/memory/review", &serde_json::json!({}))
-            .await
-    } else {
-        let records = crate::memory::sync::review_legacy(&global.join("memory"))
-            .map_err(|e| e.to_string())?;
-        serde_json::to_value(records).map_err(|e| e.to_string())
-    }
-}
-
-#[tauri::command]
-async fn agent_memory_confirm_personal(
-    remote: bool,
-    approvals: Vec<crate::memory::sync::MemoryApproval>,
-) -> Result<(), String> {
-    let global = crate::storage::global_root();
-    if remote {
-        crate::remote::RemoteConfig::load(&global)?
-            .post(
-                "api/memory/confirm-personal",
-                &serde_json::json!({"approvals": approvals}),
-            )
-            .await?;
-        Ok(())
-    } else {
-        crate::memory::sync::confirm_personal(&global.join("memory"), &approvals)
-            .map_err(|e| e.to_string())
-    }
-}
-
-#[tauri::command]
-async fn agent_remote_call(
-    command: String,
-    args: serde_json::Value,
-) -> Result<serde_json::Value, String> {
-    let remote = crate::remote::RemoteConfig::load(&crate::storage::global_root())?;
-    remote.command(&command, args).await
-}
-
-async fn connect_remote_events(
-    remote: &crate::remote::RemoteConfig,
-) -> Result<reqwest::Response, String> {
-    let request = remote.client(true)?.get(remote.endpoint("api/events"));
-    let response = tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        remote.authorize(request).send(),
-    )
-    .await
-    .map_err(|_| "云端事件连接超时".to_string())?
-    .map_err(|e| e.without_url().to_string())?;
-    if !response.status().is_success() {
-        return Err(format!("云端事件连接失败 ({})", response.status()));
-    }
-    Ok(response)
-}
-
-#[tauri::command]
-async fn agent_remote_start_events(
-    app: AppHandle,
-    state: State<'_, DesktopState>,
-) -> Result<(), String> {
-    let mut pump = state.remote_pump.lock().await;
-    if pump.as_ref().is_some_and(|handle| !handle.is_finished()) {
-        return Ok(());
-    }
-    let remote = crate::remote::RemoteConfig::load(&crate::storage::global_root())?;
-    let initial = connect_remote_events(&remote).await?;
-    *pump = Some(tokio::spawn(async move {
-        let mut response = initial;
-        loop {
-            let mut decoder = crate::remote::EventDecoder::default();
-            loop {
-                let chunk =
-                    tokio::time::timeout(std::time::Duration::from_secs(45), response.chunk())
-                        .await;
-                let bytes = match chunk {
-                    Ok(Ok(Some(bytes))) => bytes,
-                    _ => break,
-                };
-                match decoder.push(&bytes) {
-                    Ok(events) => {
-                        for event in events {
-                            if event.get("type").and_then(|v| v.as_str())
-                                == Some("transport_resync")
-                            {
-                                let _ = app.emit("agent://remote-connection", true);
-                                continue;
-                            }
-                            let _ = app.emit("agent://remote-event", event);
-                        }
-                    }
-                    Err(_) => break,
-                }
-            }
-            let _ = app.emit("agent://remote-connection", false);
-            loop {
-                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-                if let Ok(next) = connect_remote_events(&remote).await {
-                    response = next;
-                    let _ = app.emit("agent://remote-connection", true);
-                    break;
-                }
-            }
-        }
-    }));
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -564,8 +398,7 @@ async fn agent_ingest_paths(
 /// Take **raw bytes** into the project's media library over IPC.
 ///
 /// The desktop normally uses [`agent_ingest_paths`]; this exists for the cases where the page
-/// already holds the bytes (a drag from a browser window, a paste that is not a file) and for
-/// parity with the cloud's `/api/upload`.
+/// already holds the bytes (a drag from a browser window, a paste that is not a file).
 #[tauri::command]
 async fn agent_ingest_bytes(
     state: State<'_, DesktopState>,
@@ -578,19 +411,6 @@ async fn agent_ingest_bytes(
         .manager
         .ingest_bytes(&project, &name, &mime, &bytes)
         .await
-}
-
-/// List a project's media library, newest first (`docs/render-parts.md` inbound channels).
-///
-/// The library is the user's own inventory of handed-over media, not a view of one session, so
-/// this reads the same `ArtifactStore` the ingest commands write to. Entries carry an opaque id;
-/// the page turns that into a thumbnail URL through `agent_asset_url`, exactly like a part does.
-#[tauri::command]
-async fn agent_library_list(
-    state: State<'_, DesktopState>,
-    project: String,
-) -> Result<Vec<crate::artifact::LibraryEntry>, String> {
-    state.manager.library_list(&project).await
 }
 
 /// Fetch an artifact as **text** so the page can run it (`html` artifacts, `docs/render-parts.md`).
@@ -754,22 +574,6 @@ async fn agent_load_history(
 }
 
 #[tauri::command]
-async fn agent_asr_capabilities() -> Result<crate::asr::AsrCapabilities, String> {
-    // Read on every call: installing whisper.cpp takes effect without restarting the app.
-    // Deliberately not project-scoped -- dictation is a property of *this computer*, and the
-    // audio is transcribed here, never on a server.
-    Ok(crate::asr::capabilities(&crate::storage::global_root()))
-}
-
-#[tauri::command]
-async fn agent_transcribe(
-    audio: String,
-    language: Option<String>,
-) -> Result<crate::asr::AsrResult, String> {
-    crate::asr::transcribe(&crate::storage::global_root(), &audio, language.as_deref()).await
-}
-
-#[tauri::command]
 async fn agent_list_subagents(
     state: State<'_, DesktopState>,
     project: String,
@@ -824,7 +628,6 @@ pub fn run(factory: crate::bootstrap::AgentFactory) -> std::io::Result<()> {
     let state = DesktopState {
         manager,
         pumps: Arc::new(Mutex::new(HashMap::new())),
-        remote_pump: Mutex::new(None),
     };
 
     tauri::Builder::default()
@@ -835,15 +638,6 @@ pub fn run(factory: crate::bootstrap::AgentFactory) -> std::io::Result<()> {
         .manage(state)
         .invoke_handler(tauri::generate_handler![
             agent_model_providers,
-            agent_remote_info,
-            agent_remote_save,
-            agent_remote_sync,
-            agent_remote_call,
-            agent_remote_start_events,
-            agent_memory_review,
-            agent_memory_confirm_personal,
-            agent_asr_capabilities,
-            agent_transcribe,
             agent_list_projects,
             agent_add_project,
             agent_rename_project,
@@ -864,7 +658,6 @@ pub fn run(factory: crate::bootstrap::AgentFactory) -> std::io::Result<()> {
             agent_asset_text,
             agent_ingest_paths,
             agent_ingest_bytes,
-            agent_library_list,
             agent_list_skills,
             agent_activate_skill,
             agent_list_sessions,

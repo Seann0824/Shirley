@@ -9,8 +9,7 @@
 //!
 //! **The directory is re-scanned in place** ([`SkillCatalog::refresh`]) whenever the model activates a
 //! skill that is not in the last scan. Without this, a skill the agent installs mid-session (write
-//! `<root>/<name>/SKILL.md`) was invisible until the process restarted -- the remote/cloud case made
-//! this fatal, because there is no easy restart there. Re-discovery only happens when the catalog
+//! `<root>/<name>/SKILL.md`) was invisible until the process restarted. Re-discovery only happens when the catalog
 //! actually changes, so the Tier1 text stays byte-identical (KV prefix cache) in the steady state.
 
 use std::collections::hash_map::DefaultHasher;
@@ -85,11 +84,10 @@ impl SkillCatalog {
     /// project-level root that overrides user-level skills of the same name.
     ///
     /// **Default is the user-level root (`~/.agents/skills`), not the project one.** A skill is a
-    /// reusable capability, and the project root is not always durable: on a remote/cloud host the
-    /// workspace can be a per-session checkout that disappears with the session, so a skill written
-    /// there is silently lost. The user home is stable across sessions in both the local and the
-    /// cloud case, which makes it the only location that always works. The project root keeps its
-    /// meaning as the **override** layer (same name wins by being scanned first).
+    /// reusable capability, and the project root is not always durable: the workspace can be
+    /// switched or deleted, so a skill written there would go with it. The user home is stable
+    /// across projects, which makes it the only location that always works. The project root keeps
+    /// its meaning as the **override** layer (same name wins by being scanned first).
     ///
     /// Returns `(default_install_root, project_override_root)`; both `None` for a catalog built from
     /// [`SkillCatalog::new`] (no discovery roots: nothing can be installed into).
@@ -407,8 +405,8 @@ mod tests {
         let home = temp_dir("install_home");
         let catalog = SkillCatalog::discover(&project, Some(&home));
         let (default, override_root) = catalog.install_roots();
-        // A skill is a reusable capability and the workspace may be a per-session cloud checkout,
-        // so the durable user-level root is the default landing spot.
+        // A skill is a reusable capability and the workspace is not guaranteed to outlive the
+        // session, so the durable user-level root is the default landing spot.
         assert_eq!(default, Some(home.join(".agents/skills")));
         assert_eq!(override_root, Some(project.join(".agents/skills")));
         assert_eq!(catalog.install_root(), default);

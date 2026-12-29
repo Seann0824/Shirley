@@ -248,8 +248,8 @@ with the precedence rule already fixed: `operator > guardrail > observed`.
 `StateSnapshot` contains **no prompt text, no model output, no tool arguments**. `Health::Failed`
 carries `ErrorKind` (structural) and a *short* message — reuse the existing
 `ToolFinished.error_kind: Option<ErrorKind>` field, which was added for exactly this reason.
-This is why the status channel can be safely exposed to a remote/cloud client (see `cloud-server.md`)
-without widening the content-exposure surface that the render stream already has.
+This is why the status channel can be safely exposed to a remote client without widening the
+content-exposure surface that the render stream already has.
 
 ### 5.6 Stale marking (A6)
 
@@ -392,6 +392,4 @@ Integration (one per interface):
 - `docs/runtime-recovery.md` — panic recovery emits a terminal event; this layer turns that into
   `Unreachable` + `stale` instead of silently freezing.
 - `docs/security.md` — the `source` / precedence seam (§5.4) is where `PermissionPolicy` will plug in.
-- `docs/cloud-server.md` — the content-free status stream (§5.5) is safe to expose remotely; the
-  render stream's content exposure is unchanged.
 - `docs/sdk-gaps.md` gap-9 — `StopReason::Cancelled` / `MaxStepsReached` must be produced before P3.

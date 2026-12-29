@@ -92,24 +92,6 @@ impl MemoryRuntime {
     /// When embedding is not configured / the query is empty / the call fails, it is `Ok(())` -- the relevant leg falls back to pure BM25,
     /// **never letting an embedding failure interrupt the conversation** (honest degradation: no pretending there is a semantic leg).
     pub async fn prefetch_query_vector(&self) -> Result<(), EmbedError> {
-        if let Some(global) = self.store.primary_root().parent()
-            && global.join("remote.json").exists()
-        {
-            match tokio::time::timeout(
-                std::time::Duration::from_secs(3),
-                crate::remote::sync_once(global),
-            )
-            .await
-            {
-                Ok(Ok(_)) => {}
-                Ok(Err(error)) => crate::log::info!("[memory:sync] using offline memory: {error}"),
-                Err(_) => {
-                    crate::log::info!(
-                        "[memory:sync] pre-turn sync timed out; using offline memory"
-                    );
-                }
-            }
-        }
         let Some(embedder) = self.embedder.as_ref() else {
             return Ok(());
         };

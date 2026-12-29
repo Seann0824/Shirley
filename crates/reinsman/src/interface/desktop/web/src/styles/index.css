@@ -202,7 +202,7 @@
 [data-ai-markdown] [data-streamdown="inline-code"] {
   padding: 0.1em 0.35em;
   border: 1px solid var(--color-line);
-  border-radius: 0.3rem;
+  border-radius: var(--radius-micro);
   background: var(--color-inset);
   color: var(--color-ink);
   font-size: 0.85em;
@@ -211,11 +211,11 @@
 /* Lists: the TUI uses hanging indent and tight line spacing. */
 [data-ai-markdown] [data-streamdown="unordered-list"],
 [data-ai-markdown] [data-streamdown="ordered-list"] {
-  padding-left: 1.25rem;
+  padding-left: calc(var(--spacing) * 5);
 }
 [data-ai-markdown] [data-streamdown="list-item"] {
-  padding-top: 0.125rem;
-  padding-bottom: 0.125rem;
+  padding-top: calc(var(--spacing) * 0.5);
+  padding-bottom: calc(var(--spacing) * 0.5);
 }
 
 /* Blockquote: the TUI is "vertical bar + italic + dark". streamdown's left border uses
@@ -223,7 +223,7 @@
    visibility. */
 [data-ai-markdown] [data-streamdown="blockquote"] {
   margin: 0.75rem 0;
-  padding-left: 0.875rem;
+  padding-left: calc(var(--spacing) * 3);
   border-left: 2px solid var(--color-line-strong);
   color: var(--color-muted);
   font-style: italic;
@@ -313,7 +313,7 @@
 [data-ai-markdown] .katex-display {
   overflow-x: auto;
   overflow-y: hidden;
-  padding: 0.25rem 0;
+  padding: calc(var(--spacing) * 1) 0;
 }
 
 /* Mermaid diagram block: same panel chrome as a code block (sidebar bg + line border),

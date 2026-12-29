@@ -117,8 +117,8 @@ impl RenderPart {
     /// The part rendered as plain text.
     ///
     /// **This is the contract's hard requirement**: whatever the medium, a text-only consumer (the
-    /// TUI, a cloud web client without a renderer, the session log, a model request) must get
-    /// something readable. Never empty, never an error.
+    /// TUI, the session log, a model request) must get something readable. Never empty, never an
+    /// error.
     #[must_use]
     pub fn fallback_text(&self) -> String {
         match self {

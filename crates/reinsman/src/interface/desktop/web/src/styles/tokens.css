@@ -28,9 +28,9 @@
   --leading-card: 1.28;
   --leading-detail: 1.16;
 
-  --color-canvas: #f7f7f5;
+  --color-canvas: #f7f7f6;
   --color-surface: #fdfdfc;
-  --color-inset: #f1f1ee;
+  --color-inset: #f1f1f0;
   --color-quiet: rgb(23 23 21 / 4%);
   --color-selected: rgb(23 23 21 / 7%);
   --color-overlay: #fdfdfc;
@@ -39,15 +39,21 @@
   /* streamdown draws code blocks / table containers as bg-sidebar with border-sidebar.
      Reinsman's original tokens lacked this entry; without it those classes resolve to
      nothing -> the containers had no background and no border. */
-  --color-sidebar: #f1f1ee;
-  /* Dedicated background for the outermost frame (top title bar + left sidebar):
-     a neutral gray (no warm/khaki cast) that still sits a step below canvas so the frame
-     and the content area stay distinguishable at a glance; decoupled from --color-sidebar
-     (used by markdown code blocks). */
-  --color-frame: #ececee;
+  --color-sidebar: #f1f1f0;
+  /* Dedicated background for the outermost frame (top title bar + left sidebar): a step below
+     canvas so the frame and the content area stay distinguishable at a glance, decoupled from
+     --color-sidebar (used by markdown code blocks). It sits on the *same* warm-neutral hue axis
+     as canvas (L* -2.4, dE ~2.4) instead of the old cool #ececee: a cold gray next to a warm
+     canvas made the content read yellow and the frame read dirty in light mode. */
+  --color-frame: #f0f0ef;
   --color-muted: #676763;
   --color-line: rgb(23 23 21 / 9%);
   --color-line-strong: rgb(23 23 21 / 16%);
+  /* The focus / active edge. A focused field drops its hairline border to transparent and
+     draws this as a 2px box-shadow ring instead (Tailwind's ring-* compiles to box-shadow,
+     so it composes with shadow-snapshot rather than replacing it). Never keep both a border
+     and a ring on the same state — that is two outlines around one control. */
+  --color-line-focus: rgb(23 23 21 / 25%);
   --color-accent: #dbe66a;
   --color-link: #2563eb;
   --color-danger: #b94436;
@@ -57,7 +63,7 @@
   --color-dark: #20201e;
   --color-subtle: var(--color-selected);
   --color-subtle-alt: var(--color-inset);
-  --color-shimmer: #e9e9e5;
+  --color-shimmer: #eaeae9;
   --color-shimmer-light: #f3f3f0;
 
   --color-background: var(--color-canvas);
@@ -77,12 +83,50 @@
   --color-input: var(--color-line);
   --color-ring: var(--color-ink);
 
-  --radius-control: 0.5rem;
-  --radius-card: 0.75rem;
-  --radius-overlay: 0.75rem;
-  --radius-hero: 1rem;
-  --radius-profile: 1rem;
-  --radius-sheet: 1rem;
+  /* Radius — two layers. The numeric scale is the only place a raw px value may be
+     written; components only ever name a semantic alias. `--radius-*: initial` drops
+     Tailwind's own eight steps so a second vocabulary cannot run beside ours
+     (rounded-full / rounded-none are static utilities and survive the reset).
+     See docs/design-tokens.md. */
+  --radius-*: initial;
+
+  --radius-scale-1: 4px;
+  --radius-scale-2: 8px;
+  --radius-scale-3: 12px;
+  --radius-scale-4: 16px;
+  --radius-scale-5: 24px;
+
+  --radius-micro: var(--radius-scale-1);
+  --radius-control: var(--radius-scale-2);
+  --radius-card: var(--radius-scale-3);
+  --radius-overlay: var(--radius-scale-3);
+  --radius-sheet: var(--radius-scale-4);
+  --radius-field: var(--radius-scale-3);
+
+  /* Padding — the same two layers as radius, with one deliberate difference.
+     `--spacing` is the single base for padding *and* gap / margin / width / height /
+     size / inset, so it cannot be reset the way `--radius-*: initial` was: dropping it
+     takes the whole layout vocabulary with it. The numeric steps therefore stay (they
+     are the scale) and the alias layer lives in the `--padding-*` namespace, which
+     drives p / px / py / pt / pr / pb / pl / ps / pe and nothing else.
+
+       scale  (Tailwind steps, 4px grid)  0 · 1(4) · 2(8) · 3(12) · 4(16) · 5(20) ·
+                                          6(24) · 8(32) · 10(40) · 12(48) · 16(64)
+              kept on purpose, micro      0.5(2px) · 1.5(6px)
+              never                       2.5(10px) · 3.5(14px)
+       alias  (what a component names)   row-x / row-y · field · card · sheet · page
+
+     The last two are not scale steps at all — they follow a piece of chrome, not the
+     grid. See docs/design-tokens.md. */
+  --padding-row-x: 0.75rem; /* 12px — one item in a menu / list row */
+  --padding-row-y: 0.5rem; /* 8px */
+  --padding-field: 0.75rem; /* 12px — horizontal inset of a text field */
+  --padding-card: 1.25rem; /* 20px — card gutter, all four sides */
+  --padding-sheet: 3rem; /* 48px — dialog reading column */
+  --padding-page: 2.5rem; /* 40px — page gutter */
+
+  --padding-traffic-inset: 88px; /* macOS traffic lights — titlebar lead */
+  --padding-rail-indent: 1.625rem; /* 26px — row text under a sidebar icon */
 
   --shadow-nav: 0 1px 2px rgb(0 0 0 / 4%), 0 10px 30px rgb(0 0 0 / 6%);
   --shadow-sheet: 0 18px 50px rgb(0 0 0 / 14%);

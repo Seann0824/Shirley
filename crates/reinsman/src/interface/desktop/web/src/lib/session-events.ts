@@ -16,14 +16,13 @@ export function notifySessionsChanged(detail?: { project?: string }) {
 /**
  * Project-list change signal.
  *
- * The project list is no longer a one-shot read taken before the first paint: the cloud
- * source connects in the background (its authenticated SSE handshake measured 2-3 s), so the
- * merged list grows when the cloud source joins, and a cached cloud list is refreshed lazily.
- * Whoever observes such a change announces it here and `App` re-reads `listProjects` once.
+ * The project list is not a one-shot read taken before the first paint: the Rust side can
+ * change it in the background (a project added / renamed / archived / restored), so whoever
+ * observes such a change announces it here and `App` re-reads `listProjects` once.
  */
 export const PROJECTS_CHANGED_EVENT = "reinsman-projects-changed";
 
-/** Broadcast "the project list may have changed" (source joined / cloud cache refreshed). */
+/** Broadcast "the project list may have changed". */
 export function notifyProjectsChanged() {
   window.dispatchEvent(new CustomEvent(PROJECTS_CHANGED_EVENT));
 }

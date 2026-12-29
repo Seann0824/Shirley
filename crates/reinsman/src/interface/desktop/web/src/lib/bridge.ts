@@ -80,13 +80,6 @@ export type ProjectEntry = {
   archived: boolean;
   /** Last opened time (Unix ms) — the list is sorted by it descending. */
   last_opened_ms: number;
-  /**
-   * Which runtime this project lives in. Set only by the hybrid bridge (local + cloud
-   * composed): the project id is namespaced `local::<path>` / `cloud::<path>` and this
-   * is the denormalised source for display (a sidebar badge). Omitted by single-source
-   * bridges (backwards compatible).
-   */
-  source?: "local" | "cloud";
 };
 
 /** A session (aligned with Rust's `SessionEntryWire`). */
@@ -131,41 +124,11 @@ export type SubagentSummary = {
   stop_reason: string;
 };
 
-/**
- * What the device the app is running on can do for dictation.
- *
- * Deliberately not project-scoped: audio is recorded *and* transcribed on the user's own
- * device, so a cloud project dictates with that device's recogniser and this desktop
- * computer's `whisper.cpp` is only ever this computer's. (`web` is browser-only, so it can
- * never appear here.)
- */
-export type AsrCapabilities = {
-  local_available: boolean;
-  local_binary: string | null;
-  local_model: string | null;
-  /** Whether a model is already on disk; `false` means the first utterance fetches one. */
-  local_model_ready: boolean;
-  /** One short setup hint; empty when everything is ready. */
-  hint: string;
-};
-
-/** Result of one transcription (audio never leaves the device). */
-export type AsrResult = {
-  text: string;
-  elapsed_ms: number;
-};
-
-/** Bridge capability description (lets the UI adapt to native vs. cloud transports). */
+/** Bridge capability description (lets the UI adapt to native vs. demo transports). */
 export type BridgeCapabilities = {
-  configurationScope: "local" | "remote" | "demo";
-  /** Whether a native folder picker exists (Tauri desktop = true; cloud HTTP = false, use manual path input). */
+  configurationScope: "local" | "demo";
+  /** Whether a native folder picker exists (Tauri desktop = true; the mock bridge = false). */
   nativeFolderPicker: boolean;
-  /**
-   * Data sources this bridge can reach. A single-source bridge has one entry; the hybrid
-   * desktop bridge is `["local", "cloud"]` when the cloud runtime is connected. The UI
-   * uses this to decide whether to offer a per-send source toggle.
-   */
-  sources?: Array<"local" | "cloud">;
 };
 
 export type AgentBridge = {
@@ -178,11 +141,6 @@ export type AgentBridge = {
    * user cancels.
    */
   addProject: () => Promise<ProjectEntry | null>;
-  /**
-   * Cloud (server) mode only: create/open a project from a server-side absolute path.
-   * Tauri mode does not implement this (calling it throws).
-   */
-  addProjectByPath: (path: string, name?: string | null) => Promise<ProjectEntry | null>;
   /** Describe this bridge's capabilities (native folder picker availability etc.). */
   capabilities: () => BridgeCapabilities;
   /** Rename a project: display name only; path / session data untouched. */
@@ -204,7 +162,7 @@ export type AgentBridge = {
   /**
    * Open the native folder picker and return the chosen absolute path **without registering it**
    * (used by the "Add folder" button inside the Edit-project dialog). Returns `null` if cancelled
-   * or when no native picker is available (cloud / mock modes).
+   * or when no native picker is available (mock mode).
    */
   pickFolder: () => Promise<string | null>;
 
@@ -238,8 +196,8 @@ export type AgentBridge = {
   /** Request cancellation of the given session's current turn. */
   cancel: (project: string, session: string) => Promise<void>;
   /**
-   * Subscribe to the **content-free** runtime-status stream (`status://event` on desktop,
-   * `/api/status` SSE on the cloud). Separate from `openSession`: the status channel ticks
+   * Subscribe to the **content-free** runtime-status stream (`status://event`). Separate
+   * from `openSession`: the status channel ticks
    * even when no `AgentEvent` arrives (that is what makes stall detection possible), and it
    * carries no prompt / output / tool-argument text. Returns an unsubscribe handle.
    */
@@ -262,22 +220,10 @@ export type AgentBridge = {
   /** Hot-swap the model: no Agent rebuild, only `ModelConfig::model`. */
   setModel: (project: string, value: string, session?: string) => Promise<void>;
   /**
-   * Dictation: what *this device* can do.
-   *
-   * Not project-scoped, unlike `listModels`: the microphone and the transcriber both belong to
-   * the machine the user is sitting at. A cloud deployment has no dictation route at all.
-   */
-  asrCapabilities: () => Promise<AsrCapabilities>;
-  /**
-   * Transcribe one utterance on this device. `audio` is base64 WAV (16 kHz mono, encoded in
-   * the page), so Rust never needs an audio decoder.
-   */
-  transcribe: (audio: string, language?: string | null) => Promise<AsrResult>;
-  /**
    * Mint a URL for an artifact id (`docs/render-parts.md` P1).
    *
    * The id is an opaque, project-scoped artifact reference; what comes back is a URL the webview
-   * can load (`reinsman-asset://` on desktop, `/api/asset/` on the cloud). The render layer never
+   * can load (`reinsman-asset://` on desktop). The render layer never
    * sees a filesystem path, and a handle that no longer resolves simply 404s.
    */
   assetUrl: (project: string, id: string) => Promise<string>;
@@ -293,21 +239,9 @@ export type AgentBridge = {
    */
   ingestPaths: (project: string, paths: string[]) => Promise<IngestResult>;
   /**
-   * Put one file's **bytes** into the media library (cloud/browser: no path exists).
-   *
-   * The cloud transport streams the `File` as a raw request body; the Tauri transport has no
-   * path either (a browser drop does not reveal one), so it falls back to a base64 data URL.
+   * Put one file's **bytes** into the media library (a browser drop reveals no path).
    */
   ingestBytes: (project: string, name: string, mime: string, file: Blob) => Promise<LibraryEntry>;
-  /**
-   * Everything in a project's media library, newest first.
-   *
-   * The library is the user's own inventory (pasted, dropped, uploaded, or produced by a tool),
-   * not a view of one session -- which is exactly why the Library page can answer "which file did
-   * I send you last week?" without scrolling a transcript. Entries carry an opaque id; thumbnails
-   * come from `assetUrl(project, entry.id)`, the same handle path parts use.
-   */
-  listLibrary: (project: string) => Promise<LibraryEntry[]>;
   /** Search workspace files by keyword (for `@` references, pure application layer). */
   searchFiles: (project: string, query: string) => Promise<FileEntry[]>;
   /** List the skills visible to a project's current session (for `/` candidates). */
@@ -347,7 +281,7 @@ function routeKey(project: string, session: string): string {
   return `${project}::${session}`;
 }
 
-/** Buffer until the snapshot arrives, then discard cloud events already included in its cursor. */
+/** Buffer until the snapshot arrives, then discard events already included in its cursor. */
 function eventRouter() {
   type Route = { onEvent: (event: AgentEventWire) => void; buffer: AgentEventWire[] | null; sequence: number };
   const routes = new Map<string, Route>();
@@ -385,48 +319,32 @@ function eventRouter() {
   };
 }
 
-async function createTauriBridge(remote = false): Promise<AgentBridge> {
-  const { invoke: nativeInvoke } = await import("@tauri-apps/api/core");
-  const invoke = <T>(command: string, args?: Record<string, unknown>): Promise<T> => remote
-    ? nativeInvoke<T>("agent_remote_call", { command, args: args ?? {} })
-    : nativeInvoke<T>(command, args);
+async function createTauriBridge(): Promise<AgentBridge> {
+  const { invoke } = await import("@tauri-apps/api/core");
   const { listen } = await import("@tauri-apps/api/event");
   // One handler per session, routed by the event's `project` + `session`. `listen` is
   // registered only once — registering a new listener every turn would leave old ones
   // un-unregistered and consume events multiple times (a past bug).
   const router = eventRouter();
-  const unlisten = await listen<AgentEventWire>(remote ? "agent://remote-event" : "agent://event", (event) => router.push(event.payload));
+  // The shared listeners stay registered for the app's lifetime (see the note in
+  // `subscribeStatus`).
+  void (await listen<AgentEventWire>("agent://event", (event) => router.push(event.payload)));
   // Content-free status channel: a single global listener; App routes snapshots by
-  // `project::session`. Absent when proxying a remote source (status is local-only for now).
+  // `project::session`.
   const statusListeners: Array<(snapshot: StateSnapshotWire) => void> = [];
-  const statusUnlisten = remote
-    ? null
-    : await listen<StateSnapshotWire>("status://event", (event) => {
-        for (const listener of statusListeners) listener(event.payload);
-      });
-  if (remote) {
-    const stopConnection = await listen<boolean>("agent://remote-connection", ({ payload: connected }) => {
-      window.dispatchEvent(new CustomEvent("reinsman-remote-connection", { detail: connected }));
-    });
-    // Start the stream before requesting any snapshot, so subsequent events can be buffered.
-    try { await nativeInvoke("agent_remote_start_events"); }
-    catch (error) { unlisten(); stopConnection(); throw error; }
-  }
+  void (await listen<StateSnapshotWire>("status://event", (event) => {
+    for (const listener of statusListeners) listener(event.payload);
+  }));
   return {
     providers: providerBridge(invoke),
     async listProjects(archived) {
       return invoke<ProjectEntry[]>("agent_list_projects", { archived: archived ?? false });
     },
     async addProject() {
-      if (remote) return null;
       return invoke<ProjectEntry | null>("agent_add_project");
     },
-    async addProjectByPath(path, name) {
-      if (!remote) throw new Error("addProjectByPath is only available in server mode");
-      return invoke<ProjectEntry | null>("agent_add_project", { path, name });
-    },
     capabilities() {
-      return { nativeFolderPicker: !remote, configurationScope: remote ? "remote" : "local" };
+      return { nativeFolderPicker: true, configurationScope: "local" };
     },
     async renameProject(project, name) {
       await invoke("agent_rename_project", { project, name });
@@ -446,7 +364,6 @@ async function createTauriBridge(remote = false): Promise<AgentBridge> {
       });
     },
     async pickFolder() {
-      if (remote) return null;
       return invoke<string | null>("agent_pick_folder");
     },
     async send(project, session, text, references, images) {
@@ -459,7 +376,7 @@ async function createTauriBridge(remote = false): Promise<AgentBridge> {
       await invoke("agent_cancel", { project, session });
     },
     async subscribeStatus(onStatus) {
-      if (statusUnlisten) statusListeners.push(onStatus);
+      statusListeners.push(onStatus);
       return () => {
         const index = statusListeners.indexOf(onStatus);
         if (index >= 0) statusListeners.splice(index, 1);
@@ -489,13 +406,6 @@ async function createTauriBridge(remote = false): Promise<AgentBridge> {
     async setModel(project, value, session) {
       await invoke("agent_set_model", { project, model: value, session });
     },
-    async asrCapabilities() {
-      // Always this process: dictation never leaves the device.
-      return invoke<AsrCapabilities>("agent_asr_capabilities", {});
-    },
-    async transcribe(audio, language) {
-      return invoke<AsrResult>("agent_transcribe", { audio, language: language ?? null });
-    },
     async assetUrl(project, id) {
       return invoke<string>("agent_asset_url", { project, id });
     },
@@ -506,18 +416,10 @@ async function createTauriBridge(remote = false): Promise<AgentBridge> {
       return invoke<IngestResult>("agent_ingest_paths", { project, paths });
     },
     async ingestBytes(project, name, mime, file) {
-      if (remote) {
-        // The server's JSON command accepts a data URL in `text`.
-        const dataUrl = await blobToDataUrl(file);
-        return invoke<LibraryEntry>("agent_ingest_bytes", { project, name, mime, text: dataUrl });
-      }
       // The native Tauri command takes `bytes: Vec<u8>`; a data URL in `text`
       // does not satisfy that contract.
       const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
       return invoke<LibraryEntry>("agent_ingest_bytes", { project, name, mime, bytes });
-    },
-    async listLibrary(project) {
-      return invoke<LibraryEntry[]>("agent_library_list", { project });
     },
     async searchFiles(project, query) {
       return invoke<FileEntry[]>("agent_search_files", { project, query });
@@ -564,6 +466,16 @@ async function createTauriBridge(remote = false): Promise<AgentBridge> {
   };
 }
 
+/** Read a `Blob`/`File` as a `data:` URL (the bridge's byte carrier). */
+function blobToDataUrl(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error ?? new Error("failed to read file"));
+    reader.readAsDataURL(file);
+  });
+}
+
 function createMockBridge(): AgentBridge {
   const handlers = new Map<string, (event: AgentEventWire) => void>();
   const cancelled = new Set<string>();
@@ -589,9 +501,6 @@ function createMockBridge(): AgentBridge {
       mockProjects.push(entry);
       mockSessionsByProject.set(id, []);
       return { ...entry };
-    },
-    async addProjectByPath() {
-      throw new Error("addProjectByPath is only available in server mode");
     },
     capabilities() {
       return { nativeFolderPicker: true, configurationScope: "demo" };
@@ -690,20 +599,6 @@ function createMockBridge(): AgentBridge {
     async setModel() {
       // mock: no persistence, just gives the selector feedback.
     },
-    async asrCapabilities() {
-      // mock: a plain browser has no whisper.cpp behind it, so only the page's own recogniser
-      // can dictate here -- and that path never touches the bridge.
-      return {
-        local_available: false,
-        local_binary: null,
-        local_model: null,
-        local_model_ready: false,
-        hint: "",
-      };
-    },
-    async transcribe() {
-      throw new Error("Dictation runs on your own device, so there is nothing to upload.");
-    },
     async assetUrl(_project, id) {
       return assets.get(id) ?? "";
     },
@@ -720,10 +615,6 @@ function createMockBridge(): AgentBridge {
       // Keep dev previews usable through the same asset resolver as the real app.
       if (mime.startsWith("image/")) assets.set(id, await blobToDataUrl(file));
       return { id, name, mime, bytes: file.size, addedMs: Date.now() };
-    },
-    async listLibrary() {
-      // mock: no library behind a plain browser; an empty page still renders (with its hint).
-      return [];
     },
     async searchFiles(_project, query) {
       // mock: return a few fake entries so the `@` popover is debuggable in a plain browser.
@@ -864,573 +755,14 @@ function mockSessions(project: string): SessionEntry[] {
 }
 
 
-// ---------------------------------------------------------------------------
-// HTTP / WebSocket transport (cloud web version)
-//
-// Same `AgentBridge` contract as the Tauri bridge, but the transport is the
-// browser's own: commands go to `POST /api/cmd/{name}` (JSON in / JSON out) and
-// events arrive on a single `GET /ws` WebSocket (every `AgentEventWire`, tagged
-// with its `project` + `session`). This is what makes the cloud web build
-// "the desktop frontend, with the SDK running on the server" — the UI code is
-// byte-for-byte the desktop one; only this file's transport differs.
-// ---------------------------------------------------------------------------
-
-/** POST a command to the server; throws with the server's error text on non-2xx. */
-/** Read a `Blob`/`File` as a `data:` URL (the Tauri transport's byte carrier). */
-function blobToDataUrl(file: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(reader.error ?? new Error("failed to read file"));
-    reader.readAsDataURL(file);
-  });
-}
-
-async function httpCall<T>(baseUrl: string, name: string, args?: unknown): Promise<T> {
-  const token = sessionStorage.getItem("reinsman.cloudToken");
-  const res = await fetch(`${baseUrl}/api/cmd/${name}`, {
-    method: "POST",
-    headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
-    body: JSON.stringify(args ?? {}),
-  });
-  const text = await res.text();
-  if (!res.ok) throw new Error(text || `request failed: ${res.status}`);
-  return (text ? JSON.parse(text) : null) as T;
-}
-
-async function createHttpBridge(baseUrl: string = ""): Promise<AgentBridge> {
-  const router = eventRouter();
-
-  // One SSE stream for the whole app; events are routed by `project::session` to the
-  // per-session handler registered by `openSession`. `EventSource` reconnects on drop
-  // by itself, so there is no manual reconnect loop here.
-  const token = sessionStorage.getItem("reinsman.cloudToken");
-  const es = new EventSource(`${baseUrl}/api/events${token ? `?token=${encodeURIComponent(token)}` : ""}`);
-  let previouslyOpened = false;
-  es.addEventListener("open", () => {
-    if (previouslyOpened) window.dispatchEvent(new CustomEvent("reinsman-remote-connection", { detail: true }));
-    previouslyOpened = true;
-  });
-  es.addEventListener("error", () => window.dispatchEvent(new CustomEvent("reinsman-remote-connection", { detail: false })));
-  es.addEventListener("resync", () => window.dispatchEvent(new CustomEvent("reinsman-remote-connection", { detail: true })));
-  es.addEventListener("agent_event", (ev) => {
-    let wire: AgentEventWire;
-    try {
-      wire = JSON.parse((ev as MessageEvent).data) as AgentEventWire;
-    } catch {
-      return;
-    }
-    router.push(wire);
-  });
-  // Content-free status stream on its own SSE endpoint (`/api/status`), independent of the
-  // `agent_event` stream above. Routed to local listeners; App keys them by `project::session`.
-  const statusListeners: Array<(snapshot: StateSnapshotWire) => void> = [];
-  const statusEs = new EventSource(`${baseUrl}/api/status${token ? `?token=${encodeURIComponent(token)}` : ""}`);
-  statusEs.addEventListener("status", (ev) => {
-    let snapshot: StateSnapshotWire;
-    try {
-      snapshot = JSON.parse((ev as MessageEvent).data) as StateSnapshotWire;
-    } catch {
-      return;
-    }
-    for (const listener of statusListeners) listener(snapshot);
-  });
-  // No snapshot may be requested before the event stream is actually subscribed.
-  await new Promise<void>((resolve, reject) => {
-    const cleanup = () => { clearTimeout(timer); es.removeEventListener("open", opened); es.removeEventListener("error", failed); };
-    const opened = () => { cleanup(); resolve(); };
-    const failed = () => { cleanup(); es.close(); reject(new Error("Cloud event connection failed; check the connection and retry")); };
-    const timer = setTimeout(failed, 10_000);
-    es.addEventListener("open", opened);
-    es.addEventListener("error", failed);
-  });
-
-  return {
-    providers: providerBridge((name, args) => httpCall(baseUrl, name, args)),
-    async listProjects(archived) {
-      return httpCall<ProjectEntry[]>(baseUrl, "agent_list_projects", { archived: archived ?? false });
-    },
-    async addProject() {
-      // Cloud mode has no native folder picker: the UI uses `addProjectByPath` instead.
-      return null;
-    },
-    async addProjectByPath(path, name) {
-      return httpCall<ProjectEntry | null>(baseUrl, "agent_add_project", { path, name });
-    },
-    capabilities() {
-      return { nativeFolderPicker: false, configurationScope: "remote" };
-    },
-    async renameProject(project, name) {
-      await httpCall(baseUrl, "agent_rename_project", { project, name });
-    },
-    async archiveProject(project) {
-      await httpCall(baseUrl, "agent_archive_project", { project });
-    },
-    async restoreProject(project) {
-      await httpCall(baseUrl, "agent_restore_project", { project });
-    },
-    async updateProject(project, changes) {
-      return httpCall<ProjectEntry>(baseUrl, "agent_update_project", {
-        project,
-        name: changes.name ?? null,
-        primary: changes.primary ?? null,
-        folders: changes.folders ?? null,
-      });
-    },
-    async pickFolder() {
-      // Cloud mode has no native folder picker.
-      return null;
-    },
-    async send(project, session, text, references, images) {
-      await httpCall(baseUrl, "agent_send", { project, text, references, images, session });
-    },
-    async resend(project, session, text, references, images) {
-      await httpCall(baseUrl, "agent_resend", { project, text, references, images, session });
-    },
-    async cancel(project, session) {
-      await httpCall(baseUrl, "agent_cancel", { project, session });
-    },
-    async subscribeStatus(onStatus) {
-      statusListeners.push(onStatus);
-      return () => {
-        const index = statusListeners.indexOf(onStatus);
-        if (index >= 0) statusListeners.splice(index, 1);
-      };
-    },
-    async openSession(project, session, onEvent) {
-      const route = router.begin(project, session, onEvent);
-      let snapshot: SessionSnapshot;
-      try { snapshot = await httpCall<SessionSnapshot>(baseUrl, "agent_subscribe", { project, session }); }
-      catch (error) { route.remove(); throw error; }
-      route.finish(snapshot);
-      return {
-        snapshot,
-        unsubscribe: () => {
-          if (route.remove()) void httpCall(baseUrl, "agent_unsubscribe", { project, session }).catch(() => {});
-        },
-      };
-    },
-    async modelName(project) {
-      return httpCall<string>(baseUrl, "agent_model_name", { project });
-    },
-    async listModels(project) {
-      return httpCall<ModelEntry[]>(baseUrl, "agent_list_models", { project });
-    },
-    async setModel(project, value, session) {
-      await httpCall(baseUrl, "agent_set_model", { project, model: value, session });
-    },
-    async asrCapabilities() {
-      // A cloud runtime has no microphone and never receives audio: dictation happens on the
-      // device that opened the page (the browser recogniser). Say so honestly instead of
-      // advertising a transcriber this server does not have.
-      return {
-        local_available: false,
-        local_binary: null,
-        local_model: null,
-        local_model_ready: false,
-        hint: "",
-      };
-    },
-    async transcribe() {
-      throw new Error("Dictation runs on your own device; this server does not transcribe.");
-    },
-    async assetUrl(project, id) {
-      const path = await httpCall<string>(baseUrl, "agent_asset_url", { project, id });
-      // The command returns a server-absolute path (`/api/asset/<handle>`). The page origin is
-      // not necessarily the server (remote / cloud mode), and an `<img src>` cannot carry a
-      // bearer token, so the URL must be resolved against `baseUrl` here.
-      return path.startsWith("http") ? path : `${baseUrl}${path}`;
-    },
-    async assetText(project, id) {
-      // Deliberately a command, not a fetch of the asset route: this returns source code the page
-      // will execute, so it stays behind the bearer token like every other command.
-      return httpCall<AssetTextResult>(baseUrl, "agent_asset_text", { project, id });
-    },
-    async ingestPaths(project, paths) {
-      return httpCall<IngestResult>(baseUrl, "agent_ingest_paths", { project, paths });
-    },
-    async ingestBytes(project, name, mime, file) {
-      // Raw body, not base64-in-JSON: the server route has its own 64MiB limit while the shared
-      // `/api/cmd` body cap is 16MiB, and base64 would inflate the payload by a third.
-      const token = sessionStorage.getItem("reinsman.cloudToken");
-      const query = new URLSearchParams({ project, name, mime });
-      const res = await fetch(`${baseUrl}/api/upload?${query}`, {
-        method: "POST",
-        headers: {
-          "content-type": mime,
-          ...(token ? { authorization: `Bearer ${token}` } : {}),
-        },
-        body: file,
-      });
-      const text = await res.text();
-      if (!res.ok) throw new Error(text || `upload failed: ${res.status}`);
-      return JSON.parse(text) as LibraryEntry;
-    },
-    async listLibrary(project) {
-      return httpCall<LibraryEntry[]>(baseUrl, "agent_library_list", { project });
-    },
-    async searchFiles(project, query) {
-      return httpCall<FileEntry[]>(baseUrl, "agent_search_files", { project, query });
-    },
-    async listSkills(project) {
-      return httpCall<SkillEntry[]>(baseUrl, "agent_list_skills", { project });
-    },
-    async activateSkill(project, session, name) {
-      await httpCall(baseUrl, "agent_activate_skill", { project, session, name });
-    },
-    async listSessions(project) {
-      return httpCall<SessionEntry[]>(baseUrl, "agent_list_sessions", { project });
-    },
-    async currentSession(project) {
-      return httpCall<string | null>(baseUrl, "agent_current_session", { project });
-    },
-    async newSession(project, title) {
-      return httpCall<SessionEntry>(baseUrl, "agent_new_session", { project, title });
-    },
-    async switchSession(project, name) {
-      await httpCall(baseUrl, "agent_switch_session", { project, name });
-    },
-    async renameSession(project, name, title) {
-      await httpCall(baseUrl, "agent_rename_session", { project, name, title });
-    },
-    async deleteSession(project, name) {
-      await httpCall(baseUrl, "agent_delete_session", { project, name });
-    },
-    async moveSession(project, name, targetProject) {
-      await httpCall(baseUrl, "agent_move_session", { project, name, targetProject });
-    },
-    async loadHistory(project) {
-      return httpCall<HistoryMessage[]>(baseUrl, "agent_load_history", { project });
-    },
-    async listSubagents(project, session) {
-      return httpCall<SubagentSummary[]>(baseUrl, "agent_list_subagents", { project, session });
-    },
-    async loadSubagent(project, session, id) {
-      return httpCall<HistoryMessage[]>(baseUrl, "agent_load_subagent", { project, session, id });
-    },
-    async cancelSubagent(project, session, id) {
-      await httpCall(baseUrl, "agent_cancel_subagent", { project, session, id });
-    },
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Hybrid bridge (desktop): local + cloud composed into ONE view
-//
-// The desktop can reach two independent runtime processes: the local one (Tauri
-// `invoke`) and the cloud one (proxied through `agent_remote_call`). Each has its own
-// ProjectRegistry + storage root, so a project / session only exists in one of them.
-// To show them **mixed in one view** (not as an exclusive switch), every project id is
-// namespaced with a source prefix (`local::<path>` / `cloud::<path>`), both project
-// lists are merged, and each project-scoped call is routed back to the bridge that owns
-// it. Events are re-tagged with the namespaced id before reaching the App, so the App's
-// `project::session` view key stays globally unique with no further change.
-//
-// Memory is intentionally **not** part of this: personal memory stays cloud-authoritative
-// (a single copy, synced to the local host by the existing sync path). This layer only
-// decides "which runtime handles this send", never "which memory store is the truth".
-// ---------------------------------------------------------------------------
-
-export type DataSource = "local" | "cloud";
-
-/** Namespace a raw project id with its source. Idempotent for already-tagged ids. */
-export function tagProject(source: DataSource, rawId: string): string {
-  return rawId.startsWith(`${source}::`) ? rawId : `${source}::${rawId}`;
-}
-
-/** Split a (possibly namespaced) project id into its source + raw id. Untagged ids default to local. */
-export function splitProject(id: string): { source: DataSource; rawId: string } {
-  if (id.startsWith("cloud::")) return { source: "cloud", rawId: id.slice("cloud::".length) };
-  if (id.startsWith("local::")) return { source: "local", rawId: id.slice("local::".length) };
-  return { source: "local", rawId: id };
-}
-
-/** Source of a (possibly namespaced) project id. */
-export function projectSource(id: string): DataSource {
-  return splitProject(id).source;
-}
-
-async function createHybridBridge(): Promise<AgentBridge> {
-  const local = await createTauriBridge(false);
-  // Cloud is best-effort: when it is not configured / unreachable the app still runs with
-  // local only (no source toggle offered). Opening the cloud event stream is what proves
-  // the connection is usable.
-  //
-  // ...and it must stay **off the critical path**. `agentBridge()` is awaited by every view
-  // before its first data read, and connecting means an authenticated SSE handshake to a
-  // remote host (`agent_remote_start_events` awaits the response headers): measured 2.0-2.7 s
-  // first byte with 1.1-2.0 s TLS on a healthy network, and a 10 s command timeout when the
-  // host is slow or down. Awaiting that here left the sidebar empty ("No projects yet") for
-  // seconds after the window opened. So: resolve now with local only, connect in the
-  // background, cache the cloud project list, and announce (PROJECTS_CHANGED_EVENT) whenever
-  // the cloud source joins or its cached list changes -- `App` then re-reads the merged list.
-  // Held in a mutable box (not a plain `let`): the cloud assignment is commented out below, and
-  // a `let` that is never assigned is narrowed to `null` by the type checker at every use site
-  // (`Property 'listProjects' does not exist on type 'never'`). The box keeps the declared
-  // `AgentBridge | null` shape so the local-only behaviour type-checks unchanged.
-  const cloudRef: { current: AgentBridge | null } = { current: null };
-  const cloudProjects = new Map<boolean, ProjectEntry[]>();
-  const cloudInFlight = new Map<boolean, Promise<ProjectEntry[]>>();
-
-  /** Cached cloud project list for one `archived` flag, refreshed in the background. */
-  const cachedCloudProjects = (archived?: boolean): ProjectEntry[] => {
-    const ready = cloudRef.current;
-    if (!ready) return [];
-    // Cache key: the two real read shapes (`false` / `true`), `undefined` folds into `false`.
-    const key = archived === true;
-    const before = JSON.stringify(cloudProjects.get(key) ?? []);
-    const running = cloudInFlight.get(key);
-    const pending =
-      running ??
-      ready
-        .listProjects(archived)
-        .then((list) => {
-          cloudProjects.set(key, list);
-          return list;
-        })
-        .catch(() => cloudProjects.get(key) ?? [])
-        .finally(() => cloudInFlight.delete(key));
-    if (!running) cloudInFlight.set(key, pending);
-    void pending.then((fresh) => {
-      if (JSON.stringify(fresh) !== before) notifyProjectsChanged();
-    });
-    return cloudProjects.get(key) ?? [];
-  };
-
-  // REMOTE LOADING DISABLED (pending re-decision on the cloud branch): the desktop app no
-  // longer opens the cloud event stream at startup, so `cloud` stays null and every view reads
-  // local only. Uncomment the block below to bring the cloud source back.
-  //
-  // void (async () => {
-  //   try {
-  //     cloudRef.current = await createTauriBridge(true);
-  //   } catch {
-  //     cloudRef.current = null; // unconfigured / unreachable: local-only, unchanged behaviour
-  //     return;
-  //   }
-  //   // The cloud source just became reachable: let the shell pick up its projects/sources.
-  //   notifyProjectsChanged();
-  // })();
-
-  /** Resolve a namespaced project id to its delegate bridge + raw id. */
-  const route = (project: string): { bridge: AgentBridge; rawId: string; source: DataSource } => {
-    const { source, rawId } = splitProject(project);
-    if (source === "cloud") {
-      const ready = cloudRef.current;
-      if (!ready) throw new Error("The cloud runtime is not connected. Configure the cloud endpoint in Settings first.");
-      return { bridge: ready, rawId, source };
-    }
-    return { bridge: local, rawId, source };
-  };
-
-  const tagEntry = (entry: ProjectEntry, source: DataSource): ProjectEntry => ({
-    ...entry,
-    id: tagProject(source, entry.id),
-    source,
-  });
-
-  return {
-    providers: local.providers,
-    async listProjects(archived) {
-      const locals = await local.listProjects(archived).catch(() => [] as ProjectEntry[]);
-      // Never block the sidebar on the network: merge whatever the cloud gave us last time
-      // (nothing on the very first call) and refresh that cache in the background.
-      const clouds = cachedCloudProjects(archived);
-      return [
-        ...locals.map((entry) => tagEntry(entry, "local")),
-        ...clouds.map((entry) => tagEntry(entry, "cloud")),
-      ].sort((a, b) => b.last_opened_ms - a.last_opened_ms);
-    },
-    async addProject() {
-      // The native folder picker only exists locally; adding a cloud project uses addProjectByPath.
-      const entry = await local.addProject();
-      return entry ? tagEntry(entry, "local") : null;
-    },
-    async addProjectByPath(path, name) {
-      // Prefer the cloud runtime (the local one uses the native picker).
-      const ready = cloudRef.current;
-      if (ready) {
-        const entry = await ready.addProjectByPath(path, name);
-        return entry ? tagEntry(entry, "cloud") : null;
-      }
-      const entry = await local.addProjectByPath(path, name);
-      return entry ? tagEntry(entry, "local") : null;
-    },
-    capabilities() {
-      return {
-        nativeFolderPicker: true,
-        configurationScope: "local",
-        sources: cloudRef.current ? ["local", "cloud"] : ["local"],
-      };
-    },
-    async renameProject(project, name) {
-      const { bridge, rawId } = route(project);
-      await bridge.renameProject(rawId, name);
-    },
-    async archiveProject(project) {
-      const { bridge, rawId } = route(project);
-      await bridge.archiveProject(rawId);
-    },
-    async restoreProject(project) {
-      const { bridge, rawId } = route(project);
-      await bridge.restoreProject(rawId);
-    },
-    async updateProject(project, changes) {
-      const { bridge, rawId } = route(project);
-      const entry = await bridge.updateProject(rawId, changes);
-      return tagEntry(entry, route(project).source);
-    },
-    async pickFolder() {
-      return local.pickFolder();
-    },
-    async send(project, session, text, references, images) {
-      const { bridge, rawId } = route(project);
-      await bridge.send(rawId, session, text, references, images);
-    },
-    async resend(project, session, text, references, images) {
-      const { bridge, rawId } = route(project);
-      await bridge.resend(rawId, session, text, references, images);
-    },
-    async cancel(project, session) {
-      const { bridge, rawId } = route(project);
-      await bridge.cancel(rawId, session);
-    },
-    async subscribeStatus(onStatus) {
-      // Only the local runtime emits a status channel; re-tag its snapshots so the App
-      // keys them by the namespaced project id (matching the event stream).
-      return local.subscribeStatus((snapshot) =>
-        onStatus(
-          snapshot.project == null ? snapshot : { ...snapshot, project: tagProject("local", snapshot.project) },
-        ),
-      );
-    },
-    async openSession(project, session, onEvent) {
-      const { bridge, rawId, source } = route(project);
-      const tagged = tagProject(source, rawId);
-      // Re-tag events to the namespaced id so the App routes them to the right view.
-      return bridge.openSession(rawId, session, (event) => onEvent({ ...event, project: tagged }));
-    },
-    async modelName(project) {
-      const { bridge, rawId } = route(project);
-      return bridge.modelName(rawId);
-    },
-    async listModels(project) {
-      const { bridge, rawId } = route(project);
-      return bridge.listModels(rawId);
-    },
-    // Dictation is a property of the device, not of the project's runtime. However the
-    // project is namespaced, the microphone belongs to this computer and the audio is
-    // transcribed here -- a `cloud::` project does not make the server transcribe.
-    async asrCapabilities() {
-      return local.asrCapabilities();
-    },
-    async transcribe(audio, language) {
-      return local.transcribe(audio, language);
-    },
-    async setModel(project, value, session) {
-      const { bridge, rawId } = route(project);
-      await bridge.setModel(rawId, value, session);
-    },
-    async assetUrl(project, id) {
-      const { bridge, rawId } = route(project);
-      return bridge.assetUrl(rawId, id);
-    },
-    async assetText(project, id) {
-      const { bridge, rawId } = route(project);
-      return bridge.assetText(rawId, id);
-    },
-    async ingestPaths(project, paths) {
-      const { bridge, rawId } = route(project);
-      return bridge.ingestPaths(rawId, paths);
-    },
-    async ingestBytes(project, name, mime, file) {
-      const { bridge, rawId } = route(project);
-      return bridge.ingestBytes(rawId, name, mime, file);
-    },
-    async listLibrary(project) {
-      const { bridge, rawId } = route(project);
-      return bridge.listLibrary(rawId);
-    },
-    async searchFiles(project, query) {
-      const { bridge, rawId } = route(project);
-      return bridge.searchFiles(rawId, query);
-    },
-    async listSkills(project) {
-      const { bridge, rawId } = route(project);
-      return bridge.listSkills(rawId);
-    },
-    async activateSkill(project, session, name) {
-      const { bridge, rawId } = route(project);
-      await bridge.activateSkill(rawId, session, name);
-    },
-    async listSessions(project) {
-      const { bridge, rawId } = route(project);
-      return bridge.listSessions(rawId);
-    },
-    async currentSession(project) {
-      const { bridge, rawId } = route(project);
-      return bridge.currentSession(rawId);
-    },
-    async newSession(project, title) {
-      const { bridge, rawId } = route(project);
-      return bridge.newSession(rawId, title);
-    },
-    async switchSession(project, name) {
-      const { bridge, rawId } = route(project);
-      await bridge.switchSession(rawId, name);
-    },
-    async renameSession(project, name, title) {
-      const { bridge, rawId } = route(project);
-      await bridge.renameSession(rawId, name, title);
-    },
-    async deleteSession(project, name) {
-      const { bridge, rawId } = route(project);
-      await bridge.deleteSession(rawId, name);
-    },
-    async moveSession(project, name, targetProject) {
-      const src = route(project);
-      const dst = route(targetProject);
-      if (src.source !== dst.source) {
-        throw new Error("Cannot move a session across local / cloud runtimes.");
-      }
-      await src.bridge.moveSession(src.rawId, name, dst.rawId);
-    },
-    async loadHistory(project) {
-      const { bridge, rawId } = route(project);
-      return bridge.loadHistory(rawId);
-    },
-    async listSubagents(project, session) {
-      const { bridge, rawId } = route(project);
-      return bridge.listSubagents(rawId, session);
-    },
-    async loadSubagent(project, session, id) {
-      const { bridge, rawId } = route(project);
-      return bridge.loadSubagent(rawId, session, id);
-    },
-    async cancelSubagent(project, session, id) {
-      const { bridge, rawId } = route(project);
-      await bridge.cancelSubagent(rawId, session, id);
-    },
-  };
-}
-
 let cached: Promise<AgentBridge> | null = null;
 
 export function agentBridge(): Promise<AgentBridge> {
-  // Transport selection (four states):
-  // - inside Tauri + remote source     -> native authenticated HTTP/SSE proxy to the cloud
-  // - inside Tauri                     -> native invoke / listen
-  // - plain browser dev                -> mock (debug the UI standalone with `npm run dev`)
-  // - plain browser prod               -> HTTP/SSE (same-origin, the cloud web build served by the Rust server)
-  const dev = Boolean((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV);
-  // Inside the desktop app we always compose local + cloud into one hybrid view; the
-  // per-send Local/Cloud choice is made in the composer, not by an exclusive reload switch.
-  cached ??= isTauri
-    ? createHybridBridge()
-    : dev
-      ? Promise.resolve(createMockBridge())
-      : createHttpBridge();
-  // A failed first connection must be retryable when the server comes back.
+  // Transport selection:
+  // - inside Tauri   -> native invoke / listen
+  // - plain browser  -> mock (debug the UI standalone with `npm run dev`)
+  cached ??= isTauri ? createTauriBridge() : Promise.resolve(createMockBridge());
+  // A failed first connection must be retryable.
   const pending = cached;
   void pending.catch(() => { if (cached === pending) cached = null; });
   return pending;

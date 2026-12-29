@@ -39,7 +39,7 @@ export function ImageLightbox({ src, alt, caption, onClose }: {
         autoFocus
         aria-label="Close preview"
         onClick={onClose}
-        className="absolute top-4 right-4 z-10 rounded-full bg-black/50 p-2 text-white hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-white"
+        className="absolute top-4 right-4 z-10 rounded-control bg-black/50 p-2 text-white hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-white"
       >
         <X className="size-5" />
       </button>

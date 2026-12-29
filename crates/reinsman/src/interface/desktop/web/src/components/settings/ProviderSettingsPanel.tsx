@@ -7,7 +7,7 @@ import { Select } from "@/ui/select";
 import { ScrollArea } from "@/ui/scroll-area";
 import { cn } from "@/ui/utils";
 
-const field = "mt-1 w-full rounded-control border border-line bg-canvas px-2.5 py-2 text-body-sm text-ink focus:outline-2 focus:outline-ink disabled:opacity-50";
+const field = "mt-1 w-full rounded-control border border-line bg-canvas px-field py-2 text-body-sm text-ink outline-hidden transition-interactive focus:border-transparent focus:ring-2 focus:ring-line-focus disabled:opacity-50";
 
 function draftOf(provider: ProviderView): ProviderDefinition {
   const { has_api_key: _, ...draft } = provider;
@@ -50,7 +50,7 @@ export function ProviderSettingsPanel() {
     setBusy(true); setError("");
     try {
       const bridge = await agentBridge();
-      setScope(({ local: "This machine", remote: "Remote", demo: "Demo mode: config is not written locally and no real model is called" })[bridge.capabilities().configurationScope]);
+      setScope(({ local: "This machine", demo: "Demo mode: config is not written locally and no real model is called" })[bridge.capabilities().configurationScope]);
       const next = await bridge.providers.get(); setRegistry(next);
       const provider = next.providers.find((p) => p.id === draft.id) ?? next.providers[0];
       edit(provider ? draftOf(provider) : emptyProvider(), next);

@@ -92,7 +92,7 @@ export function AiConversationTranscript({
         viewportClassName="pb-4"
         viewportRef={viewportRef}
       >
-        <MessageScrollerContent className={`px-3 py-6 ${contentClassName ?? ""}`}>
+        <MessageScrollerContent className={`px-6 py-6 ${contentClassName ?? ""}`}>
           {messages.length === 0 && !pendingLabel && emptyContent}
           {messages.map((message, index) => {
             const isAssistant = message.role === "assistant";
@@ -124,7 +124,7 @@ export function AiConversationTranscript({
                           aria-label="Edit and resend this message"
                           title="Edit and resend"
                           onClick={() => onEditMessage?.(message)}
-                          className="message-edit-action flex shrink-0 items-center rounded-md p-1.5 text-muted opacity-0 pointer-events-none transition-opacity hover:bg-surface-2 hover:text-ink group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"
+                          className="message-edit-action flex shrink-0 items-center rounded-control p-1.5 text-muted opacity-0 pointer-events-none transition-opacity hover:bg-surface-2 hover:text-ink group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"
                         >
                           <Pencil className="size-3.5" />
                         </button>

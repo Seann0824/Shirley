@@ -736,8 +736,8 @@ fn now_ms() -> u64 {
 
 /// Split a `data:<mime>;base64,<payload>` URL into its parts.
 ///
-/// Shared by the browser-paste path and the cloud's JSON upload arm so both accept exactly the
-/// same shape -- there is one parser for "a media URL arrived", not two that can drift.
+/// Used by every path where a media URL arrives (a browser paste, an IPC ingest), so there is
+/// one parser for that shape, not several that can drift.
 ///
 /// # Errors
 /// The URL is not a base64 `data:` URL, or the payload is not valid base64.

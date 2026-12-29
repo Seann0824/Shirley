@@ -1303,7 +1303,7 @@ mod tests {
         let got = sanitize_title(&long).unwrap();
         assert!(got.ends_with('…'));
     } // ---- benchmark harness -------------------------------------------------
-    // Run: cargo test -p reinsman --features server --lib bench_ -- --ignored --nocapture
+    // Run: cargo test -p reinsman --lib bench_ -- --ignored --nocapture
 
     /// Build `sessions` synthetic session logs under `dir/sessions`, each with `turns` user turns
     /// (user + assistant per turn) so the fixture resembles a real workspace.

@@ -29,18 +29,13 @@ jobs:
       - name: Build (default features)
         run: cargo build --workspace --locked
 
-      # `server` feature is required for tests: crates/reinsman/src/model_providers.rs references
-      # crate::interface::runtime, which is cfg-gated behind desktop/server.
-      - name: Build (server feature)
-        run: cargo build --workspace --features server --locked
-
-      - name: Test (server feature)
-        run: cargo test --workspace --features server --locked
+      - name: Test (default features)
+        run: cargo test --workspace --locked
 
       # Tier-1 rustc lints are `deny` in [workspace.lints]; a regression fails here.
       # Tier-2 clippy lints are `warn` and only print (advisory ratchet backlog).
       - name: Clippy (Tier-1 gate, Tier-2 advisory)
-        run: cargo clippy --workspace --all-targets --features server --locked
+        run: cargo clippy --workspace --all-targets --locked
 
   fmt:
     name: rustfmt
@@ -81,8 +76,8 @@ jobs:
         with:
           tool: cargo-hack
       # Verify every meaningful feature combination compiles. The `desktop` feature
-      # pulls in Tauri (needs a system webview toolchain) and is excluded; `server`
-      # plus the default (no-feature) build are the combinations that matter here.
+      # pulls in Tauri (needs a system webview toolchain) and is excluded; the default
+      # (no-feature) build is the combination that matters here.
       # (MS: "cargo-hack validates that all combinations of crate features work".)
-      - name: cargo hack check (server, all targets)
+      - name: cargo hack check (all targets)
         run: cargo hack check --workspace --all-targets --feature-powerset --exclude-features desktop

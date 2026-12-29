@@ -20,7 +20,7 @@ class FlightMapErrorBoundary extends Component<{ children: ReactNode }, { failed
   render() {
     if (this.state.failed) {
       return (
-        <div className="my-2 rounded-lg border border-line bg-sidebar px-3 py-2 text-body-sm text-muted" role="status">
+        <div className="my-2 rounded-card border border-line bg-sidebar px-3 py-2 text-body-sm text-muted" role="status">
           Failed to load the route map. The rest of the chat is still viewable.
         </div>
       );
@@ -33,7 +33,7 @@ export function FlightMapRenderer(props: CustomRendererProps) {
   return (
     <FlightMapErrorBoundary key={props.code}>
       <Suspense fallback={
-        <div className="my-2 rounded-lg border border-line bg-sidebar px-3 py-2 text-body-sm text-muted" role="status">
+        <div className="my-2 rounded-card border border-line bg-sidebar px-3 py-2 text-body-sm text-muted" role="status">
           Loading route map...
         </div>
       }>

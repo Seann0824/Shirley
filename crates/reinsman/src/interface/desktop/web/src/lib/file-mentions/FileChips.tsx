@@ -70,7 +70,7 @@ export function FileChip({
         <img
           src={imageSrc}
           alt={reference.name}
-          className="size-4 shrink-0 rounded-[3px] object-cover"
+          className="size-4 shrink-0 rounded-micro object-cover"
           data-icon="inline-start"
         />
       ) : (
@@ -85,7 +85,7 @@ export function FileChip({
           aria-label={`Remove reference: ${reference.name}`}
           onClick={() => onRemove(reference.path)}
           className={cn(
-            "shrink-0 rounded-full p-0.5 text-muted transition-colors",
+            "shrink-0 rounded-control p-0.5 text-muted transition-colors",
             "hover:bg-selected hover:text-ink",
           )}
         >
@@ -188,7 +188,7 @@ export function createChipElement(reference: FileReference): HTMLElement {
     // Preserve compatibility with legacy image chips when rebuilding older drafts.
     span.dataset.previewSrc = src;
     span.innerHTML =
-      `<img src="${escapeHtml(src)}" alt="${escapeHtml(reference.name)}" class="size-4 shrink-0 rounded-[3px] object-cover" />` +
+      `<img src="${escapeHtml(src)}" alt="${escapeHtml(reference.name)}" class="size-4 shrink-0 rounded-micro object-cover" />` +
       `<span class="min-w-0 max-w-40 truncate">${escapeHtml(label)}</span>`;
     return span;
   }

@@ -504,15 +504,14 @@ project remain in the sidebar, settings and the theme toggle in the sidebar's na
 now just the sidebar (`bg-frame`, a neutral gray `#ececee` light / `#1c1c1e` dark); the chat
 surface to the sidebar's right is `bg-canvas` with **no corner radius and no border line**, so the
 only visual seam on the left of the window is the frame/canvas color step. Consequences: the
-Library page keeps the sidebar mounted on desktop (the sidebar is the only navigation surface), and
-the content area widened by the removed rail's 56px.
+sidebar stays mounted on desktop (it is the only navigation surface), and the content area widened
+by the removed rail's 56px.
 
 **Sidebar contents (second pass, product simplification)**: no brand row (the mobile-only close row
 is gone with the mobile layout), no Home destination, and **no "Recent" aggregation** (sessions live
 under their project and Pinned, so a session is never listed twice — `COLLAPSED_RECENT_KEY` and the
-aggregation are deleted). The list starts with a **Library row above "New session"** (full-width
-row button, highlighted while the page is `"library"` via the `page` prop), then the collapsible
-Pinned / Projects groups. The bottom row keeps only **Settings + appearance** as two compact
+aggregation are deleted). The list starts with the **"New session"** row (full-width row button),
+then the collapsible Pinned / Projects groups. The bottom row keeps only **Settings + appearance** as two compact
 `NavButton` icons — it is not a full-width navigation bar any more.
 
 **Layout container + pages (third pass, no navigation history)**: the **Back / Forward pair is
@@ -523,18 +522,17 @@ only ever point at the session just left. The component tree is now split by fun
 
 | File | Role |
 | --- | --- |
-| `layout/AppLayout.tsx` | layout container: the permanent sidebar + the **swappable page column** (`bg-canvas`, no radius, `min-w-0 flex-1`) side by side, no bar above them; exports the `AppPage` union (`"chat" \| "library"`) |
-| `components/Sidebar.tsx` | the global sidebar (renamed from `components/ai/SessionSidebar.tsx`): every destination lives here, and it drives the page switch via `page` / `onSelectPage` |
+| `layout/AppLayout.tsx` | layout container: the permanent sidebar + the **swappable page column** (`bg-canvas`, no radius, `min-w-0 flex-1`) side by side, no bar above them |
+| `components/Sidebar.tsx` | the global sidebar (renamed from `components/ai/SessionSidebar.tsx`): every destination lives here |
 | `pages/chat/ChatPage.tsx` | the conversation page (transcript column, bottom stack, minimap) |
-| `pages/library/LibraryPage.tsx` | the library page |
 | `lib/session-view.ts` | shared view types (`SessionView` / `PendingTurn` / `AppMode` / `emptyView` / `viewKey`) |
 | `components/ai/RuntimeStatus.tsx` | `StatusPill` / `PendingQueue` (extracted out of `App.tsx` for the chat page) |
 
-`App.tsx` keeps the state and the page selection (`useState<AppPage>("chat")`, replacing
-`libraryOpen`); a page is a plain state swap — no `react-router`, because the shell has no URLs and
-no deep links to protect. The Library page lost its in-page **"Library" title and back button**:
-the sidebar's Library row already names the page and is the way in and out (picking an entry hands
-it to the composer and swaps back to chat).
+`App.tsx` keeps the state; there is no `react-router`, because the shell has no URLs and no deep
+links to protect. The Library page (its `page` state, the sidebar row above "New session", and the
+`agent_library_list` command behind it) has since been **deleted** — the shell has a single page,
+the chat, and the media library survives only as the artifact store the composer and the `media`
+tool read and write.
 
 **No top bar (fifth pass, left/right layout)**: the persistent 48px `header` above the two columns
 is gone — the shell is now a plain row (`sidebar | page column`, both `h-dvh`). What the header
@@ -588,7 +586,7 @@ layout, no PWA install path, no touch-specific CSS. Deleted: `lib/use-mobile-lay
 `@media` blocks in `styles/index.css` (`max-width: 767px` overlay sidebar + safe-area padding, and
 `(hover: none) and (pointer: coarse)` permanent disclosure of hover-only rows), and the
 `--animate-sheet-in` token with its `sheet-in` keyframes in `styles/tokens.css` (only the phone
-drawer used it; `--animate-overlay-in` stays for the Library page overlay). The JS branches went
+drawer used it; `--animate-overlay-in` stays for dialogs and other overlay surfaces). The JS branches went
 with them: `App.tsx` lost every `mobile` check (`sidebarCollapsed` reads the stored preference only,
 the toggle always persists, the `main.inert` drawer focus trap and the "collapse when the phone
 layout appears" effect are gone, and so is the `mobile-sidebar-backdrop` scrim), `DesktopChrome.tsx`

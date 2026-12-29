@@ -1,8 +1,5 @@
 pub mod desktop;
-#[cfg(any(feature = "desktop", feature = "server"))]
 pub(crate) mod runtime;
-#[cfg(feature = "server")]
-pub mod server;
 pub(crate) mod session;
 mod tui;
 pub(crate) mod view;
@@ -51,7 +48,7 @@ pub async fn run(factory: AgentFactory) -> std::io::Result<()> {
 
     // From here on the TUI owns the terminal: any diagnostic written to stderr would land on
     // top of the rendered frame and scramble the layout, so background side jobs (memory
-    // curation, cloud sync) must go through `crate::log::info!` and stay silent.
+    // curation, vector refresh) must go through `crate::log::info!` and stay silent.
     crate::log::claim_terminal(true);
     let mut terminal = ratatui::init();
     let result = tui::run(&mut terminal, sessions, model_catalog, needs_login).await;

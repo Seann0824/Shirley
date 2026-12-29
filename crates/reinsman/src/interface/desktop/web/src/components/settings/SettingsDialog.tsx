@@ -1,14 +1,13 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { Cloud, Info, Search, Settings2, Sparkles, X } from "lucide-react";
+import { Info, Search, Settings2, Sparkles, X } from "lucide-react";
 import { cn } from "@/ui/utils";
 import { Button } from "@/ui/button";
 import { ScrollArea } from "@/ui/scroll-area";
 import { SettingsRow, SettingsSection, SettingsSelect } from "@/components/settings/controls";
 import { ProviderSettingsPanel } from "@/components/settings/ProviderSettingsPanel";
-import { ConnectionSettingsPanel } from "@/components/settings/ConnectionSettingsPanel";
 import { getThemeMode, setThemeMode, THEME_CHANGE_EVENT, type ThemeMode } from "@/lib/theme";
 
-export type SettingsPage = "general" | "models" | "connection" | "about";
+export type SettingsPage = "general" | "models" | "about";
 const OPEN_EVENT = "reinsman-open-settings";
 
 /** Open the unified Settings dialog from anywhere (buttons / menus / model selector). */
@@ -20,7 +19,6 @@ type NavItem = { id: SettingsPage; label: string; icon: ReactNode; group: string
 const NAV: NavItem[] = [
   { id: "general", label: "General", icon: <Settings2 className="size-4" />, group: "Personal", keywords: "general appearance theme dark light interface" },
   { id: "models", label: "Model Providers", icon: <Sparkles className="size-4" />, group: "Models", keywords: "models provider api key endpoint context" },
-  { id: "connection", label: "Connection", icon: <Cloud className="size-4" />, group: "Models", keywords: "connection cloud local sync remote" },
   { id: "about", label: "About", icon: <Info className="size-4" />, group: "Other", keywords: "about version info" },
 ];
 
@@ -68,9 +66,9 @@ function AboutPage() {
  * Unified Settings dialog.
  *
  * One layout + one entry for every configuration surface: a searchable left rail
- * (grouped nav) and a centered content column, matching the reference design. Provider
- * and connection UIs are embedded pages rather than nested modals, shortening the path
- * from "open settings" to "edit a value".
+ * (grouped nav) and a centered content column, matching the reference design. The provider
+ * UI is an embedded page rather than a nested modal, shortening the path from "open
+ * settings" to "edit a value".
  */
 export function SettingsDialog() {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -130,7 +128,7 @@ export function SettingsDialog() {
             <h2 id={titleId} className="text-body font-medium">Settings</h2>
           </div>
           <div className="px-3 pb-2">
-            <div className="flex items-center gap-2 rounded-control border border-line bg-canvas px-2.5 py-1.5">
+            <div className="flex items-center gap-2 rounded-control border border-line bg-canvas px-field py-1.5">
               <Search className="size-3.5 shrink-0 text-muted" />
               <input
                 value={query}
@@ -158,7 +156,7 @@ export function SettingsDialog() {
                     aria-current={item.id === page ? "page" : undefined}
                     onClick={() => { setPage(item.id); setQuery(""); }}
                     className={cn(
-                      "flex w-full items-center gap-2.5 rounded-control px-3 py-2 text-left text-body-sm transition-colors",
+                      "flex w-full items-center gap-2.5 rounded-control px-row-x py-row-y text-left text-body-sm transition-colors",
                       item.id === page ? "bg-selected text-ink" : "text-muted hover:bg-quiet hover:text-ink",
                     )}
                   >
@@ -176,13 +174,12 @@ export function SettingsDialog() {
           <div className="flex h-12 shrink-0 items-center justify-end px-4">
             <Button size="icon-sm" variant="ghost" aria-label="Close settings" onClick={close}><X className="size-4" /></Button>
           </div>
-          <ScrollArea className="min-h-0 flex-1" viewportClassName="px-12 pb-12 overscroll-contain">
+          <ScrollArea className="min-h-0 flex-1" viewportClassName="px-sheet pb-sheet overscroll-contain">
             <div className="mx-auto w-full max-w-2xl">
               <h1 className="text-title-sm font-medium text-ink">{active.label}</h1>
               <div className="mt-2">
                 {page === "general" && <GeneralPage />}
                 {page === "models" && <ProviderSettingsPanel />}
-                {page === "connection" && <ConnectionSettingsPanel />}
                 {page === "about" && <AboutPage />}
               </div>
             </div>

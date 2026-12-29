@@ -2,15 +2,12 @@
 
 All Reinsman runtime state lives under one global application directory:
 `~/.reinsman` (an explicit home path, identical across platforms and interfaces).
-Desktop / TUI / cloud-server all share this single root; there is no per-interface
-split. Source workspaces no longer contain an active `.reinsman` directory.
+The desktop app and the TUI share this single root; there is no per-interface split. Source workspaces no longer contain an active `.reinsman` directory.
 
 ```text
 ~/.reinsman/
   config.toml                  # shared provider, memory, compression and runtime settings
   model-providers.json         # host-local provider profiles and model lists (includes credentials)
-  remote.json                  # native cloud connection + optional personal-memory sync
-  remote-sync-status.json      # sync status, no credential echo
   projects.json                # project registry
   memory/                      # personal / cross-project memory and vectors
   chat/                        # ordinary Chat working directory
@@ -28,15 +25,6 @@ the canonical path; identically named folders cannot collide, and opening a syml
 the same workspace uses the same namespace. Source working directories and project
 associations remain intact. Personal and project memory keep their semantic domains;
 both are physically stored globally.
-
-For cloud deployment, `~` is the home directory of the server process's OS user.
-Keep that user's `~/.reinsman` on persistent storage (mount it as a volume in a
-container), and back up this whole directory. A separate server has its own data;
-sharing the directory convention does not synchronize machines. Source projects
-remain outside this state directory and must also be deployed or backed up as needed.
-Workspace IDs depend on canonical absolute paths: copying state to a server with
-different project paths does not automatically rebind existing sessions. Preserve
-project paths when migrating until explicit path-rebinding support is implemented.
 
 Settings use `defaults < global config < explicit environment overrides`. There is no
 per-project configuration layer and nothing is imported any more: `/login` writes the

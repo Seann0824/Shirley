@@ -23,7 +23,7 @@
 | 4 | 投影只取文本 | `content.as_text()` 只拼 `ContentPart::Text`（`sdk/src/message/mod.rs:118`） | 粘贴的图**已经持久化进 JSONL**，但还原时被静默丢弃：存了渲不出，渲得出存不下 |
 | 5 | 富渲染是硬编码闭集 | `AiToolActivityDisclosure.tsx` 的 `TOOL_LABELS`、`lib/structuredReport.ts`（正则扒 XML）、`FlightMap.tsx` / `BrowserView.tsx` | 新增媒介 = 改核心组件 + 改名字映射，等于没有口子 |
 | 6 | 没有资产通道 | `tauri.conf.json` `csp: null`、无 `assetProtocol`；`shell.rs:696` 无读字节命令 | 即使 payload 说"这是图"，webview 也拿不到字节；唯一出路是 `data:` URL 把 base64 灌进 IPC 与日志 |
-| 7 | 非 web 界面没有降级契约 | 现状是靠 `AgentEventWire::Notice` 发一句"图片已降级" | TUI / cloud web / 日志 / 模型请求各自都要"认识新媒介"，否则就是空白 |
+| 7 | 非 web 界面没有降级契约 | 现状是靠 `AgentEventWire::Notice` 发一句"图片已降级" | TUI / 桌面端 / 日志 / 模型请求各自都要"认识新媒介"，否则就是空白 |
 
 根因收敛成一句：**渲染契约放错了层**。放对了层，上面 7 条全部是"缺上下文"，不是"缺特判"。
 
@@ -65,7 +65,7 @@ pub enum RenderPart {
 
 序列化为 `#[serde(tag = "kind", rename_all = "snake_case")]`，前端按 `kind` 分发。四条纪律：
 
-1. **every part 必须能降级**。`fallback_text()` 是强制项，TUI / cloud web / 日志 / 模型请求共用它——"不认识新媒介"永远不是渲染空白或报错的理由。
+1. **every part 必须能降级**。`fallback_text()` 是强制项，TUI / 桌面端 / 日志 / 模型请求共用它——"不认识新媒介"永远不是渲染空白或报错的理由。
 2. **只放引用，不放像素**。图 = `AssetSource`，文件 = 路径 + 元信息，绝不把字节塞进事件或 JSONL。
 3. **未知 kind 静默跳过**。前端 / 后端解析 `parts` 时遇到不认识的 kind 丢弃而不是报错，保证旧端能读新数据（前向兼容）。
 4. **wire 只追加**。`ItemWire` / `AgentEventWire` 的字段只增不改（沿用 `wire.rs` 头注释的既有约定）。
@@ -132,16 +132,16 @@ Tool(Value) --> parts_from_tool_value() --> RenderPart[]
                     ├─> ToolFinished{output, parts}     （实时）
                     ├─> items（还原时从 Message::Tool 重算，不另存 sidecar）
                     └─> Artifact{id} --agent_asset_url--> <img src>（字节带外）
-RenderPart[] --> fallback_text() --> TUI / 日志 / cloud web
+RenderPart[] --> fallback_text() --> TUI / 日志 / 桌面端
 ```
 
 ## 6. 阶段
 
 | 阶段 | 内容 | 验收 |
 | --- | --- | --- |
-| **P0（本轮）** | `RenderPart` 契约 + `fallback_text`；SDK `ToolFinished` **追加** `structured`；工具输出进会话视图（含 `Message::Tool` 还原）；`ItemWire` 追加 `parts`/`output`/`ok`；前端 `RenderParts` 按 kind 分发；TUI 显示 fallback 文本 | 切会话工具输出不丢；TUI 不空白；`cargo test --workspace --features server` 绿；SDK 公开 API 除一处 append 外无变化 |
-| **P1（已实现）** | artifact store（`<state>/artifacts/<uuid>.<ext>`）+ `agent_asset_url` 一条命令三 transport（desktop `reinsman-asset://` 自定义 scheme / server `GET /api/asset/<handle>` / 前端 `AssetUrlProvider` + `useAssetUrl`）+ jail / mime / 大小 | 工具产出的图在桌面与 cloud web 都能内联显示、点击放大；`.jsonl` 里不含工具产物的 base64 |
-| **P2（切片已实现）** | 生产者接入：`read` 命中图片 → `Image`、**`bash` 命令产物自动 → `Image`**、`{content, parts}` 信封约定、产物渲染提到主对话流、cloud 相对路径拼 `baseUrl`；余下：`web_search` → `Link`、`Data` schema 注册表、skill 自带渲染组件 | 新增一种产物只需改工具 / 前端，`session` 与 `wire` 零改动 |
+| **P0（本轮）** | `RenderPart` 契约 + `fallback_text`；SDK `ToolFinished` **追加** `structured`；工具输出进会话视图（含 `Message::Tool` 还原）；`ItemWire` 追加 `parts`/`output`/`ok`；前端 `RenderParts` 按 kind 分发；TUI 显示 fallback 文本 | 切会话工具输出不丢；TUI 不空白；`cargo test --workspace` 绿；SDK 公开 API 除一处 append 外无变化 |
+| **P1（已实现）** | artifact store（`<state>/artifacts/<uuid>.<ext>`）+ `agent_asset_url` 一条命令（desktop `reinsman-asset://` 自定义 scheme / 前端 `AssetUrlProvider` + `useAssetUrl`）+ jail / mime / 大小 | 工具产出的图在桌面端能内联显示、点击放大；`.jsonl` 里不含工具产物的 base64 |
+| **P2（切片已实现）** | 生产者接入：`read` 命中图片 → `Image`、**`bash` 命令产物自动 → `Image`**、`{content, parts}` 信封约定、产物渲染提到主对话流；余下：`web_search` → `Link`、`Data` schema 注册表、skill 自带渲染组件 | 新增一种产物只需改工具 / 前端，`session` 与 `wire` 零改动 |
 | P3 | 流式产物（边生成边渲染）、产物 GC、跨会话产物复用 | 未排期；P3 不做之前不要提前抽象 |
 
 ## 7. P0 落地清单
@@ -155,14 +155,14 @@ RenderPart[] --> fallback_text() --> TUI / 日志 / cloud web
 
 ### P0 落地结果（已实现）
 
-契约、降级、入视图、wire 追加、前端分发、TUI fallback 全部落地，`cargo test --workspace --features server` / `clippy` / `fmt --check` / `tsc --noEmit` 均绿。两处与计划的偏差记在这里：
+契约、降级、入视图、wire 追加、前端分发、TUI fallback 全部落地，`cargo test --workspace` / `clippy` / `fmt --check` / `tsc --noEmit` 均绿。两处与计划的偏差记在这里：
 
 1. **还原不靠 sidecar。** 原计划用 `<name>.view.jsonl` 旁挂渲染视图；实际实现是**从已有的 `Message::Tool` 重算**（`attach_tool_result` 按 `call_id` 回填）。理由：`Message::Tool` 本来就存了模型看到的那份文本，再存一份渲染视图就是第二个真相源，且 compaction 截断后两者必然漂移。代价：日志里没有 `ok` 状态（`Option<bool>` 为 `None`，前端按"未知"渲染），`Message::Tool` 的文本是 tool 的 `to_string()` 形态，够还原文本、不够还原结构化产物 —— 结构化的部分留给 P2 的产物侧车。
 2. **SDK 公开 API 不是零 diff。** `AgentEvent::ToolFinished` 追加了 `structured: Option<serde_json::Value>`（append-only，`wire.rs:9-11` 既有约定）。不改它的替代方案是把 `output` 的解释权搬到应用层，但那需要应用层反向解析 `to_string()` 出来的 JSON 文本，正是本次要消灭的"在不认识 payload 的层里拍平"。**结论：以 append-only 为准，"SDK 公开 API 零 diff"这条验收作废。**
 
 ### P1 落地结果（已实现）
 
-**通道形状：不透明 handle，不是路径型 URL。** `agent_asset_url(project, id)` 先经 `ArtifactStore::resolve` 过 jail，再铸一个 uuid v4 句柄登记到 `ProjectRuntimeManager.assets`（`std::sync::Mutex`，因为 Tauri 的 scheme handler 是同步函数；`MAX_ASSET_HANDLES = 512`，超限直接 `clear()` —— 句柄是"页面在屏时的缓存"，不是持久状态，前端重开消息会重新铸）。返回 `reinsman-asset://localhost/<handle>`（桌面）或 `/api/asset/<handle>`（server）。三条理由：URL 里不出现项目路径（canonical path 带斜杠难编码）；句柄只能由已认证/本机命令铸造，顺带解决 server 端 `<img>` 无法附加 `Authorization` 的问题；撤销只需清 map。
+**通道形状：不透明 handle，不是路径型 URL。** `agent_asset_url(project, id)` 先经 `ArtifactStore::resolve` 过 jail，再铸一个 uuid v4 句柄登记到 `ProjectRuntimeManager.assets`（`std::sync::Mutex`，因为 Tauri 的 scheme handler 是同步函数；`MAX_ASSET_HANDLES = 512`，超限直接 `clear()` —— 句柄是"页面在屏时的缓存"，不是持久状态，前端重开消息会重新铸）。返回 `reinsman-asset://localhost/<handle>`。三条理由：URL 里不出现项目路径（canonical path 带斜杠难编码）；句柄只能由本机命令铸造，而 `<img src>` 本身无法附加认证头；撤销只需清 map。
 
 落地清单：
 
@@ -170,7 +170,7 @@ RenderPart[] --> fallback_text() --> TUI / 日志 / cloud web
 2. `bootstrap.rs`：`AgentFactory.artifacts: Arc<ArtifactStore>`，`assemble_tools(&ArtifactStore)` 把它塞进 `ToolContext`（存裸值，读时 `ctx.get::<ArtifactStore>()` 得 `Arc`）。
 3. `tools/read.rs`：命中图片扩展名时 `put_file` 入库并返回 `{"content": "[image] …", "parts": [{"kind":"image","source":{"kind":"artifact","id":…}}]}`；文本路径仍是 `Value::String`（**请求字节不变，prefix cache 不受影响**）；无 store 时降级为只含 `content` 的对象。
 4. `interface/runtime`：`asset_handle(project, id)` / `asset_by_handle(handle)`。
-5. `interface/desktop/shell.rs`：`register_uri_scheme_protocol("reinsman-asset", …)` + `agent_asset_url` 命令；`interface/server`：dispatch 增 `agent_asset_url`，路由增 `GET /api/asset/{handle}`，**挂在 `route_layer(authorize)` 之后且不要求 bearer** —— 句柄本身就是能力。
+5. `interface/desktop/shell.rs`：`register_uri_scheme_protocol("reinsman-asset", …)` + `agent_asset_url` 命令。
 6. 前端：`bridge.assetUrl(project, id)`（四套 transport 各一处）；`RenderParts.tsx` 的 `AssetUrlProvider`（项目域 + id→URL 缓存）与 `useAssetUrl`（`url` 直出、`artifact` 异步解析、解析失败退回 `fallback_text`）；`ImagePart` 内联缩略图 + 点击在**应用内遮罩**放大（Esc / 点背景关闭，不跳系统看图器）；`App.tsx` 用 provider 包住 transcript，并把用户粘贴图在实时与快照两条路径上都落成 `Image` part。
 
 两处与计划的偏差：
@@ -178,16 +178,15 @@ RenderPart[] --> fallback_text() --> TUI / 日志 / cloud web
 1. **没有 sha256 内容寻址，改用 uuid v4。** `base64` / `sha2` 不是本 crate 的直接依赖，为一个 id 引两个依赖不划算；代价是同一张图重复入库存两份（P3 的产物 GC 再处理）。
 2. **产物按项目而非按会话分目录**（`<state>/artifacts/`，没有 `<session>` 层级）。会话名只在项目内唯一，产物按会话分目录会让"跨会话复用已有产物"在 P3 时变成迁移；按项目平铺更简单，且句柄本来就有界。
 
-**验收现状**：`cargo test --workspace --features server`（389 lib + 116 SDK + 集成套件）、`clippy`、`fmt --check`、`tsc --noEmit`、web `npm run build`、`cargo check --features desktop --all-targets` 全绿。
+**验收现状**：`cargo test --workspace`（389 lib + 116 SDK + 集成套件）、`clippy`、`fmt --check`、`tsc --noEmit`、web `npm run build`、`cargo check --features desktop --all-targets` 全绿。
 
 ### P2 落地结果：命令产物自动进聊天（已实现）
 
-起因是一个具体场景：让 AI 通过 skill / 脚本生成一张登录二维码 PNG，用户要**在聊天列表里直接扫**。P1 之后这条链路仍然断在三处 —— 只有模型主动 `read` 那张图才会有 `parts`；`parts` 只画在折叠的"过程"里；cloud 模式下相对路径的 `<img>` 会 404。本轮把三处补齐：
+起因是一个具体场景：让 AI 通过 skill / 脚本生成一张登录二维码 PNG，用户要**在聊天列表里直接扫**。P1 之后这条链路仍然断在两处 —— 只有模型主动 `read` 那张图才会有 `parts`；`parts` 只画在折叠的"过程"里。本轮把两处补齐：
 
 1. **模型视图与 UI 视图分流（`{content, parts}` 信封）。** 工具结果同时是"给模型看的文本"和"给人看的产物"，所以工具需要一个能同时说话的形状：`{"content": "…给模型…", "parts": [ …给 UI… ]}`。SDK 的 `value_to_content` 只把 `content` 交给模型（对象且 `content` 为字符串时），`parts` 留在 `ToolFinished.structured` 里透传给 UI。**不这么做的话，模型会读到整坨 JSON 产物描述，既浪费 context 又误导它去解析 UI 的字段。** 文本型工具仍返回 `Value::String`，模型看到的字节不变（prefix cache 不受影响）。
 2. **`bash` 是默认生产者。** 命令跑完扫 workspace 根及其一层子目录（跳过 `.git` / `target` / `node_modules` / `dist` / `build`，上限 2000 条目），把 mtime 落在本次执行窗口内（含 2s 余量）、扩展名命中图片白名单的文件入库，最多 3 张，作为 `parts` 附在同一条工具结果上。**理由**：让模型多跑一轮 `read` 才知道"有张图"是浪费，而且模型未必想得到。范围故意很浅 —— 这是"脚本把产物丢在我旁边"的便利，不是爬虫；更深的产物走 `read`。命令没产物时返回值仍是纯字符串。
 3. **产物画在对话流里，不画在折叠里。** 新增 `components/ai/ToolArtifacts.tsx`，排在 `AiToolActivityDisclosure` **之前**：一张要扫的二维码藏在两层点击后面等于没生成。工具卡内部不再重复渲染 `parts`（避免同一张图显示两遍），折叠里只留运行日志。
-4. **cloud 的 `<img>` 地址补全。** `createHttpBridge.assetUrl` 把 server 返回的 `/api/asset/<handle>` 拼到 `baseUrl` 上（已是 `http` 开头则原样返回）：页面 origin 未必就是 server（remote / cloud 模式），而 `<img src>` 无法携带 bearer token —— 句柄本身就是能力，这点在 P1 已经定过。
 
 新增单测 `attaches_images_the_command_just_produced`（生成的 PNG 变成 `image` part 且引用 artifact 而非字节）与 `leaves_non_image_products_alone`（非图片产物时返回值仍是裸字符串）。
 
@@ -262,7 +261,6 @@ RenderPart[] --> fallback_text() --> TUI / 日志 / cloud web
 
 1. **同源即同权**。用 URL 加载，iframe 的源就是应用的源，生成出来的页面能读 `localStorage`、能拿到 bearer token、在桌面端还能碰 Tauri IPC。等于把「工具产出一段代码」升级成「工具在你的应用里执行任意代码」。
 2. **自定义 scheme 在 iframe 内不可靠**。桌面端 `reinsman-asset://` 是 Tauri 自己注册的协议，子框架加载要跨一层 webview 的资源解析，行为随平台/版本漂移。
-3. **cloud 有 CORS**。cloud web 的 origin 是页面，资产在 server 上，`<iframe src>` 拿不到带 `Authorization` 的响应头 —— 和 `<img>` 同样的老问题，只是 `<img>` 我们早就是靠拼 `baseUrl` 绕过去的，iframe 绕不过去。
 
 所以新增一条只读文本命令 `agent_asset_text { project, id }`：
 

@@ -13,11 +13,11 @@ use uuid::Uuid;
 
 /// The single, interface-agnostic state root: `~/.reinsman`.
 ///
-/// Both the desktop/TUI and the cloud/server share this one directory — running them on
-/// the same machine under the same OS user means they intentionally see the same
-/// `projects.json`, sessions, memory and `config.toml`. (This replaced the earlier
-/// `<config_dir>/reinsman` root, which was also per-user and therefore already shared;
-/// the explicit home path just makes it predictable and identical across platforms.)
+/// The desktop and the TUI share this one directory — running them on the same machine
+/// under the same OS user means they intentionally see the same `projects.json`, sessions,
+/// memory and `config.toml`. (This replaced the earlier `<config_dir>/reinsman` root, which
+/// was also per-user and therefore already shared; the explicit home path just makes it
+/// predictable and identical across platforms.)
 pub fn global_root() -> PathBuf {
     dirs::home_dir().map_or_else(
         || std::env::temp_dir().join("reinsman"),

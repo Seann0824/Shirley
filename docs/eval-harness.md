@@ -76,7 +76,7 @@ harness2 的"被测对象"是 opencode/codex；**在 Reinsman 里，被测对象
 ## 4. 目录与入口
 
 Reinsman 目前是**单 bin、无 `lib.rs`**，模块在 `main.rs` 声明，`Mode` 枚举分派
-`Tui / Desktop / Server`（`--desktop` / `--server` / `REINSMAN_INTERFACE`）。因此 eval **不能做独立 `[[bin]]`**
+`Tui / Desktop`（`--desktop` / `REINSMAN_INTERFACE`）。因此 eval **不能做独立 `[[bin]]`**
 （无法 import `bootstrap` 等模块），必须作为**新增 `Mode::Eval` 分支**接入，复用 `bootstrap::AgentFactory`。
 
 ```

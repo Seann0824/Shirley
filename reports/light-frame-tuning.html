@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>亮色模式侧边栏 / 内容区配色修正</title>
+<style>
+  :root{
+    --canvas:#f7f7f6; --frame:#f0f0ef; --surface:#fdfdfc; --inset:#f1f1f0;
+    --ink:#171715; --muted:#676763; --line:rgb(23 23 21 / 9%); --accent:#dbe66a;
+    /* before */
+    --canvas-old:#f7f7f5; --frame-old:#ececee;
+    /* dark reference */
+    --d-canvas:#131312; --d-frame:#1c1c1e; --d-surface:#191918; --d-ink:#f1f1ed;
+    --d-muted:#aaa9a2; --d-line:rgb(241 241 237 / 10%); --d-accent:#cbd65c;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;padding:28px;font:13.5px/1.55 ui-sans-serif,-apple-system,"PingFang SC",sans-serif;
+       background:#e9e9e7;color:var(--ink)}
+  h1{font-size:19px;margin:0 0 6px}
+  h2{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:26px 0 10px}
+  p.lead{color:var(--muted);margin:0 0 4px;max-width:78ch}
+  .pair{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  .panel{border-radius:14px;overflow:hidden;box-shadow:0 6px 24px rgb(0 0 0 / 9%)}
+  .cap{padding:8px 12px;font-size:12px;letter-spacing:.04em;background:rgb(255 255 255 / 60%);
+       border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:12px}
+  .cap b{font-weight:600}
+  .cap span{color:var(--muted);font-variant-numeric:tabular-nums}
+  .mock{display:flex;height:230px}
+  .side{width:34%;padding:12px 10px;display:flex;flex-direction:column;gap:7px;font-size:11.5px}
+  .side .title{font-weight:600;font-size:11px;letter-spacing:.04em;opacity:.75;margin-bottom:2px}
+  .side .row{padding:5px 8px;border-radius:8px;display:flex;justify-content:space-between;gap:8px}
+  .side .row.on{background:rgb(23 23 21 / 7%)}
+  .side .row span:last-child{opacity:.5;font-size:10.5px}
+  .side .foot{margin-top:auto;font-size:10.5px;opacity:.6}
+  .main{flex:1;padding:16px 18px;display:flex;flex-direction:column;gap:10px}
+  .main .um{background:var(--inset);border-radius:10px;padding:8px 10px;font-size:12px;
+            align-self:flex-end;max-width:78%}
+  .main .am{font-size:12px;line-height:1.65}
+  .main .am b{font-weight:600}
+  .main .composer{margin-top:auto;border:1px solid var(--line);border-radius:10px;padding:8px 10px;
+                  font-size:11.5px;color:var(--muted)}
+  .tokens{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+  .tok{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:9px;
+       background:#fff;border:1px solid var(--line);font-size:11.5px;font-variant-numeric:tabular-nums}
+  .sw{width:22px;height:22px;border-radius:6px;border:1px solid rgb(23 23 21 / 12%)}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
+  table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:12px}
+  th,td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--line)}
+  th{font-weight:600;color:var(--muted);font-size:11px;letter-spacing:.03em}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px}
+  .note{color:var(--muted);font-size:12px;max-width:82ch;margin:10px 0 0}
+</style>
+</head>
+<body>
+
+<h1>亮色模式：侧边栏 / 内容区 之间的缝合线</h1>
+<p class="lead">暗色下两侧都是同一低亮度范围，色相差几乎看不出，所以显得搭；亮色下原来的 frame 是偏冷的灰（b* −0.98），canvas 是偏暖的米（b* +0.95），色相被反向拉开，于是内容区读起来"发黄"、侧边栏读起来"脏灰"。</p>
+
+<h2>Before / After（亮色）</h2>
+<div class="pair">
+  <div class="panel">
+    <div class="cap"><b>之前</b><span>#ececee ↔ #f7f7f5 · ΔE 4.26 · 色相相反</span></div>
+    <div class="mock">
+      <div class="side" style="background:var(--frame-old)">
+        <div class="title">SESSIONS</div>
+        <div class="row on"><span>rename to reinsman</span><span>now</span></div>
+        <div class="row"><span>light theme frame</span><span>2h</span></div>
+        <div class="row"><span>brand reveal</span><span>1d</span></div>
+        <div class="foot">Home · Library · Settings</div>
+      </div>
+      <div class="main" style="background:var(--canvas-old)">
+        <div class="um">右边这块是不是太黄了？</div>
+        <div class="am"><b>是。</b>因为侧边栏是冷灰，暖色内容区被衬出一层黄。</div>
+        <div class="composer">Message Reinsman…</div>
+      </div>
+    </div>
+  </div>
+  <div class="panel">
+    <div class="cap"><b>之后</b><span>#f0f0ef ↔ #f7f7f6 · ΔE 2.44 · 同色相</span></div>
+    <div class="mock">
+      <div class="side" style="background:var(--frame)">
+        <div class="title">SESSIONS</div>
+        <div class="row on"><span>rename to reinsman</span><span>now</span></div>
+        <div class="row"><span>light theme frame</span><span>2h</span></div>
+        <div class="row"><span>brand reveal</span><span>1d</span></div>
+        <div class="foot">Home · Library · Settings</div>
+      </div>
+      <div class="main" style="background:var(--canvas)">
+        <div class="um">右边这块是不是太黄了？</div>
+        <div class="am"><b>是。</b>同一条暖中性轴上只降 2.4 级明度，界线还在，但不刺。</div>
+        <div class="composer">Message Reinsman…</div>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="tokens">
+  <div class="tok"><span class="sw" style="background:var(--canvas-old)"></span>canvas 旧 #f7f7f5</div>
+  <div class="tok"><span class="sw" style="background:var(--canvas)"></span>canvas 新 #f7f7f6</div>
+  <div class="tok"><span class="sw" style="background:var(--frame-old)"></span>frame 旧 #ececee</div>
+  <div class="tok"><span class="sw" style="background:var(--frame)"></span>frame 新 #f0f0ef</div>
+</div>
+
+<h2>暗色（未改，作参照）</h2>
+<div class="pair">
+  <div class="panel">
+    <div class="cap"><b>暗色现在的样子</b><span>#1c1c1e ↔ #131312 · ΔE 4.95（亮度低，色差不可见）</span></div>
+    <div class="mock">
+      <div class="side" style="background:var(--d-frame);color:var(--d-ink)">
+        <div class="title">SESSIONS</div>
+        <div class="row on" style="background:rgb(241 241 237 / 9%)"><span>rename to reinsman</span><span>now</span></div>
+        <div class="row"><span>light theme frame</span><span>2h</span></div>
+        <div class="row"><span>brand reveal</span><span>1d</span></div>
+        <div class="foot">Home · Library · Settings</div>
+      </div>
+      <div class="main" style="background:var(--d-canvas);color:var(--d-ink)">
+        <div class="um" style="background:var(--d-surface)">暗色我觉得挺搭</div>
+        <div class="am">所以只改了亮色，暗色 token 一行没动。</div>
+        <div class="composer" style="border-color:var(--d-line);color:var(--d-muted)">Message Reinsman…</div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <table>
+      <tr><th>token</th><th>旧</th><th>新</th><th>L* / ΔE vs canvas</th></tr>
+      <tr><td><code>--color-canvas</code></td><td>#f7f7f5</td><td>#f7f7f6</td><td>b* +0.95 → +0.47</td></tr>
+      <tr><td><code>--color-frame</code></td><td>#ececee</td><td>#f0f0ef</td><td>L 97.2 → 94.8，ΔE 4.26 → 2.44</td></tr>
+      <tr><td><code>--color-inset</code></td><td>#f1f1ee</td><td>#f1f1f0</td><td>ΔE 2.09，同轴</td></tr>
+      <tr><td><code>--color-sidebar</code></td><td>#f1f1ee</td><td>#f1f1f0</td><td>ΔE 2.09，同轴</td></tr>
+      <tr><td><code>--color-shimmer</code></td><td>#e9e9e5</td><td>#eaeae9</td><td>ΔE 4.53，去掉黄味</td></tr>
+    </table>
+    <p class="note">五个 token 全部落在同一条暖中性轴（a* −0.17 / b* +0.47），只有明度不同 —— 分层靠明度，不靠色相。暗色侧未改动。</p>
+  </div>
+</div>
+
+<h2>数值依据</h2>
+<table>
+  <tr><th>对比</th><th>L* 起点 → 终点</th><th>a*</th><th>b*</th><th>ΔE</th></tr>
+  <tr><td>暗色 canvas → frame（参照）</td><td>5.9 → 10.3</td><td>−0.2 → +0.5</td><td>+0.6 → −1.4</td><td>4.95</td></tr>
+  <tr><td>亮色 canvas → frame（旧）</td><td>97.2 → 93.4</td><td>−0.3 → +0.4</td><td>+0.9 → −1.0</td><td>4.26</td></tr>
+  <tr><td>亮色 canvas → frame（新）</td><td>97.2 → 94.8</td><td>−0.17 → −0.17</td><td>+0.47 → +0.47</td><td>2.44</td></tr>
+</table>
+<p class="note">ΔE 用 CIE76 在 D65 / sRGB 下算的。暗色 ΔE 更大反而柔和，是因为亮度低到色相差感知不到；亮色同一量级就会扎眼，所以这次除了拉回同色相，也把 ΔE 从 4.26 收到 2.44。</p>
+
+</body>
+</html>

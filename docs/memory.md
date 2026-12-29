@@ -1,6 +1,6 @@
 **Reinsman technical design · Memory system**
 
-> Optional cross-device personal-memory sync and legacy-entry review are implemented; see [memory-sync.md](./memory-sync.md). Project memory stays on the execution host. The original local-only privacy assumptions below no longer apply when sharing is enabled.
+> Memory is local to this machine: personal memory is shared across this machine's projects, project memory stays with the project.
 
 
 This document lands a plan for "remembering the user across sessions". It is the **cross-session
@@ -573,7 +573,7 @@ crates/reinsman/src/memory/
    runtime may be shut down first). A more precise determination (idle timeout / explicit end /
    flush before exit) is left for later. The trigger is best-effort: it is silently skipped when
    there is no memory, no messages, or not in a tokio runtime (unit tests).
-5. **Privacy**: chapter 3 suggests PII redaction before storing; automatic PII redaction is not implemented. Optional cloud sync sends explicitly personal entries; legacy entries require review first (see `memory-sync.md`).
+5. **Privacy**: chapter 3 suggests PII redaction before storing; automatic PII redaction is not implemented.
 6. **Injection loses the prefix cache**: the same cost as `todo.md` -- when `core.md` changes, the
    prefix after it is invalidated, minimized by "put it at the end + stable content".
 7. **Limited coverage of environment probing** (paper 2609.11060): V1's "environment" is only the

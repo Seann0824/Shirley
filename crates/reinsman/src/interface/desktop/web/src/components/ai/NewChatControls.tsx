@@ -57,7 +57,7 @@ export function NewChatControls({
   }, [open]);
 
   return (
-    <div className="new-chat-controls mt-3 flex max-w-full flex-wrap items-center justify-center gap-2 px-3 pb-3">
+    <div className="new-chat-controls mt-3 flex max-w-full flex-wrap items-center justify-center gap-2 px-6 pb-3">
       {/* Chat / Work segmented toggle */}
       <div
         className="flex items-center gap-0.5 rounded-control bg-inset p-0.5"
@@ -71,7 +71,7 @@ export function NewChatControls({
             role="tab"
             aria-selected={mode === m}
             className={cn(
-              "flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-caption font-medium transition-colors",
+              "flex items-center gap-1.5 rounded-micro px-2 py-1 text-caption font-medium transition-colors",
               mode === m ? "bg-canvas text-ink shadow-sm" : "text-muted hover:text-ink",
             )}
             onClick={() => onSelectMode(m)}
@@ -89,7 +89,7 @@ export function NewChatControls({
             type="button"
             aria-haspopup="menu"
             aria-expanded={open}
-            className="flex max-w-[220px] items-center gap-1.5 rounded-control border border-line bg-surface px-2.5 py-1.5 text-caption text-ink transition-colors hover:bg-quiet"
+            className="flex max-w-[220px] items-center gap-1.5 rounded-control border border-line bg-surface px-field py-1.5 text-caption text-ink transition-colors hover:bg-quiet"
             onClick={() => setOpen((prev) => !prev)}
           >
             <FolderKanban className="size-3.5 shrink-0 text-muted" />
@@ -115,7 +115,7 @@ export function NewChatControls({
                   key={entry.id}
                   type="button"
                   role="menuitem"
-                  className="flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-body-sm text-ink transition-colors hover:bg-quiet"
+                  className="flex w-full items-center gap-2 rounded-control px-row-x py-row-y text-left text-body-sm text-ink transition-colors hover:bg-quiet"
                   onClick={() => {
                     setOpen(false);
                     if (entry.id !== activeProject) onSelectProject(entry.id);
@@ -130,7 +130,7 @@ export function NewChatControls({
               <button
                 type="button"
                 role="menuitem"
-                className="flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-body-sm text-ink transition-colors hover:bg-quiet"
+                className="flex w-full items-center gap-2 rounded-control px-row-x py-row-y text-left text-body-sm text-ink transition-colors hover:bg-quiet"
                 onClick={() => {
                   setOpen(false);
                   onAddProject();

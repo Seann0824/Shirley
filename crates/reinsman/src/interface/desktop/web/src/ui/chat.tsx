@@ -76,7 +76,7 @@ export function Marker({ className, ...props }: HTMLAttributes<HTMLDivElement>) 
       data-slot="message-marker"
       role="status"
       className={cn(
-        "flex min-w-0 items-start gap-3 rounded-control border border-line bg-canvas px-3 py-2.5 text-body-sm text-ink",
+        "flex min-w-0 items-start gap-3 rounded-control border border-line bg-canvas px-3 py-2 text-body-sm text-ink",
         className,
       )}
       {...props}
@@ -179,7 +179,7 @@ export function Attachment({ className, ...props }: HTMLAttributes<HTMLDivElemen
     <div
       data-slot="attachment"
       className={cn(
-        "flex min-w-48 max-w-72 shrink-0 items-center gap-3 rounded-control border border-line bg-canvas p-2.5 text-ink",
+        "flex min-w-48 max-w-72 shrink-0 items-center gap-3 rounded-control border border-line bg-canvas p-2 text-ink",
         className,
       )}
       {...props}

@@ -18,7 +18,6 @@ pub(crate) mod format;
 pub(crate) mod index;
 pub(crate) mod provider;
 pub(crate) mod store;
-pub(crate) mod sync;
 mod vector;
 
 // Re-export only the types actually consumed **outside** the module (keep the facade small):

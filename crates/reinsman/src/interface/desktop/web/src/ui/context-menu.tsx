@@ -55,7 +55,7 @@ export function ContextMenuItem({
       role="menuitem"
       disabled={disabled}
       className={cn(
-        "flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-body-sm transition-colors disabled:pointer-events-none disabled:opacity-45",
+        "flex w-full items-center gap-2 rounded-control px-row-x py-row-y text-left text-body-sm transition-colors disabled:pointer-events-none disabled:opacity-45",
         tone === "danger" ? "text-danger-ink hover:bg-danger-soft" : "text-ink hover:bg-quiet",
       )}
       onClick={(event) => {

@@ -66,7 +66,7 @@ export function SkillSlashPopover({
               <button
                 type="button"
                 onClick={onRetry}
-                className="flex w-fit items-center gap-1 rounded bg-quiet px-2 py-1 text-label text-ink hover:bg-overlay"
+                className="flex w-fit items-center gap-1 rounded-micro bg-quiet px-2 py-1 text-label text-ink hover:bg-overlay"
               >
                 Click to retry
               </button>
@@ -90,7 +90,7 @@ export function SkillSlashPopover({
                   onClick={() => onSelect(item)}
                   title={item.description}
                   className={cn(
-                    "flex w-full min-w-0 items-center gap-2 px-3 py-1.5 text-left text-body-sm transition-colors",
+                    "flex w-full min-w-0 items-center gap-2 px-row-x py-row-y text-left text-body-sm transition-colors",
                     isSelected ? "bg-selected text-ink" : "text-ink hover:bg-quiet",
                   )}
                 >

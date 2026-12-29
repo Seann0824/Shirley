@@ -17,13 +17,13 @@ export function AiConversationSkeleton({ className }: { className?: string }) {
   const lineWidths = ["78%", "92%", "60%", "84%"];
   return (
     <div
-      className={cn("flex flex-col gap-6 px-3 py-6", className)}
+      className={cn("flex flex-col gap-6 px-6 py-6", className)}
       aria-busy="true"
       aria-label="Loading message history"
     >
       {/* User message (right-aligned bubble) */}
       <div className="flex justify-end">
-        <div className="h-9 w-2/5 animate-pulse-soft rounded-2xl bg-shimmer" />
+        <div className="h-9 w-2/5 animate-pulse-soft rounded-card bg-shimmer" />
       </div>
       {/* Assistant reply (left-aligned: multi-line text) */}
       {[0, 1].map((row) => (

@@ -387,7 +387,7 @@ function FlightMapView({ spec, expanded, onExpand, onClose }: {
 
   if (failedSpec === spec) {
     return (
-      <div className="my-2 rounded-lg border border-line bg-sidebar px-3 py-2 text-body-sm text-muted" role="status">
+      <div className="my-2 rounded-card border border-line bg-sidebar px-3 py-2 text-body-sm text-muted" role="status">
         Flight map failed to render; the rest of the chat remains viewable.
         {onClose && <Button variant="ghost" size="sm" onClick={onClose}>Close</Button>}
       </div>
@@ -473,13 +473,13 @@ export function FlightMap({ code, isIncomplete }: CustomRendererProps) {
   if (!spec) {
     if (isIncomplete) {
       return (
-        <div className="my-2 rounded-lg border border-line bg-sidebar px-3 py-2 text-body-sm text-muted">
+        <div className="my-2 rounded-card border border-line bg-sidebar px-3 py-2 text-body-sm text-muted">
           Generating flight map...
         </div>
       );
     }
     return (
-      <div className="my-2 rounded-lg border border-line bg-sidebar px-3 py-2 text-body-sm text-muted">
+      <div className="my-2 rounded-card border border-line bg-sidebar px-3 py-2 text-body-sm text-muted">
         Flight map data could not be parsed: check the place coordinates and the airport codes or names referenced by path/routes.
       </div>
     );
@@ -487,11 +487,11 @@ export function FlightMap({ code, isIncomplete }: CustomRendererProps) {
 
   return (
     <>
-      <figure className="my-3 overflow-hidden rounded-xl border border-line bg-surface">
+      <figure className="my-3 overflow-hidden rounded-card border border-line bg-surface">
         <FlightMapView spec={spec} onExpand={() => setExpanded(true)} />
       </figure>
       {expanded && createPortal(
-        <dialog ref={dialogRef} aria-label={`${spec.title ?? "Flight map"} overlay`} className="fixed inset-0 m-auto h-[calc(100dvh-2rem)] max-h-none w-[calc(100vw-2rem)] max-w-none overflow-hidden rounded-xl border border-line bg-surface p-0 text-ink shadow-xl backdrop:bg-black/50" onCancel={() => setExpanded(false)} onClick={(event) => { if (event.target === event.currentTarget) setExpanded(false); }}>
+        <dialog ref={dialogRef} aria-label={`${spec.title ?? "Flight map"} overlay`} className="fixed inset-0 m-auto h-[calc(100dvh-2rem)] max-h-none w-[calc(100vw-2rem)] max-w-none overflow-hidden rounded-sheet border border-line bg-surface p-0 text-ink shadow-xl backdrop:bg-black/50" onCancel={() => setExpanded(false)} onClick={(event) => { if (event.target === event.currentTarget) setExpanded(false); }}>
           <FlightMapView spec={spec} expanded onClose={() => setExpanded(false)} />
         </dialog>,
         document.body,

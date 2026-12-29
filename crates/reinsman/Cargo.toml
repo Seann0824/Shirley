@@ -43,16 +43,11 @@ pulldown-cmark = { version = "0.13.0", default-features = false, features = ["ht
 arboard = { version = "3.6.1", default-features = false }
 tauri = { version = "2", optional = true, features = ["unstable"] }
 tauri-plugin-dialog = { version = "2.7.1", optional = true }
-# Cloud web server (axum HTTP + WebSocket). Off by default; only pulled in by the `server` feature.
-axum = { version = "0.8", optional = true, features = ["ws"] }
-tower-http = { version = "0.6", optional = true, features = ["fs", "trace"] }
 
 [features]
 default = []
 # Desktop interface (Tauri 2 shell). Off by default, to avoid forcing a TUI-only build to pull in webview deps.
 desktop = ["dep:tauri", "dep:tauri-plugin-dialog"]
-# Cloud web interface (HTTP command API + WebSocket event push + static frontend hosting).
-server = ["dep:axum", "dep:tower-http"]
 
 [build-dependencies]
 tauri-build = { version = "2", default-features = false }

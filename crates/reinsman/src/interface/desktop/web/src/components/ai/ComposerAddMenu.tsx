@@ -16,7 +16,7 @@ export type ComposerTaskEntry = {
  *
  * Everything that used to be a separate button (attach a picture, reference a workspace file,
  * open the task list) now hangs off one `+`. The bar stays quiet — one affordance on the
- * left, `model · dictation · send` on the right — instead of a row of icons whose meaning has
+ * left, `model · send` on the right — instead of a row of icons whose meaning has
  * to be learned one by one. The layout follows the composer people already know; the styling
  * is this project's own.
  */
@@ -66,7 +66,7 @@ export function ComposerAddMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         title="Add"
-        className={cn("rounded-full text-muted hover:text-ink", open && "bg-quiet text-ink")}
+        className={cn("rounded-control text-muted hover:text-ink", open && "bg-quiet text-ink")}
         onClick={() => setOpen((prev) => !prev)}
       >
         <Plus />
@@ -124,7 +124,7 @@ function MenuItem({
       type="button"
       role="menuitem"
       className={cn(
-        "flex w-full items-center gap-2.5 rounded-control px-3 py-2 text-left text-body-sm text-ink transition-colors hover:bg-quiet",
+        "flex w-full items-center gap-2.5 rounded-control px-row-x py-row-y text-left text-body-sm text-ink transition-colors hover:bg-quiet",
         active && "bg-selected",
       )}
       onClick={onClick}

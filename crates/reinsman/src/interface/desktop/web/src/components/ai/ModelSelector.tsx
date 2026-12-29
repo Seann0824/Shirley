@@ -128,7 +128,7 @@ export function ModelSelector({
                     role="option"
                     aria-selected={active}
                     className={cn(
-                      "flex w-full items-center justify-between gap-2 rounded-control px-3 py-2 text-left text-body-sm text-ink transition-colors",
+                      "flex w-full items-center justify-between gap-2 rounded-control px-row-x py-row-y text-left text-body-sm text-ink transition-colors",
                       "hover:bg-quiet",
                       active && "bg-selected",
                     )}
@@ -149,7 +149,7 @@ export function ModelSelector({
                   </div>
                 );
               })}
-            <button type="button" className="mt-1 flex w-full items-center gap-2 border-t border-line px-3 py-2 text-body-sm text-muted hover:bg-selected hover:text-ink" onClick={() => { setOpen(false); window.dispatchEvent(new Event("open-model-providers")); }}><Settings2 className="size-4" />Manage model providers</button>
+            <button type="button" className="mt-1 flex w-full items-center gap-2 border-t border-line px-row-x py-row-y text-body-sm text-muted hover:bg-selected hover:text-ink" onClick={() => { setOpen(false); window.dispatchEvent(new Event("open-model-providers")); }}><Settings2 className="size-4" />Manage model providers</button>
           </div>
         </ScrollArea>
       )}

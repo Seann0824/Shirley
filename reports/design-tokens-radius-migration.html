@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>圆角统一：方案 B 落地报告</title>
+<style>
+  :root {
+    --canvas: #f7f7f5; --surface: #fdfdfc; --sidebar: #f1f1ee; --frame: #ececee;
+    --ink: #171715; --ink-soft: rgb(23 23 21 / 62%); --ink-faint: rgb(23 23 21 / 42%);
+    --line: rgb(23 23 21 / 9%); --line-strong: rgb(23 23 21 / 16%);
+    --quiet: rgb(23 23 21 / 4%); --accent: #dbe66a;
+    --radius-micro: 4px; --radius-control: 8px; --radius-card: 12px;
+    --radius-sheet: 16px; --radius-field: 16px;
+    --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", sans-serif;
+    --font-util: "SFMono-Regular", "Roboto Mono", monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --canvas: #131312; --surface: #191918; --sidebar: #20201e; --frame: #1c1c1e;
+      --ink: #f1f1ed; --ink-soft: rgb(241 241 237 / 66%); --ink-faint: rgb(241 241 237 / 42%);
+      --line: rgb(241 241 237 / 10%); --line-strong: rgb(241 241 237 / 18%);
+      --quiet: rgb(241 241 237 / 5%); --accent: #dbe66a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--canvas); color: var(--ink);
+    font-family: var(--font-sans); font-size: 14px; line-height: 1.65; -webkit-font-smoothing: antialiased; }
+  .page { max-width: 900px; margin: 0 auto; padding: 56px 32px 96px; }
+  h1 { font-size: 30px; line-height: 1.25; letter-spacing: -0.02em; margin: 0 0 10px; }
+  h2 { font-size: 18px; letter-spacing: -0.01em; margin: 56px 0 14px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+  h3 { font-size: 14px; margin: 28px 0 10px; color: var(--ink); }
+  p { margin: 0 0 12px; color: var(--ink-soft); }
+  .lede { font-size: 15px; color: var(--ink-soft); margin-bottom: 4px; }
+  .kicker { font-family: var(--font-util); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-faint); margin-bottom: 14px; }
+  code, .mono { font-family: var(--font-util); font-size: 12px; }
+  code { background: var(--quiet); padding: 1px 5px; border-radius: 4px; }
+  em { font-style: normal; color: var(--ink-faint); }
+  .cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 22px 0 6px; }
+  .stat { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 14px 16px; }
+  .stat b { display: block; font-size: 24px; line-height: 1.2; letter-spacing: -0.02em; }
+  .stat span { font-size: 11.5px; color: var(--ink-faint); }
+  .swatches { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; margin: 18px 0 8px; }
+  .sw-box { height: 62px; background: var(--surface); border: 1px solid var(--line-strong);
+    background-image: linear-gradient(135deg, var(--surface) 55%, var(--quiet) 55%); }
+  .sw-meta { margin-top: 7px; display: flex; flex-direction: column; gap: 1px; }
+  .sw-meta code { background: none; padding: 0; font-size: 11.5px; }
+  .sw-meta span { font-size: 11px; color: var(--ink-faint); }
+  .sw-meta em { font-size: 11px; }
+  table { width: 100%; border-collapse: collapse; margin: 16px 0 6px; font-size: 13px; }
+  th { text-align: left; font-weight: 500; font-size: 11.5px; color: var(--ink-faint);
+    padding: 0 10px 7px; border-bottom: 1px solid var(--line-strong); }
+  td { padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; color: var(--ink-soft); }
+  td.code, td.mono { font-family: var(--font-util); font-size: 12px; color: var(--ink); }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.old { color: var(--ink-faint); }
+  td.new { color: var(--ink); font-weight: 500; }
+  .demo { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 16px 0 6px; }
+  .demo-pane { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 16px; }
+  .demo-label { font-size: 11px; font-family: var(--font-util); letter-spacing: .06em; text-transform: uppercase;
+    color: var(--ink-faint); margin-bottom: 12px; }
+  .composer { background: var(--surface); border: 1px solid var(--line-strong); padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+  .composer.before { border-radius: 24px; }
+  .composer.after { border-radius: var(--radius-field); }
+  .composer .ph { color: var(--ink-faint); font-size: 12.5px; padding: 2px 4px; }
+  .composer .row { display: flex; align-items: center; gap: 6px; }
+  .composer .row .grow { flex: 1; }
+  .btn-sq { width: 32px; height: 32px; display: grid; place-items: center; background: var(--quiet);
+    border: 1px solid var(--line); font-size: 12px; color: var(--ink-soft); }
+  .btn-send { width: 32px; height: 32px; display: grid; place-items: center; background: var(--ink); color: var(--canvas); font-size: 12px; }
+  .btn-send.before { border-radius: 9999px; }
+  .btn-send.after { border-radius: var(--radius-control); }
+  .pill { font-size: 11px; padding: 2px 8px; background: var(--quiet); color: var(--ink-soft); }
+  .pill.before { border-radius: 9999px; }
+  .pill.after { border-radius: var(--radius-control); }
+  .note { background: var(--surface); border: 1px solid var(--line); border-left: 2px solid var(--accent);
+    border-radius: var(--radius-control); padding: 13px 16px; margin: 16px 0; font-size: 13px; color: var(--ink-soft); }
+  .note b { color: var(--ink); font-weight: 500; }
+  pre { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-card);
+    padding: 14px 16px; overflow-x: auto; margin: 14px 0; font-family: var(--font-util); font-size: 12px; line-height: 1.7; color: var(--ink-soft); }
+  pre b { color: var(--ink); font-weight: 500; }
+  ul { margin: 6px 0 12px; padding-left: 20px; color: var(--ink-soft); }
+  li { margin-bottom: 5px; }
+  .rules { display: grid; grid-template-columns: 34px 1fr; gap: 0 14px; margin: 14px 0; }
+  .rules dt { font-family: var(--font-util); font-size: 12px; color: var(--ink-faint); padding: 8px 0; border-top: 1px solid var(--line); }
+  .rules dd { margin: 0; padding: 8px 0; border-top: 1px solid var(--line); color: var(--ink-soft); }
+  .next li { color: var(--ink-soft); }
+  .next b { color: var(--ink); font-weight: 500; }
+  footer { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--line);
+    font-size: 11.5px; color: var(--ink-faint); font-family: var(--font-util); }
+  @media (max-width: 720px) {
+    .cards, .swatches { grid-template-columns: repeat(2, 1fr); }
+    .demo { grid-template-columns: 1fr; }
+    .page { padding: 36px 18px 64px; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="kicker">design tokens · radius family · closed</div>
+  <h1>圆角：一套刻度，六个语义名</h1>
+  <p class="lede">方案 B 已落地——5 档数值刻度（4 / 8 / 12 / 16 / 24）+ 语义别名两层，输入壳从 24px 压回 16px，发送按钮不再是圆形，Tailwind 自带的 8 档被 <code>--radius-*: initial</code> 关掉。全仓 133 处圆角用法现在只有两个身份：别名，或形状。</p>
+
+  <div class="cards">
+    <div class="stat"><b>5</b><span>刻度档位</span></div>
+    <div class="stat"><b>6</b><span>语义别名</span></div>
+    <div class="stat"><b>133</b><span>类名用法，0 个裸值</span></div>
+    <div class="stat"><b>15</b><span>迁移文件</span></div>
+  </div>
+
+  <h2>1 · 你点的三个地方</h2>
+  <div class="demo">
+    <div class="demo-pane">
+      <div class="demo-label">before</div>
+      <div class="composer before">
+        <div class="ph">问点什么…</div>
+        <div class="row">
+          <span class="btn-sq" style="border-radius:8px">+</span>
+          <span class="grow"></span>
+          <span class="pill before">模型</span>
+          <span class="btn-send before">↑</span>
+        </div>
+      </div>
+      <p style="margin:12px 0 0;font-size:12.5px">输入壳 24px，发送按钮是正圆，两者并排各说各话；设置按钮 8px —— 三个控件三种语言。</p>
+    </div>
+    <div class="demo-pane">
+      <div class="demo-label">after</div>
+      <div class="composer after">
+        <div class="ph">问点什么…</div>
+        <div class="row">
+          <span class="btn-sq" style="border-radius:8px">+</span>
+          <span class="grow"></span>
+          <span class="pill after">模型</span>
+          <span class="btn-send after">↑</span>
+        </div>
+      </div>
+      <p style="margin:12px 0 0;font-size:12.5px">输入壳 16px（<code>field</code>），发送按钮 8px（<code>control</code>，Button 基类给的），设置按钮本来就是 8px —— 同尺寸同圆角。</p>
+    </div>
+  </div>
+  <div class="note"><b>关于「设置按钮是方形」：</b>它其实一直是 <code>rounded-control</code>（32px 方按钮 + 8px 圆角），并没有漏。真正缺的是「发送按钮是圆、设置按钮不是」这条对比 —— 圆的那个被统一回 8px 后，三者读数一致了。</div>
+
+  <h2>2 · 刻度与别名</h2>
+  <p>只有刻度层能写 px，组件只能叫别名。24px 保留在刻度里但没有别名 —— 想用它必须先改文档。</p>
+  <div class="swatches">
+<div class="sw">
+      <div class="sw-box" style="border-radius:4pxpx"></div>
+      <div class="sw-meta"><code>scale-1</code><span>micro</span><em>7</em></div>
+    </div>
+<div class="sw">
+      <div class="sw-box" style="border-radius:8pxpx"></div>
+      <div class="sw-meta"><code>scale-2</code><span>control</span><em>76</em></div>
+    </div>
+<div class="sw">
+      <div class="sw-box" style="border-radius:12pxpx"></div>
+      <div class="sw-meta"><code>scale-3</code><span>card</span><em>24</em></div>
+    </div>
+<div class="sw">
+      <div class="sw-box" style="border-radius:16pxpx"></div>
+      <div class="sw-meta"><code>scale-4</code><span>sheet</span><em>3</em></div>
+    </div>
+<div class="sw">
+      <div class="sw-box" style="border-radius:24pxpx"></div>
+      <div class="sw-meta"><code>scale-5</code><span>— (reserved)</span><em>0</em></div>
+    </div>
+<div class="sw">
+      <div class="sw-box" style="border-radius:9999px"></div>
+      <div class="sw-meta"><code>— (shape)</code><span>full</span><em>19</em></div>
+    </div>
+  </div>
+  <table>
+    <thead><tr><th style="width:190px">别名</th><th style="width:130px">指向</th><th>意图</th><th class="num" style="width:60px">用量</th></tr></thead>
+    <tbody>
+<tr><td><code>--radius-micro</code></td><td class='mono'>scale-1 · 4px</td><td>控件内部：tag、chip、分段 tab 内块、缩略图、inline code</td><td class='num'>7</td></tr>
+<tr><td><code>--radius-control</code></td><td class='mono'>scale-2 · 8px</td><td>所有按钮 / 输入行 / 列表行 / 侧栏导航按钮 / 菜单项</td><td class='num'>76</td></tr>
+<tr><td><code>--radius-card</code></td><td class='mono'>scale-3 · 12px</td><td>卡片、面板、行内状态块、用户消息气泡</td><td class='num'>24</td></tr>
+<tr><td><code>--radius-overlay</code></td><td class='mono'>scale-3 · 12px</td><td>浮层表面（minimap）</td><td class='num'>1</td></tr>
+<tr><td><code>--radius-sheet</code></td><td class='mono'>scale-4 · 16px</td><td>最大表面：对话框、sheet</td><td class='num'>3</td></tr>
+<tr><td><code>--radius-field</code></td><td class='mono'>scale-4 · 16px</td><td>聊天输入壳（FIELD_SHELL）</td><td class='num'>1</td></tr>
+    </tbody>
+  </table>
+  <p style="font-size:12.5px">形状不是刻度：<code>rounded-full</code>（19 处，圆点 / 开关 / 药丸 / 滚动条）和 <code>rounded-none</code>（3 处重置）是 Tailwind 静态工具类，跨过 <code>--radius-*: initial</code> 存活。</p>
+
+  <h2>3 · 为什么必须关掉 Tailwind 默认档</h2>
+  <p>只加语义 token 是不够的：Tailwind v4 自带 8 档（xs 2 / sm 4 / md 6 / lg 8 / xl 12 / 2xl 16 / 3xl 24 / 4xl 32，裸 <code>rounded</code> = 4px），无论我们声明什么它都会生成类名。审计时仓库里同时跑着三套：别名 94 处、Tailwind 档位 13 处、任意值 6 处，外加两处裸 CSS。</p>
+<pre>/* src/styles/tokens.css */
+--radius-*: initial;      /* 一行砍掉 Tailwind 整个圆角命名空间 */
+
+--radius-scale-1: 4px;    --radius-micro:   var(--radius-scale-1);
+--radius-scale-2: 8px;    --radius-control: var(--radius-scale-2);
+--radius-scale-3: 12px;   --radius-card:    var(--radius-scale-3);
+                          --radius-overlay: var(--radius-scale-3);
+--radius-scale-4: 16px;   --radius-sheet:   var(--radius-scale-4);
+                          --radius-field:   var(--radius-scale-4);
+--radius-scale-5: 24px;   /* 保留档，无别名 */</pre>
+  <p>构建产物已核验：<code>dist/assets/index-*.css</code> 里有 <code>.rounded-control</code> / <code>.rounded-field</code> / …，<b>没有</b> <code>.rounded-lg</code> / <code>.rounded-xl</code> / <code>.rounded-2xl</code> / <code>.rounded-md</code> / <code>.rounded-3xl</code>。</p>
+
+  <h2>4 · 迁移了什么</h2>
+  <table>
+    <thead><tr><th style="width:210px">原来是</th><th style="width:180px">现在是</th><th style="width:230px">位置</th><th>原因</th></tr></thead>
+    <tbody>
+<tr><td class='mono old'>rounded-[1.5rem] · 24px</td><td class='mono new'>rounded-field · 16px</td><td>ui/field.ts FIELD_SHELL</td><td>输入壳，也是「压回 16px」的来源</td></tr>
+<tr><td class='mono old'>rounded-full ×2</td><td class='mono new'>rounded-control · 8px</td><td>AiChatComposer 发送 / 停止</td><td>去掉 Button 上的圆形覆盖，回到基类</td></tr>
+<tr><td class='mono old'>rounded-[6px] ×2</td><td class='mono new'>rounded-micro · 4px</td><td>App.tsx send-via tabs · NewChatControls 分段</td><td>8px 轨道内的内块，同心</td></tr>
+<tr><td class='mono old'>rounded-[4px] · rounded-[3px] ×3</td><td class='mono new'>rounded-micro</td><td>Sidebar tag · FileChips ×2</td><td>同一个值，三种写法</td></tr>
+<tr><td class='mono old'>裸 rounded ×2</td><td class='mono new'>rounded-micro</td><td>SkillSlashPopover · FileMentionPopover</td><td>裸 rounded = 4px，名字不同值相同</td></tr>
+<tr><td class='mono old'>rounded-md · 6px ×2</td><td class='mono new'>rounded-control · 8px</td><td>AiConversationTranscript · MessageCopyButton</td><td>6px 不在刻度里</td></tr>
+<tr><td class='mono old'>rounded-lg · 8px ×5</td><td class='mono new'>rounded-card · 12px</td><td>FlightMap ×3 状态框 · FlightMapRenderer ×2</td><td>FlightMap 自成一套</td></tr>
+<tr><td class='mono old'>rounded-xl ×2</td><td class='mono new'>rounded-card · rounded-sheet</td><td>FlightMap figure / 展开对话框</td><td>一个值两处，语义不同</td></tr>
+<tr><td class='mono old'>rounded-2xl · 16px</td><td class='mono new'>rounded-card · 12px</td><td>AiConversationSkeleton 用户气泡</td><td>骨架与真实气泡对齐</td></tr>
+<tr><td class='mono old'>border-radius: 0.3rem</td><td class='mono new'>var(--radius-micro)</td><td>styles/index.css inline-code</td><td>裸 CSS，4.8px 改成 4px</td></tr>
+<tr><td class='mono old'>--radius-hero / --radius-profile</td><td class='mono new'>删除</td><td>tokens.css</td><td>0 次使用的死 token</td></tr>
+    </tbody>
+  </table>
+
+  <h2>5 · 规则（组件要守的）</h2>
+  <dl class="rules">
+    <dt>R1</dt><dd>只能写别名或 <code>full</code> / <code>none</code>。不写任意值 <code>rounded-[7px]</code>、不写 Tailwind 档位、不写裸 <code>rounded</code>。</dd>
+    <dt>R2</dt><dd>数值刻度只在 <code>tokens.css</code> 里用；组件里出现 <code>rounded-scale-3</code> 也算违规。</dd>
+    <dt>R3</dt><dd>手写 CSS 走 <code>var(--radius-&lt;alias&gt;)</code>，只有 <code>0</code> / <code>inherit</code> / full 形状（<code>9999px</code>）例外。</dd>
+    <dt>R4</dt><dd>同心嵌套：内层圆角 = 外层圆角 − 内边距。16px 壳里的控件是 8px，8px 轨道里的内块是 4px。</dd>
+    <dt>R5</dt><dd>同尺寸同圆角：32px 的图标按钮不管发送还是设置，都是 <code>rounded-control</code>。</dd>
+  </dl>
+
+  <h2>6 · 防漂移</h2>
+  <p>新增零依赖脚本 <code>web/scripts/check-design-tokens.mjs</code>，挂到 <code>npm run lint:tokens</code>：剥掉注释后扫 <code>src/</code> 的 .ts/.tsx/.css，逐条查 R1–R3 加上 <code>--radius-*: initial</code> 是否存在，违规按 <code>file:line</code> 报错退出非零。当前全绿：</p>
+<pre>radius scale:  scale-1 scale-2 scale-3 scale-4 scale-5
+radius alias:  micro control card overlay sheet field
+usages:        control 76 · card 24 · full 19 · micro 7 · none 3 · sheet 3 · overlay 1 · field 1
+css literal:   9999px 1 · var(--radius-micro) 1
+
+✓ radius tokens clean</pre>
+  <p style="font-size:12.5px">还没接进 CI（Rust 的 <code>cargo build/test/clippy</code> 那套不跑前端工具链）。现阶段它是一条「动圆角前先跑一下」的命令。</p>
+
+  <h2>7 · 交付物</h2>
+  <ul>
+    <li><code>docs/design-tokens.md</code> —— 规范正文：决策、刻度表、别名表与用量、规则、迁移表、gate、下一批家族。</li>
+    <li><code>web/src/styles/tokens.css</code> —— <code>--radius-*: initial</code> + 5 档刻度 + 6 个别名；删掉 <code>hero</code> / <code>profile</code> 两个死 token。</li>
+    <li><code>web/scripts/check-design-tokens.mjs</code> + <code>npm run lint:tokens</code> —— 防漂移门禁。</li>
+    <li>15 个文件的圆角迁移；<code>tsc --noEmit</code> 与 <code>npm run build</code> 均通过。</li>
+  </ul>
+
+  <h2>8 · 下一个家族</h2>
+  <p>同一套方法，一个家族一个家族过；这一轮不碰其他家族。</p>
+  <ul class="next">
+    <li><b>Color</b> —— 30+ token 加一层 shadcn 别名，另有约 15 处硬编码色值；要决定 shadcn 别名层留不留。</li>
+    <li><b>Typography</b> —— 11 档字号 / 6 tracking / 3 leading / 3 字体族；漂移是 <code>text-[0.875rem]</code> 这类任意值。</li>
+    <li><b>Spacing</b> —— 只有 Tailwind 默认梯度，没有项目 token；<code>pl-[88px]</code>、<code>max-w-[92%]</code> 各 3 处。</li>
+    <li><b>Shadow</b> —— 已有 6 个 token，缺「高度即意图」的梳理。</li>
+    <li><b>Motion</b> —— 5 个 duration / 3 个 ease，但 <code>duration-150</code> 未 token 化出现 13 次，且藏在 <code>FIELD_SHELL</code>、<code>button.tsx</code> 这类共享类里。</li>
+  </ul>
+
+  <footer>reinsman · desktop web · design tokens / radius · 详见 docs/design-tokens.md</footer>
+</div>
+</body>
+</html>
