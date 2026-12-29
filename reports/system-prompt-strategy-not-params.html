@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Shirley system.md 去参数约束 — 策略归 prompt、参数归 schema</title>
+<title>Reinsman system.md 去参数约束 — 策略归 prompt、参数归 schema</title>
 <style>
   :root {
     --bg: #faf9f6; --ink: #1d1c1a; --muted: #6b665e; --line: #e2ded4;
@@ -69,7 +69,7 @@
 <main>
 <header>
   <h1>system.md 只写策略，参数交给 tools schema</h1>
-  <div class="sub">Shirley · crates/shirley/prompts/system.md + subagent_guide.md + prompt.rs 守卫测试 · 2026-12-29</div>
+  <div class="sub">Reinsman · crates/reinsman/prompts/system.md + subagent_guide.md + prompt.rs 守卫测试 · 2026-12-29</div>
 </header>
 
 <h2>结论</h2>
@@ -92,15 +92,15 @@
 <table>
   <thead><tr><th>文件</th><th>改动</th></tr></thead>
   <tbody>
-    <tr><td><code>crates/shirley/prompts/system.md</code></td><td>3 处改写成纯策略句：read 截断续读不再点名 <code>start_line</code>；grep 段只保留「代替 bash grep/rg + 尊重 .gitignore」和「能只给文件位置」「忽略/隐藏文件默认在范围外」的策略；media 段改成「`media` shows what the library holds and reads one entry back」</td></tr>
-    <tr><td><code>crates/shirley/prompts/subagent_guide.md</code></td><td>删掉 <code>Usage:</code> 五点参数约束，保留「dispatch 会阻塞直到返回、可一轮并行多个、子 agent 不能再派」「写任务要写成完整独立的 brief」；「用/不用 subagent」的条件清单原样保留</td></tr>
-    <tr><td><code>crates/shirley/src/prompt.rs</code></td><td>新增守卫测试 <code>render_has_no_tool_parameter_constraints</code>：断言渲染后的 system prompt 不含 <code>start_line</code> / <code>line_count</code> / <code>files_only</code> / <code>include_ignored</code> / <code>include_hidden</code> / <code>fixed_strings</code> / <code>case_insensitive</code> / <code>max_results</code> / <code>action=</code></td></tr>
+    <tr><td><code>crates/reinsman/prompts/system.md</code></td><td>3 处改写成纯策略句：read 截断续读不再点名 <code>start_line</code>；grep 段只保留「代替 bash grep/rg + 尊重 .gitignore」和「能只给文件位置」「忽略/隐藏文件默认在范围外」的策略；media 段改成「`media` shows what the library holds and reads one entry back」</td></tr>
+    <tr><td><code>crates/reinsman/prompts/subagent_guide.md</code></td><td>删掉 <code>Usage:</code> 五点参数约束，保留「dispatch 会阻塞直到返回、可一轮并行多个、子 agent 不能再派」「写任务要写成完整独立的 brief」；「用/不用 subagent」的条件清单原样保留</td></tr>
+    <tr><td><code>crates/reinsman/src/prompt.rs</code></td><td>新增守卫测试 <code>render_has_no_tool_parameter_constraints</code>：断言渲染后的 system prompt 不含 <code>start_line</code> / <code>line_count</code> / <code>files_only</code> / <code>include_ignored</code> / <code>include_hidden</code> / <code>fixed_strings</code> / <code>case_insensitive</code> / <code>max_results</code> / <code>action=</code></td></tr>
   </tbody>
 </table>
 
-<pre><code> crates/shirley/prompts/subagent_guide.md |  8 ++------
- crates/shirley/prompts/system.md         |  6 +++---
- crates/shirley/src/prompt.rs             | 25 +++++++++++++++++++++++++
+<pre><code> crates/reinsman/prompts/subagent_guide.md |  8 ++------
+ crates/reinsman/prompts/system.md         |  6 +++---
+ crates/reinsman/src/prompt.rs             | 25 +++++++++++++++++++++++++
  3 files changed, 30 insertions(+), 9 deletions(-)</code></pre>
 
 <h2>保留的策略句（改后 system.md 的样子）</h2>

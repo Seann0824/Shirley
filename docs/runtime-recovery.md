@@ -69,4 +69,4 @@ After reloading a session it is collapsed by default.
 9. Complete a first turn while the title endpoint is slow/unavailable.
    Expected: loading stops as soon as the task completes; title generation does not block sending.
 
-The backend contract coverage is in `crates/shirley-agent-sdk/tests/runtime_recovery.rs`; no new UI unit tests are added.
+The backend contract coverage is in `crates/reinsman-sdk/tests/runtime_recovery.rs`; no new UI unit tests are added.

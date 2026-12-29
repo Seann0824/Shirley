@@ -7,7 +7,7 @@
 
 ## 1. 为什么是设备侧
 
-同一个 Shirley 有两种运行时（桌面客户端 / 云端部署），语音的性质决定了它不能跟着运行时走：
+同一个 Reinsman 有两种运行时（桌面客户端 / 云端部署），语音的性质决定了它不能跟着运行时走：
 
 | 用户形态 | 麦克风在哪 | 转写在哪 |
 | --- | --- | --- |
@@ -63,16 +63,16 @@ base64。这样 Rust 侧不需要 `ffmpeg`、不需要任何音频解码依赖�
 [asr]
 # 本机 whisper.cpp（只要 PATH 里有 whisper-cli 就自动启用）
 local_binary = "/opt/homebrew/bin/whisper-cli"   # 可选，默认自动查找
-local_model  = "/Users/me/.shirley/asr/models/ggml-base-q5_1.bin"  # 可选
+local_model  = "/Users/me/.reinsman/asr/models/ggml-base-q5_1.bin"  # 可选
 local_language = "zh"                            # 可选，默认 auto
 local_threads = 6                                # 可选
 model_url = "https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin"  # 可选
 ```
 
-环境变量：`SHIRLEY_ASR_LOCAL_BINARY` / `SHIRLEY_ASR_LOCAL_MODEL` / `SHIRLEY_ASR_LOCAL_LANGUAGE` /
-`SHIRLEY_ASR_LOCAL_THREADS` / `SHIRLEY_ASR_MODEL_URL`。
+环境变量：`REINSMAN_ASR_LOCAL_BINARY` / `REINSMAN_ASR_LOCAL_MODEL` / `REINSMAN_ASR_LOCAL_LANGUAGE` /
+`REINSMAN_ASR_LOCAL_THREADS` / `REINSMAN_ASR_MODEL_URL`。
 
-**Shirley 自带给的是模型，不是运行器。** 权重是用户自己搞不出来的那部分，所以第一次dictation时
+**Reinsman 自带给的是模型，不是运行器。** 权重是用户自己搞不出来的那部分，所以第一次dictation时
 自动下载 `ggml-base-q5_1.bin`（57 MiB，多语）到 `<global>/asr/models`（先写 `.part` 再 rename，
 避免半截文件冒充可用模型）；运行器借机器的（`brew install whisper-cpp`）。内嵌 `whisper-rs`
 试过并放弃：它要求构建机上有 `cmake`，这会让每个构建 desktop feature 的人都多一道门槛。
@@ -118,9 +118,9 @@ model_url = "https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-base-
 macOS 的 TCC 只认应用包里的 `NSMicrophoneUsageDescription`。没有它，`getUserMedia` 直接抛
 `NotAllowedError`，用户看到的是「权限被拒」而不是一个能点的授权弹窗。
 
-- `crates/shirley/Info.plist` 声明 `NSMicrophoneUsageDescription`
-- `crates/shirley/Entitlements.plist` 声明 `com.apple.security.device.audio-input`
-- `crates/shirley/build.rs` 在 macOS + `desktop` feature 下发 `-Wl,-sectcreate,__TEXT,__info_plist,<abs>`
+- `crates/reinsman/Info.plist` 声明 `NSMicrophoneUsageDescription`
+- `crates/reinsman/Entitlements.plist` 声明 `com.apple.security.device.audio-input`
+- `crates/reinsman/build.rs` 在 macOS + `desktop` feature 下发 `-Wl,-sectcreate,__TEXT,__info_plist,<abs>`
   （`cargo run` 跑的是裸二进制，没有 bundle，只能这样嵌进去；用 `otool -s __TEXT __info_plist` 验证）
 - `tauri.conf.json` 的 `bundle.macOS` 指向 entitlements，`minimumSystemVersion = "12.0"`
 
@@ -133,7 +133,7 @@ macOS 的 TCC 只认应用包里的 `NSMicrophoneUsageDescription`。没有它�
 改权限代码：
 
 ```sh
-otool -s __TEXT __info_plist target/debug/Shirley | head        # plist 是否嵌进裸二进制
+otool -s __TEXT __info_plist target/debug/Reinsman | head        # plist 是否嵌进裸二进制
 log show --last 3h --predicate 'subsystem == "com.apple.TCC"' \
   | grep kTCCServiceMicrophone                                  # 有没有 request，authValue 是多少
 ```
@@ -187,7 +187,7 @@ usage，**退出码却是 0**，`-otxt` 写出的 `.txt` 是 0 字节 —— 前
 | 假设 | 证据 | 结论 |
 | --- | --- | --- |
 | 没申请麦克风权限 | TCC 日志有 `kTCCServiceMicrophone` 的 `preflight=yes query=1`，且 `AUTHREQ_RESULT authValue=2`（允许）；`otool -s __TEXT __info_plist` 有内容 | **否**，权限已授予且 plist 已嵌入 |
-| whisper-cli 打印 usage 是参数拼错了 | `~/.shirley/asr/last-command.log` 里的 argv 是 `-l en-US`（whisper.cpp 只认基础码，非法语言会打印用法并以退出码 0 结束）；当前代码已有 `whisper_language()` 剥离子标签，且 `asr.rs` 的 mtime 早于二进制 | 旧二进制的问题，已修 |
+| whisper-cli 打印 usage 是参数拼错了 | `~/.reinsman/asr/last-command.log` 里的 argv 是 `-l en-US`（whisper.cpp 只认基础码，非法语言会打印用法并以退出码 0 结束）；当前代码已有 `whisper_language()` 剥离子标签，且 `asr.rs` 的 mtime 早于二进制 | 旧二进制的问题，已修 |
 | **引擎选到了死掉的 `web` 识别器** | WKWebView 暴露 `webkitSpeechRecognition` 但无听写服务，且失败时**不报错** | **是**，本次修复 |
 
 另外记一条容易踩的坑：`dist` 是**编译期嵌进二进制**的（`tauri.conf.json` 的 `frontendDist`），

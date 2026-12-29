@@ -1,4 +1,4 @@
-**Shirley technical design · Agent status layer (runtime state reporting)**
+**Reinsman technical design · Agent status layer (runtime state reporting)**
 
 > Status: **proposal, not landed.** Design derived from arXiv:2610.21538 (Agent Status
 > Protocol / ASP v0.1) — see §1 for what we take and what we deliberately do not.
@@ -12,13 +12,13 @@
 ASP is a *specification proposal* (v0.1 working draft) for reporting agent state to a status
 server. It has **no evaluation** — it argues necessity, expressiveness and implementability,
 not superiority. So we do not adopt "ASP is better"; we adopt the parts of its **design** that
-survive scrutiny, and only where Shirley has a real gap today.
+survive scrutiny, and only where Reinsman has a real gap today.
 
 **Take (design decisions, not the wire protocol):**
 
-| # | ASP decision | Why it matters for Shirley |
+| # | ASP decision | Why it matters for Reinsman |
 | --- | --- | --- |
-| A1 | State is **orthogonal dimensions**, not one enum | `lifecycle / health / task` can hold simultaneously ("online + degraded + working"). Shirley has none of this. |
+| A1 | State is **orthogonal dimensions**, not one enum | `lifecycle / health / task` can hold simultaneously ("online + degraded + working"). Reinsman has none of this. |
 | A2 | **Liveness is judged by the observer, not the observed** | A crashed agent cannot report its own crash. |
 | A3 | **"Alive but not progressing"** is a first-class failure, detected by a progress counter | The most common long-task failure and today completely invisible. |
 | A4 | **Authority is ordered** and every state carries `source` | `operator > guardrail > self`; self-report never overrides an external verdict. |
@@ -29,12 +29,12 @@ survive scrutiny, and only where Shirley has a real gap today.
 **Do not take:**
 
 - **The protocol itself** (HTTP POST ingest + SSE status server + `agentId` URN + `ext` namespaces).
-  Shirley is a **single-user local app**, not an enterprise agent fleet. There is no multi-tenant
+  Reinsman is a **single-user local app**, not an enterprise agent fleet. There is no multi-tenant
   status server to talk to. Building the wire format now would be exactly the "abstract for
   abstraction's sake" the project warns against.
-- **The `floor` dimension.** Shirley has no multi-party floor management. (Subagents are a tree,
+- **The `floor` dimension.** Reinsman has no multi-party floor management. (Subagents are a tree,
   not a debate.)
-- **The `governance` dimension as a state machine.** Shirley has no permission layer yet
+- **The `governance` dimension as a state machine.** Reinsman has no permission layer yet
   (`docs/security.md` `PermissionPolicy` not landed); a `quarantined` state with no enforcement
   behind it is a lie in the UI.
 
@@ -42,7 +42,7 @@ So: **we adopt the state model and the liveness rules; we do not adopt the trans
 
 ---
 
-## 2. The gap this closes in Shirley today
+## 2. The gap this closes in Reinsman today
 
 | Today | Consequence |
 | --- | --- |
@@ -51,7 +51,7 @@ So: **we adopt the state model and the liveness rules; we do not adopt the trans
 | `Session.running: bool` + `waiting_since: Option<Instant>` | One bit. Cannot distinguish *waiting for the model* from *waiting for a tool* from *stuck*. |
 | A hung tool call / a model that keeps returning empty deltas | Looks identical to "thinking hard". Only the 180 s progress deadline in the SDK catches some of it. |
 
-This is precisely ASP §7.2.1: **liveness ≠ progress.** Shirley has neither, expressed as state.
+This is precisely ASP §7.2.1: **liveness ≠ progress.** Reinsman has neither, expressed as state.
 
 ---
 
@@ -78,7 +78,7 @@ Application layer  ┌───────────────────�
 **Why the application layer, not the SDK** — three independent reasons that all point the same way:
 
 1. ASP §4.4: stateless / short-lived agents cannot report natively; the **hosting platform must
-   report on their behalf**. Shirley's SDK is exactly that shape (`build_agent` per session, the
+   report on their behalf**. Reinsman's SDK is exactly that shape (`build_agent` per session, the
    `Agent` is anonymous, identity lives on `Session`). So the reporter is `Session` / `SessionManager`.
 2. Project rule: "the SDK only keeps business-agnostic fundamentals". "What counts as degraded",
    "how long before stalled", "which copy to show" are **product trade-offs** — same argument that
@@ -92,13 +92,13 @@ mutates the `Agent`, never touches `self.messages`, never sends anything to the 
 
 ---
 
-## 4. State model (Shirley's cut, not ASP's full vocabulary)
+## 4. State model (Reinsman's cut, not ASP's full vocabulary)
 
 We keep three dimensions. `floor` and `governance` are dropped (§1); `task` is **reused from the
 existing `TodoStore`** rather than duplicated.
 
 ```rust
-// crates/shirley/src/status.rs  (new)
+// crates/reinsman/src/status.rs  (new)
 
 /// How alive the turn is. Server/judge-assigned, never self-reported by the model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,7 +151,7 @@ pub struct StateSnapshot {
 
 **Deliberately NOT modeled:**
 
-- `at-capacity` — Shirley runs one turn per session; concurrency is expressed by
+- `at-capacity` — Reinsman runs one turn per session; concurrency is expressed by
   `SessionManager` holding several sessions, not by one agent reporting spare capacity.
 - `quota-exhausted` / `rate-limited` as first-class states — these arrive as `Retrying { reason }`
   today; promoting them to health states is a **P2** item gated on `ErrorKind` actually carrying
@@ -264,14 +264,14 @@ turn's state as live. (The desktop already has panic recovery that emits a termi
 
 | File | Change | Risk |
 | --- | --- | --- |
-| `crates/shirley/src/status.rs` **(new)** | `Liveness` / `Health` / `Activity` / `StateSnapshot` / `StateKeeper` + unit tests | none (new module) |
-| `crates/shirley/src/bootstrap.rs` | `BuiltAgent` gains `pub status: Arc<StateKeeper>`; `build_agent` creates one per session — **exactly the existing `todo` / `memory` / `skills` pattern** | low, mechanical |
-| `crates/shirley/src/interface/session/mod.rs` | `Session` gains `pub status: Option<Arc<StateKeeper>>`; `Session::apply_event` forwards to `keeper.on_event` **before** matching. **Retire the four hand-maintained flags** (see §6.1) | low; single call site shared by all three interfaces |
-| `crates/shirley/src/interface/tui/mod.rs` | `tokio::select!` gains the heartbeat arm; footer reads `keeper.snapshot()` | low |
-| `crates/shirley/src/interface/runtime/mod.rs` (`spawn_turn`) | same heartbeat arm; publish snapshot on the **status** channel | medium — second channel to wire |
-| `crates/shirley/src/interface/desktop/wire.rs` | new `StateSnapshotWire` + `status://event` event, **separate from `agent://event`** | low if separate; **do not** add a variant to `AgentEventWire` |
-| `crates/shirley/src/interface/desktop/web/` | footer / status pill subscribes to `status://event` | frontend only |
-| `crates/shirley-agent-sdk/` | **nothing** | — |
+| `crates/reinsman/src/status.rs` **(new)** | `Liveness` / `Health` / `Activity` / `StateSnapshot` / `StateKeeper` + unit tests | none (new module) |
+| `crates/reinsman/src/bootstrap.rs` | `BuiltAgent` gains `pub status: Arc<StateKeeper>`; `build_agent` creates one per session — **exactly the existing `todo` / `memory` / `skills` pattern** | low, mechanical |
+| `crates/reinsman/src/interface/session/mod.rs` | `Session` gains `pub status: Option<Arc<StateKeeper>>`; `Session::apply_event` forwards to `keeper.on_event` **before** matching. **Retire the four hand-maintained flags** (see §6.1) | low; single call site shared by all three interfaces |
+| `crates/reinsman/src/interface/tui/mod.rs` | `tokio::select!` gains the heartbeat arm; footer reads `keeper.snapshot()` | low |
+| `crates/reinsman/src/interface/runtime/mod.rs` (`spawn_turn`) | same heartbeat arm; publish snapshot on the **status** channel | medium — second channel to wire |
+| `crates/reinsman/src/interface/desktop/wire.rs` | new `StateSnapshotWire` + `status://event` event, **separate from `agent://event`** | low if separate; **do not** add a variant to `AgentEventWire` |
+| `crates/reinsman/src/interface/desktop/web/` | footer / status pill subscribes to `status://event` | frontend only |
+| `crates/reinsman-sdk/` | **nothing** | — |
 
 ### 6.1 This is a state-machine consolidation, not a new state machine
 
@@ -304,7 +304,7 @@ than today. The consolidation only pays off if the old writers are deleted.
 **Measurable acceptance for this part:**
 
 ```sh
-grep -rn '\.running = \|\.waiting = \|\.waiting_since = \|\.compressing = ' crates/shirley/src/
+grep -rn '\.running = \|\.waiting = \|\.waiting_since = \|\.compressing = ' crates/reinsman/src/
 # expected: no output
 ```
 
@@ -328,7 +328,7 @@ them would force the render channel to carry heartbeats and would violate A5.
 
 | Phase | Scope | Acceptance |
 | --- | --- | --- |
-| **P0** | `crates/shirley/src/status.rs` + `StateKeeper` reducer + unit tests; `Session.status`; **retire `running` / `waiting` / `waiting_since` / `compressing` (§6.1)**; TUI footer reads the snapshot | (a) reducer test: deltas do **not** bump `progress_seq`; `Usage`/`ToolFinished` do; `stall_after` flips `Running -> Stalled`; a by-design wait never stalls. (b) `grep -rn '\.running = \|\.waiting = \|\.waiting_since = \|\.compressing = ' crates/shirley/src/` returns **nothing**. |
+| **P0** | `crates/reinsman/src/status.rs` + `StateKeeper` reducer + unit tests; `Session.status`; **retire `running` / `waiting` / `waiting_since` / `compressing` (§6.1)**; TUI footer reads the snapshot | (a) reducer test: deltas do **not** bump `progress_seq`; `Usage`/`ToolFinished` do; `stall_after` flips `Running -> Stalled`; a by-design wait never stalls. (b) `grep -rn '\.running = \|\.waiting = \|\.waiting_since = \|\.compressing = ' crates/reinsman/src/` returns **nothing**. |
 | **P1** | Heartbeat arm in TUI + `spawn_turn`; `Unreachable` on driver drop; stale rendering | Kill a turn's task mid-run → UI shows "stale", not "working". |
 | **P2** | Desktop/web `status://event` channel + status pill; "Worked for Ns" derived from `last_progress_at` | Same snapshot visible in TUI and web; content-free payload verified by a serialization test. |
 | **P3 (gated)** | Promote `RateLimited` / `QuotaExhausted` to `Health` from `ErrorKind`; wire `Cancelled` once SDK gap 9 lands | Only after `StopReason::Cancelled` is actually produced. |
@@ -337,7 +337,7 @@ P0+P1 are the whole value; P2 is reach; P3 is cleanup. **Do not start at P3.**
 
 **P3 gate re-verified (implementation time).** The gate is *not* met, so P3 stays gated:
 
-- `grep -rn 'StopReason::Cancelled' crates/shirley-agent-sdk/src/` → **no output**: the SDK main
+- `grep -rn 'StopReason::Cancelled' crates/reinsman-sdk/src/` → **no output**: the SDK main
   loop never produces `Cancelled` (cancellation is still synthesized in the app layer's
   `runtime.rs::cancelled_event()`). Wiring `Cancelled` into `Health`/`Liveness` now would be
   describing a state the SDK cannot actually reach.
@@ -357,7 +357,7 @@ Revisit P3 only after `docs/sdk-gaps.md` gap-9 lands (`StopReason::Cancelled` /
 
 - **No `floor` dimension** — no multi-party conversations.
 - **No `governance` enforcement** — the field seam exists, the enforcement does not.
-- **No network protocol** — no HTTP ingest, no status server, no `agentId` URN. If Shirley ever
+- **No network protocol** — no HTTP ingest, no status server, no `agentId` URN. If Reinsman ever
   grows a fleet (it does not today), revisit ASP §8 then, and the state model above maps 1:1.
 - **No second timeout authority** — the SDK's model deadline and the sandbox timeout remain the
   only things that actually *stop* work. `StateKeeper` only *describes*.

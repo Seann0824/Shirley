@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-> Workspace versioning: `shirley`, `shirley-agent-sdk`, `shirley-agent-sdk-macros`
+> Workspace versioning: `reinsman`, `reinsman-sdk`, `reinsman-sdk-macros`
 > are released together and always share the same version number.
 
 ## [0.0.4] - 2026-11-02
@@ -61,9 +61,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Tests
 
-- `crates/shirley-agent-sdk/tests/runtime_images.rs` (image references,
+- `crates/reinsman-sdk/tests/runtime_images.rs` (image references,
   resolution, file_id passthrough, capability/summary stripping) and
-  `crates/shirley-agent-sdk/tests/runtime_recovery.rs` (tool pairing repair
+  `crates/reinsman-sdk/tests/runtime_recovery.rs` (tool pairing repair
   after an interrupted turn).
 
 ### Not in this release
@@ -109,10 +109,10 @@ behavior is preserved.
 
 ### Fixed
 
-- **`shirley-agent-sdk` failed to build in isolation.** `sandbox/backend/process.rs`
+- **`reinsman-sdk` failed to build in isolation.** `sandbox/backend/process.rs`
   uses `tokio::try_join!`, which requires the `macros` feature, but the crate
   declared tokio with `["process", "time", "io-util", "fs"]` only. Building the
-  SDK alone (`cargo build -p shirley-agent-sdk`) errored with
+  SDK alone (`cargo build -p reinsman-sdk`) errored with
   `could not find try_join in tokio`. Added the `macros` feature.
 
 ### Docs

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Shirley 桌面端启动初始化与会话加载 — 问题报告与优化方案</title>
+<title>Reinsman 桌面端启动初始化与会话加载 — 问题报告与优化方案</title>
 <style>
   :root {
     --bg: #faf9f6; --ink: #1d1c1a; --muted: #6b665e; --line: #e2ded4;
@@ -72,9 +72,9 @@
 <main>
 
 <header>
-  <h1>Shirley 桌面端：启动初始化与会话加载<br>问题报告 + 优化方案</h1>
+  <h1>Reinsman 桌面端：启动初始化与会话加载<br>问题报告 + 优化方案</h1>
   <div class="sub">
-    代码基线：<code>crates/shirley/src</code>（Rust）+ <code>interface/desktop/web/src</code>（React/TS）<br>
+    代码基线：<code>crates/reinsman/src</code>（Rust）+ <code>interface/desktop/web/src</code>（React/TS）<br>
     证据等级：全部为一手证据，均来自仓库源码逐行核对，标注 <span class="src">文件:行</span>。<br>
     未做运行时实测（启动耗时数字需要额外基准，文中涉及体感的判断都标明了推断链）。
   </div>
@@ -92,7 +92,7 @@
 <h3>2.1 Rust 侧（窗口创建之前，同步）</h3>
 <p class="chain">
   <b>shell.rs::run</b> <span class="src">shell.rs:801</span>
-  → <code>ProjectRegistry::load_default()</code> 读 <code>~/.shirley/projects.json</code> <span class="src">shell.rs:805</span><br>
+  → <code>ProjectRegistry::load_default()</code> 读 <code>~/.reinsman/projects.json</code> <span class="src">shell.rs:805</span><br>
   → <code>block_on(manager.add_project(working_dir, None))</code> <span class="src">shell.rs:815-816</span>，即<b>整个 runtime 装配完成才建窗口</b><br>
   &nbsp;&nbsp;→ <code>build_runtime</code> → <code>AgentFactory::assemble_at</code> <span class="src">bootstrap.rs:127</span><br>
   &nbsp;&nbsp;&nbsp;&nbsp;· <code>StoragePaths::new</code> + <code>paths.migrate()</code>（磁盘迁移） <span class="src">bootstrap.rs:132-136</span><br>

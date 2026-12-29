@@ -70,7 +70,7 @@
 
 <header>
   <h1>工具调用报错确认：grep「正则匹配」与 read「unknown field limit」</h1>
-  <p class="sub">Shirley 桌面端 · 只查证不改代码 · 所有结论附 file:line 或真实会话日志证据</p>
+  <p class="sub">Reinsman 桌面端 · 只查证不改代码 · 所有结论附 file:line 或真实会话日志证据</p>
 </header>
 
 <h2>一、先回答你的问题：grep 支持正则吗？</h2>
@@ -79,24 +79,24 @@
   <h3><span class="tag t-ok">结论</span>支持。这次失败和正则毫无关系，是 <code>path</code> 指向了不存在的目录。</h3>
   <ul class="lead">
     <li>截图里的报错是 <code>[execution error]: cannot search requested path: No such file or directory (os error 2)</code>，
-        它来自 <code>std::fs::metadata</code> 对目标路径的检查失败（<code>crates/shirley/src/tools/grep.rs:205-208</code>），
+        它来自 <code>std::fs::metadata</code> 对目标路径的检查失败（<code>crates/reinsman/src/tools/grep.rs:205-208</code>），
         不是正则编译失败（正则编译失败会报 <code>invalid regex: ...</code>，见 <code>grep.rs:184-188</code>）。</li>
     <li>grep 默认就把 <code>pattern</code> 当正则交给 <code>RegexBuilder</code>（<code>regex::bytes</code>），
         只有 <code>fixed_strings: true</code> 时才用 <code>regex::escape</code> 转义（<code>grep.rs:179-182</code>）。
         <code>\b</code> 这类词边界是 regex crate 原生语法，完全支持。</li>
-    <li>真正的错因：<code>path: "prompts"</code> 在工作区根下不存在。仓库根 <code>/Users/sean/Desktop/repo/Shirley</code> 下没有 <code>prompts/</code>，
-        实际目录是 <code>crates/shirley/prompts</code> 和 <code>crates/shirley-agent-sdk/prompts</code>。</li>
+    <li>真正的错因：<code>path: "prompts"</code> 在工作区根下不存在。仓库根 <code>/Users/sean/Desktop/repo/Reinsman</code> 下没有 <code>prompts/</code>，
+        实际目录是 <code>crates/reinsman/prompts</code> 和 <code>crates/reinsman-sdk/prompts</code>。</li>
   </ul>
 </div>
 
 <h3>决定性对照：同一条消息里的两路 grep，一通一失败</h3>
 
-<p>真实会话日志 <code>~/.shirley/workspaces/91ccf2c1-5223-5571-8554-84ec812b0220/sessions/20261229-172023.jsonl</code> 第 505 行，
+<p>真实会话日志 <code>~/.reinsman/workspaces/91ccf2c1-5223-5571-8554-84ec812b0220/sessions/20261229-172023.jsonl</code> 第 505 行，
 同一个 assistant 回合并行发了两个 grep：</p>
 
 <pre><code># 调用 A —— path 正确，用的是同一个 \blimit\b 正则
 {"pattern": "param\(description|line_count|start_line|\blimit\b",
- "path": "crates/shirley/src/tools/read.rs"}
+ "path": "crates/reinsman/src/tools/read.rs"}
   → 第 507 行返回正常匹配（read.rs:157 start_line / :159 line_count 等）
 
 # 调用 B —— 正则相同，path 不存在
@@ -114,18 +114,18 @@
     <td><code>grep.rs:205-208</code>；对比 <code>grep.rs:337-344</code> 的 <code>path_error</code></td>
     <td>越界 / 非法路径是 <code>ArgumentsError</code>（<code>ErrorKind::BadRequest</code>），但「工作区内路径不存在」走了
         <code>ToolError::ExecutionError</code>（<code>ErrorKind::ToolFailure</code>，见
-        <code>crates/shirley-agent-sdk/src/tool/mod.rs:42-53</code>）。本质上同样是模型该换参数，
+        <code>crates/reinsman-sdk/src/tool/mod.rs:42-53</code>）。本质上同样是模型该换参数，
         分类成 ArgumentsError 更准确。</td>
   </tr>
   <tr>
     <td>报错没有提示工作区根目录</td>
     <td><code>grep.rs:206</code> 的文案只有 <code>cannot search requested path: {error}</code></td>
-    <td>模型拿不到「<code>prompts</code> 该写成 <code>crates/shirley/prompts</code>」的线索，
+    <td>模型拿不到「<code>prompts</code> 该写成 <code>crates/reinsman/prompts</code>」的线索，
         不过它下一轮就自己用 bash 找到了（同文件第 508 行改用绝对存在的路径成功）。</td>
   </tr>
 </table>
 
-<p class="small">全量统计（252 个 <code>~/.shirley/**/*.jsonl</code>，只看 role=tool 的字符串 content）：
+<p class="small">全量统计（252 个 <code>~/.reinsman/**/*.jsonl</code>，只看 role=tool 的字符串 content）：
 真实 <code>cannot search requested path</code> 出现 <b>3 次</b>（2 个文件）；真实 <code>invalid regex</code> 出现 <b>1 次</b>。
 grep 被调用 228 次。</p>
 
@@ -135,10 +135,10 @@ grep 被调用 228 次。</p>
   <h3><span class="tag t-ok">结论</span>不是 bug，是模型自造了字段名，被 <code>deny_unknown_fields</code> 硬拒。</h3>
   <ul class="lead">
     <li>read 的真实参数只有三个：<code>path</code> / <code>start_line</code> / <code>line_count</code>
-        （<code>crates/shirley/src/tools/read.rs:153-159</code>）。全仓库（tools、prompts、Agent.md、docs）
+        （<code>crates/reinsman/src/tools/read.rs:153-159</code>）。全仓库（tools、prompts、Agent.md、docs）
         和历史 git 记录里都<b>没有</b> <code>limit</code> 这个参数。</li>
     <li>拒绝来自 <code>#[tool]</code> 宏生成的参数结构体：<code>#[serde(deny_unknown_fields)]</code>
-        （<code>crates/shirley-agent-sdk-macros/src/tool.rs:375</code>），
+        （<code>crates/reinsman-sdk-macros/src/tool.rs:375</code>），
         <code>serde_json::from_value::&lt;Arguments&gt;</code> 失败后包装成
         <code>invalid tool arguments: {error}</code>（<code>tool.rs:407-411</code>）。</li>
     <li>SDK 里<b>没有</b>任何工具参数别名 / 归一化层（全仓搜索 <code>normalize</code> 只命中
@@ -147,7 +147,7 @@ grep 被调用 228 次。</p>
         <code>system.md:5-6</code> 也只点了 <code>start_line</code> 的名字没点 <code>line_count</code>，
         模型顺手写了更常见的 <code>limit</code>。</li>
     <li>可自纠：错误文本由 serde 直接给出 expected 列表并回填成 tool 消息
-        （<code>crates/shirley-agent-sdk/src/runtime/agent.rs:551-555</code>），
+        （<code>crates/reinsman-sdk/src/runtime/agent.rs:551-555</code>），
         截图里下一轮 Read 用 <code>line_count:120 / start_line:255</code> 成功返回 lines 255-374。
         代价 = 浪费一次模型往返。</li>
   </ul>
@@ -172,13 +172,13 @@ grep 被调用 228 次。</p>
 <table>
   <tr><th>方案</th><th>内容</th><th>评估</th></tr>
   <tr><td>A</td><td>不改</td><td>0.79% 且能自纠，先观察</td></tr>
-  <tr><td>B</td><td><code>crates/shirley/prompts/system.md:5-6</code> 把 <code>line_count</code> 名字写出来</td><td>成本最低，直接消掉诱因</td></tr>
+  <tr><td>B</td><td><code>crates/reinsman/prompts/system.md:5-6</code> 把 <code>line_count</code> 名字写出来</td><td>成本最低，直接消掉诱因</td></tr>
   <tr><td>C</td><td>宏支持 <code>#[param(alias = "limit")]</code> → <code>serde(alias)</code></td><td>能一并覆盖 todo 的 <code>findings</code> / <code>open_questions</code></td></tr>
   <tr><td>D</td><td>宏错误信息追加 "valid arguments are ..."</td><td>serde 已给 expected 列表，收益低</td></tr>
 </table>
 
 <h2>三、复算方法</h2>
-<pre><code>cd ~/.shirley &amp;&amp; python3 - &lt;&lt;'EOF'
+<pre><code>cd ~/.reinsman &amp;&amp; python3 - &lt;&lt;'EOF'
 import glob, json, re, collections
 files = glob.glob('**/*.jsonl', recursive=True)
 pat = re.compile(r'unknown field `([^`]+)`, expected one of `([^`]+)`')
@@ -197,8 +197,8 @@ print(fail.most_common())
 EOF</code></pre>
 
 <footer>
-  生成自 crates/shirley/src/tools/grep.rs、crates/shirley/src/tools/read.rs、
-  crates/shirley-agent-sdk-macros/src/tool.rs 与 ~/.shirley 真实会话日志。<br>
+  生成自 crates/reinsman/src/tools/grep.rs、crates/reinsman/src/tools/read.rs、
+  crates/reinsman-sdk-macros/src/tool.rs 与 ~/.reinsman 真实会话日志。<br>
   本轮只查证，未修改任何代码。
 </footer>
 

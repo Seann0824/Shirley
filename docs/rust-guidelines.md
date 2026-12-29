@@ -136,12 +136,12 @@ redundant_closure_for_method_calls = "deny"
 
 > `large_futures`（19）与 `too_many_lines`（15）**保留 `warn`（advisory），未翻 `deny`**：前者全部落在 examples / tests / `bash.rs` 的 `#[tokio::test]` 上（测试里的大 future 属正常），后者是若干结构性大函数（`runtime/agent.rs`、`interface/runtime/mod.rs`、`tui/app.rs`、`memory/curator.rs` 等），清零需要高风险拆分、收益低于风险，按分级策略留作技术债。
 
-> `undocumented_unsafe_blocks` 命中的 15 处全部是测试里的 `std::env::set_var/remove_var`（`crates/shirley/src/tools/read.rs` 9 处，均在 `ENV_LOCK` 串行守卫下；`crates/shirley/src/interface/tui/command.rs` 4 处；`crates/shirley/src/tools/web_search.rs` 1 处；`crates/shirley-agent-sdk/tests/sandbox_smoke.rs` 1 处）。这些属于「测试间环境隔离」的必要 unsafe，已逐处补 `// SAFETY:` 说明并翻 `deny`。
+> `undocumented_unsafe_blocks` 命中的 15 处全部是测试里的 `std::env::set_var/remove_var`（`crates/reinsman/src/tools/read.rs` 9 处，均在 `ENV_LOCK` 串行守卫下；`crates/reinsman/src/interface/tui/command.rs` 4 处；`crates/reinsman/src/tools/web_search.rs` 1 处；`crates/reinsman-sdk/tests/sandbox_smoke.rs` 1 处）。这些属于「测试间环境隔离」的必要 unsafe，已逐处补 `// SAFETY:` 说明并翻 `deny`。
 
 ## 4. 落实位置
 
 - **workspace 级**：root `Cargo.toml` 的 `[workspace.lints.rust]` / `[workspace.lints.clippy]`。
-- **各 crate 级**：`Cargo.toml` 里写 `[lints] workspace = true` 才继承（三个 crate 都已加：root bin、`shirley-agent-sdk`、`shirley-agent-sdk-macros`）。**新增 crate 必须记得加这一行**，否则不继承 workspace 规则。
+- **各 crate 级**：`Cargo.toml` 里写 `[lints] workspace = true` 才继承（三个 crate 都已加：root bin、`reinsman-sdk`、`reinsman-sdk-macros`）。**新增 crate 必须记得加这一行**，否则不继承 workspace 规则。
 - **`#[expect]` 优先于 `#[allow]`**（MS `M-LINT-OVERRIDE-EXPECT`）：需要局部豁免时用 `#[expect(lint, reason = "...")]`，这样 lint 以后不再触发时编译器会提醒你删掉过期豁免，避免 `#[allow]` 越积越多。
 
 ## 5. CI（`.github/workflows/ci.yml`）
@@ -149,7 +149,7 @@ redundant_closure_for_method_calls = "deny"
 CI 只把 **Tier 1 当硬门禁**，Tier 2 只展示不阻塞：
 
 - `cargo build --workspace`（默认 feature）
-- `cargo build --workspace --features server` + `cargo test --features server`（**固定带 `server` feature**：默认 feature 下 `crates/shirley/src/model_providers.rs` 的 `crate::interface::runtime` 被 `cfg(any(desktop, server))` 门控，无 feature 会编译失败——这是既有问题，非本次引入）
+- `cargo build --workspace --features server` + `cargo test --features server`（**固定带 `server` feature**：默认 feature 下 `crates/reinsman/src/model_providers.rs` 的 `crate::interface::runtime` 被 `cfg(any(desktop, server))` 门控，无 feature 会编译失败——这是既有问题，非本次引入）
 - `cargo clippy --workspace --all-targets --features server`：Tier 1 已 `deny`，任何 Tier 1 回归都会让 clippy 非零退出 → 门禁生效；Tier 2 的 warning 只是打印。
 - `cargo fmt --all --check`：**阻塞**。一次性 `cargo fmt --all` 已全量落地（591 处 diff → 0），fmt 现在是硬门禁。
 - `cargo-audit` job：扫 `Cargo.lock` 对照 RustSec 漏洞库，发现已知漏洞即失败（用 `taiki-e/install-action` 装预编译二进制）。
@@ -164,7 +164,7 @@ CI 只把 **Tier 1 当硬门禁**，Tier 2 只展示不阻塞：
 4. ✅ 给测试里的 15 处 `set_var/remove_var` 补 `// SAFETY:`，`undocumented_unsafe_blocks` 已清零并翻 `deny`。
 5. ✅ 接入 MS 推荐的其它工具链：`cargo-audit`（依赖漏洞）、`cargo-hack`（feature 组合矩阵）已加进 CI；`cargo-udeps` / `miri`（需 nightly，暂缓）。
 6. ✅ 清 `pedantic` / `restriction` 的结构型子集：批次 A（16 条机械型：`uninlined_format_args` … `too_long_first_doc_paragraph`）+ 批次 B（7 条：`assigning_clones` / `match_same_arms` / `map_unwrap_or` / `float_cmp` / `trivially_copy_pass_by_ref` / `unnecessary_wraps` / `redundant_closure_for_method_calls`）已全部清零并逐条翻 `deny`。
-7. ✅ **lib 门面化后暴露的 `dead_code` / `unused_imports` 存量清零**（`cargo build -p Shirley --all-targets --features server` 曾报 19 lib + 10 lib-test 警告）。按证据分四类处理：①纯未用导入 → 直接删；②仅测试用 → `#[cfg(test)]`；③仅某 feature 用 → `#[cfg(feature = "...")]`（如 `interface::runtime::subscribe` → `desktop`，`remote::{save,command,EventDecoder}` → `any(desktop,test)`）；④保留但暂无调用者（公共 API 面/为未来预留）→ `#[expect(dead_code, reason = "...")]`。**注意**：`prompt::build` 这类被 `build_with_subagents` 取代的旧入口直接删，其测试改测新入口。清完后 clippy `--workspace --all-targets --features server` exit 0。
+7. ✅ **lib 门面化后暴露的 `dead_code` / `unused_imports` 存量清零**（`cargo build -p Reinsman --all-targets --features server` 曾报 19 lib + 10 lib-test 警告）。按证据分四类处理：①纯未用导入 → 直接删；②仅测试用 → `#[cfg(test)]`；③仅某 feature 用 → `#[cfg(feature = "...")]`（如 `interface::runtime::subscribe` → `desktop`，`remote::{save,command,EventDecoder}` → `any(desktop,test)`）；④保留但暂无调用者（公共 API 面/为未来预留）→ `#[expect(dead_code, reason = "...")]`。**注意**：`prompt::build` 这类被 `build_with_subagents` 取代的旧入口直接删，其测试改测新入口。清完后 clippy `--workspace --all-targets --features server` exit 0。
 8. **下一步**：继续清 `pedantic` 剩余存量（`missing_errors_doc` / `needless_pass_by_value` / `too_many_lines` 等）与 restriction 剩余（`clone_on_ref_ptr` / `unused_result_ok` / `map_err_ignore`）。
 
 ## 7. 与其它规范的取舍

@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shirley → ? 命名建议与简历写法</title>
+<style>
+  :root { --ink:#1c1b19; --muted:#6b6660; --line:#e4e0d8; --bg:#faf8f4; --accent:#8a6a3c; --good:#2f6b43; --bad:#a3402f; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.75 -apple-system, "PingFang SC", "Helvetica Neue", Arial, sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 56px 28px 96px; }
+  h1 { font-size: 30px; line-height:1.3; margin:0 0 8px; letter-spacing:-.01em; }
+  h2 { font-size: 20px; margin: 44px 0 12px; padding-bottom:8px; border-bottom:1px solid var(--line); }
+  h3 { font-size: 16px; margin: 26px 0 8px; color:var(--accent); }
+  p, li { color:#2a2825; }
+  .lede { color:var(--muted); margin:0 0 28px; }
+  .verdict { background:#fff; border:1px solid var(--line); border-left:4px solid var(--accent); padding:18px 20px; border-radius:6px; }
+  .verdict strong { font-size:17px; }
+  table { width:100%; border-collapse: collapse; background:#fff; border:1px solid var(--line); font-size:14.5px; }
+  th, td { text-align:left; padding:9px 11px; border-bottom:1px solid var(--line); vertical-align: top; }
+  th { background:#f3efe7; font-weight:600; }
+  tr:last-child td { border-bottom:none; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size:13.5px; background:#f1ede5; padding:1px 5px; border-radius:4px; }
+  .tag { display:inline-block; font-size:12px; padding:1px 7px; border-radius:10px; border:1px solid var(--line); color:var(--muted); background:#f7f4ee; white-space:nowrap; }
+  .tag.first { color:var(--good); border-color:#cfe0d3; background:#f0f6f1; }
+  .tag.second { color:var(--bad); border-color:#e8cfc9; background:#fbf2f0; }
+  .src { font-size:13px; color:var(--muted); word-break:break-all; }
+  ul { padding-left: 20px; }
+  .bullet { background:#fff; border:1px solid var(--line); border-radius:6px; padding:14px 16px; margin:10px 0; font-size:15px; }
+  footer { margin-top:56px; font-size:13px; color:var(--muted); border-top:1px solid var(--line); padding-top:14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>把 Shirley 改名成 Harness？我的建议是：别。</h1>
+  <p class="lede">2026-12-29 · 依据：官方文档、论文库、GitHub / crates.io 实时查询、本仓库代码 grep。</p>
+
+  <div class="verdict">
+    <p><strong>一句话结论</strong>：「agent harness」已经是这个品类的通用词，把一个具体产品叫 Harness，等于把数据库产品叫 Database。而且搜这个名字的第一屏会被 DevOps 厂商 Harness.io 占掉。</p>
+    <p><strong>推荐做法</strong>：保留一个专有名词当产品名（继续叫 Shirley 也行），把 <code>agent harness</code> 写进简历那一行的<em>类别描述</em>里 —— 名字负责被记住，类别词负责被理解。</p>
+  </div>
+
+
+  <div class="verdict" style="border-left-color:#2f6b43;margin-top:18px">
+    <p><strong>最终推荐：Reinsman</strong>（2026-12-29 定稿）</p>
+    <p>harness 是套在马身上的挽具，<em>reinsman</em> 是握着缰绳的人 —— 一个词就说完这个项目是什么：你给模型套上挽具，而缰绳在你手里。它不是品类词，是一个有人称的角色。</p>
+    <table>
+      <tr><th>检查</th><th>结果</th><th>性质</th></tr>
+      <tr><td>crates.io 包名 <code>reinsman</code></td><td>可用（HTTP 404，未被占用）</td><td><span class="tag first">一手</span></td></tr>
+      <tr><td>GitHub <code>reinsman in:name</code></td><td>5 个仓库，无 AI / agent 项目</td><td><span class="tag first">一手</span></td></tr>
+      <tr><td>crate 命名可用性</td><td><code>reinsman-agent-sdk</code> / <code>reinsman-agent-sdk-macros</code> / <code>reinsman-tui</code> 均通</td><td><span class="tag first">一手</span></td></tr>
+    </table>
+    <p>备选（同样可用，但各有短板）：<code>charioteer</code>（crates 空，GitHub 28 个；10 个字母，且与 AI 产品 Chariot AI / <code>epic-ai-io/epic-ai-chariot</code> 近音）；<code>whippletree</code>（crates 空，GitHub 7 个；11 个字母太生僻）；<code>wainwright</code>（crates 空，GitHub 169 个，另有姓氏/歌手联想）。<span style="color:#6b6660">注：上一版推荐的 <code>chariot</code> 已因 AI 领域撞名降级 —— 检索到 Chariot AI、<code>epic-ai-io/epic-ai-chariot</code>（MCP 服务）、Chariot Claims 等同名项目。</span></p>
+  </div>
+
+  <h2>一、为什么不建议叫 Harness（三条证据）</h2>
+
+  <h3>1. 它已经是行业通用品类词，不是可占位的品牌名</h3>
+  <table>
+    <tr><th>来源</th><th>性质</th><th>说明了什么</th></tr>
+    <tr><td>Microsoft Learn · Agent Framework 概念页有「agent harness」词条<div class="src">learn.microsoft.com/…/agent-framework/concepts/harness</div></td><td><span class="tag first">一手</span></td><td>厂商官方文档把它当成一个<em>类别概念</em>来定义</td></tr>
+    <tr><td>《Agent Harness for LLM Agents: A Survey》(v4) 综述 PDF<div class="src">huggingface.co/datasets/GloriaaaM/LLM-Agent-Harness-Survey</div></td><td><span class="tag first">一手</span></td><td>学术界已有以它命名的综述</td></tr>
+    <tr><td>《Agent systems with harness engineering: a systematic survey》<div class="src">link.springer.com/article/10.1007/s11704-026-61123-6</div></td><td><span class="tag first">一手</span></td><td>期刊层面立了「harness engineering」这个词</td></tr>
+    <tr><td>arXiv:2606.10106《What makes a harness a harness》<div class="src">ar5iv.labs.arxiv.org/html/2606.10106</div></td><td><span class="tag first">一手</span></td><td>连「什么算 harness」都在被下定义了</td></tr>
+  </table>
+  <p>含义：面试官看到「Harness」，第一反应是「哦，又一个 agent harness」，而不是「哦，这是个项目」。你舍不得的那个「一说就懂」的好处，恰恰是靠类别词拿到的，写在描述句里就够了。</p>
+
+  <h3>2. 知名公司同名，搜索第一屏不是你的</h3>
+  <table>
+    <tr><th>来源</th><th>性质</th><th>内容</th></tr>
+    <tr><td>Gartner Peer Insights · DevOps Platforms 厂商 Harness<div class="src">gartner.com/reviews/market/devops-platforms/vendor/harness</div></td><td><span class="tag second">二手</span></td><td>Harness.io 是 DevOps 平台厂商，被列进 Gartner 的 DevOps 平台评测</td></tr>
+    <tr><td>Harness 自家新闻稿：2.4 亿美元融资、2025 Gartner MQ 领导者<div class="src">harness.io/press-and-news/…</div></td><td><span class="tag second">厂商自述</span></td><td>融资金额与 MQ 名次来自公司自己发的稿子，需第三方核实；但「这家公司规模不小」这个结论是稳的</td></tr>
+  </table>
+  <p>简历上写「Harness」，HR 去搜会把你的仓库和一家 CI/CD 厂商混在一起。同名不是致命错误，但它是白送出去的第一印象。</p>
+
+  <h3>3. 仓库名在同一片区域里高度饱和</h3>
+  <table>
+    <tr><th>查询（我执行的原始查询）</th><th>结果</th><th>性质</th></tr>
+    <tr><td>GitHub Search API：<code>harness in:name agent</code></td><td>7,271 个仓库</td><td><span class="tag first">一手</span></td></tr>
+    <tr><td>仓库 <code>Picrew/awesome-agent-harness</code></td><td>2,065 stars</td><td><span class="tag first">一手</span></td></tr>
+    <tr><td>仓库 <code>RyanAlberts/best-of-Agent-Harnesses</code> 自述</td><td>「已排名 187 个 AI agent harness」</td><td><span class="tag second">二手（对方自述）</span></td></tr>
+    <tr><td>crates.io 包名 <code>harness</code> / <code>harness-agent</code> / <code>harness-rs</code></td><td>全部已被占用（HTTP 200）</td><td><span class="tag first">一手</span></td></tr>
+  </table>
+  <p>注意：GitHub 的 <code>in:name</code> 是子串匹配，数字只代表「这个词有多拥挤」，不是精确统计；crates.io 那条是直接查 API 得到的状态码，是准确的。</p>
+
+  <h2>二、如果你还是想换掉 Shirley，换什么</h2>
+  <p>沿用「挽具 / 缰绳 / 驾驭」这条语义线（harness 的本义就是给马套上挽具、驯服力量），但挑一个还没被占的词。</p>
+  <table>
+    <tr><th>候选</th><th>crates.io</th><th>GitHub 拥挤度（in:name，子串匹配，仅作粗信号）</th><th>评价</th></tr>
+    <tr><td><code>reinsman</code></td><td>空</td><td>5 个仓库</td><td><strong>最终推荐</strong>：harness 的「握缰绳的人」；稀缺、好念、语义直白</td></tr>
+    <tr><td><code>chariot</code></td><td>空</td><td>969 个仓库</td><td>7 个字母，一声一个意象（驾驭、推进），AI agent 领域没有撞名；<strong>后因 AI 产品撞名降级</strong>（Chariot AI / epic-ai-chariot）</td></tr>
+    <tr><td><code>martingale</code></td><td>空</td><td>未查</td><td>确实是马具零件（防仰头鞦），气质更好，但太长、难拼，且 finance 里另有含义（鞅）</td></tr>
+    <tr><td><code>hame</code></td><td>空</td><td>噪声太大不可用</td><td>本义就是「马轭」，但太难念，不适合做品牌</td></tr>
+    <tr><td><code>rein</code></td><td>已占用</td><td>未查</td><td>语义最贴（缰绳），但包名被占；要用得写成 <code>rein-rs</code>（空）这类带后缀的名字</td></tr>
+    <tr><td><code>shirley</code>（不改）</td><td>空</td><td><code>shirley in:name agent</code> 只有 14 个仓库</td><td>唯一一个<em>零成本且零撞名</em>的选项；人和名字有故事（<em>Code Geass</em>），面试时是一句自然的闲聊开场</td></tr>
+  </table>
+  <p>我另外顺手查了 <code>bridle</code> / <code>halter</code> / <code>curb</code> / <code>yoke</code> / <code>tandem</code> / <code>axle</code> / <code>coxswain</code> / <code>tiller</code> / <code>helm</code> / <code>stirrup</code> / <code>lasso</code> / <code>kelpie</code> / <code>groom</code> / <code>tack</code> / <code>livery</code>，crates.io 上全部已被占用（一手：逐个查 crates.io API，2026-12-29）；<code>rein-rs</code> 和 <code>shuttlewright</code> 是空的。</p>
+
+  <h2>三、如果真改了：仓库里的落地成本</h2>
+  <p>以下是我在本仓库 grep 到的实际改动面（一手）：</p>
+  <table>
+    <tr><th>面</th><th>出现次数</th><th>影响</th></tr>
+    <tr><td><code>shirley-agent-sdk</code>（crate 名）</td><td>288</td><td>三个 crate 的 Cargo.toml + 所有 <code>use</code> 语句；纯机械替换</td></tr>
+    <tr><td><code>SHIRLEY_</code>（环境变量）</td><td>112</td><td>用户 .env 会失效 → 你的 key 和 workspace 设置要重写</td></tr>
+    <tr><td><code>.shirley</code>（配置/状态目录）</td><td>73</td><td>最疼：<code>~/.shirley/config.toml</code>、memory、sessions、projects.json 都在里面</td></tr>
+    <tr><td>git remote</td><td>1</td><td><code>Seann0824/Shirley</code> → 改仓库名（GitHub 侧有跳转，历史不受影响）</td></tr>
+  </table>
+  <p><strong>建议</strong>：改就只改「显示名 + 仓库名 + crate 名」这几层，<code>~/.shirley</code> 和 <code>SHIRLEY_*</code> 保留不动（或在读取时兼容旧路径）。<code>Agent.md</code> 里写了「一次性旧配置迁移代码已经删除」，所以改名不会自动搬配置：你的 <.env> 里的 key、memory 索引、历史会话都会「消失」。不值得为了一个名字花这一下。</p>
+
+  <h2>四、简历怎么写（比名字重要得多）</h2>
+  <p>面试官看的是「你独立做过一个能被讲清楚的东西」，名字只是索引。下面每一句都对应仓库里真实存在的能力，可自查、可演示。</p>
+
+  <h3>项目定位句（一行）</h3>
+  <div class="bullet"><strong>Shirley</strong> — 一个用 Rust 从零写的 coding agent harness：SDK（ReAct 流式主循环 / 上下文压缩 / 协议适配 / 沙箱）＋ ratatui TUI ＋ Tauri 2 桌面端。</div>
+  <p>想换名字，就换成：<strong>Chariot</strong> — 同上。类别词 harness 放在破折号后面，读者一眼知道是什么，名字仍然是你自己的。</p>
+
+  <h3>三条 bullet（按价值排序）</h3>
+  <div class="bullet">
+    <strong>协议适配层</strong>：把 Chat Completions / Responses / Anthropic Messages 三套协议的差异全部收敛在 adapter 层（请求编码、响应解码、流式事件解码三件套），核心 <code>Message</code> 模型零改动；统一了 reasoning 增量、tool_call 分片聚合，以及 usage 里「未上报」与「0」的区分（缓存命中率的分母语义）。
+  </div>
+  <div class="bullet">
+    <strong>上下文压缩 + 任务台账</strong>：80% 阈值触发的自动压缩（XML 结构化摘要模板、保留比可配）；压缩后仍然通过 <code>ContextProvider</code> seam 在每轮请求<em>尾部</em>注入任务台账，使其在压缩后存活，同时不移动前缀、保住 KV 缓存命中率。
+  </div>
+  <div class="bullet">
+    <strong>安全边界与诚实降级</strong>：工具执行走进程沙箱（spec / backend 抽象 / 超时外置），后端无法强制的约束（网络、文件系统隔离）显式写入 <code>degraded</code> 字段上报，而不是假装己经生效；文件读取工具用 workspace 越界校验 + 行数/字节上限 + 敏感文件拒绝来控制 context 消耗。
+  </div>
+  <div class="bullet">
+    <strong>工程质量</strong>：~100 个应用层单测 ＋ SDK 契约/集成测试（压缩重建、错误契约、工具生命周期、沙箱冒烟）；workspace 级 lint 门禁（Tier-1 deny）＋ clippy / rustfmt / cargo-audit / cargo-hack 四类 CI job。
+  </div>
+  <p class="src">数据来源：本仓库 <code>Agent.md</code> 与 <code>docs/</code>（一手，但请你自己确认面试时能现场演示；测试件数随仓库演进会变，投递前跑一遍 <code>cargo test --workspace --features server</code> 看实际数）。</p>
+
+  <h3>主动准备的两个问题</h3>
+  <ul>
+    <li>「为什么自己写 SDK 不直接用 LangChain / 现成框架？」 → 答案在仓库 <code>plan.md</code> 的那句：先实现一个场景，过程中做决定，只积累下次还会需要的能力；不为了抽象而抽象。</li>
+    <li>「沙箱现在是真隔离吗？」 → 诚实回答：目前只有 <code>ProcessBackend</code>（无隔离），并且 UI 会把降级显式告诉上层；真正的 sandbox-exec / bwrap 后端在 roadmap 里。这种「知道边界在哪」的答案比吹一句「做了沙箱」值钱。</li>
+  </ul>
+
+  <h2>五、给你的决定</h2>
+  <table>
+    <tr><th>选项</th><th>成本</th><th>我的评价</th></tr>
+    <tr><td>A. 不改名，简历描述句里写 harness</td><td>0</td><td><strong>推荐</strong>。零撞名、零改动、零配置丢失</td></tr>
+    <tr><td>B. 改叫 Chariot（或同级别专有名词）</td><td>改 crate 名 + 仓库名</td><td>可接受。前提是你不想让人看出原名的动漫关联</td></tr>
+    <tr><td>C. 改叫 Harness</td><td>同上 + 与你无关的搜索噪音</td><td>不建议。把品牌名交给了品类词</td></tr>
+  </table>
+
+  <footer>
+    证据分级：<span class="tag first">一手</span> 我直接查到的原始数据（API、官方文档、论文页面）；<span class="tag second">二手</span> 第三方转述或厂商自述，结论方向可信但数字需再核。所有 crates.io / GitHub 查询时间为 2026-12-29。
+  </footer>
+</main>
+</body>
+</html>

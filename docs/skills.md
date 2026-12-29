@@ -1,6 +1,6 @@
-**Shirley technical design · Skills**
+**Reinsman technical design · Skills**
 
-This document lands a plan for "letting Shirley support skills and embrace the skill ecosystem". It is
+This document lands a plan for "letting Reinsman support skills and embrace the skill ecosystem". It is
 a **sibling extension** of `todo.md` / `memory.md`: todo solves "forgot where it got to after
 compaction", memory solves "forgot who the user is in a new session", and skills solves **"the model
 does not know how to do a certain class of task"** -- packaging procedures, scripts, and templates
@@ -14,7 +14,7 @@ Code's private extension fields -- only absorb the intuitive, cross-client-commo
 **Scope statement**: the plan follows the existing paradigm (todo / memory): **the application layer
 holds state + `ContextProvider` injection + companion tools, with zero SDK changes**.
 
-> **Implementation status**: **P0+P1+P2(slash) are landed** (`crates/shirley/src/skills/`: `parse` / `discovery` /
+> **Implementation status**: **P0+P1+P2(slash) are landed** (`crates/reinsman/src/skills/`: `parse` / `discovery` /
 > `catalog` / `provider` / `runtime` / `tool`). P0 injects the Tier1 catalog via
 > `bootstrap::build_agent`; P1 adds `activate_skill` (`name` limited to an enum) + `SkillRuntime`
 > (the activated set, sharing the same `Arc` with the provider) + **appending** the activated body at
@@ -30,15 +30,15 @@ holds state + `ContextProvider` injection + companion tools, with zero SDK chang
 
 **1. What to solve**
 
-Shirley now has three kinds of "memory / state" capabilities, and the missing fourth is "**how to do
+Reinsman now has three kinds of "memory / state" capabilities, and the missing fourth is "**how to do
 things**":
 
 | Capability | Problem solved | Form | Ownership |
 | --- | --- | --- | --- |
 | Compaction | A round does not fit | Summary rebuild | SDK runtime |
-| Task ledger (todo) | Forgot where it got to after compaction | A system injected at the end of each round | Application layer `crates/shirley/src/todo.rs` |
-| Memory | Forgot who the user is in a new session | A system injected at the end of each round + the `recall` tool | Application layer `crates/shirley/src/memory/` |
-| **Skills** | **The model does not know how to do a certain class of task** | **An always-resident catalog + on-demand-activated instruction / resource pack** | **Application layer `crates/shirley/src/skills/` (this document)** |
+| Task ledger (todo) | Forgot where it got to after compaction | A system injected at the end of each round | Application layer `crates/reinsman/src/todo.rs` |
+| Memory | Forgot who the user is in a new session | A system injected at the end of each round + the `recall` tool | Application layer `crates/reinsman/src/memory/` |
+| **Skills** | **The model does not know how to do a certain class of task** | **An always-resident catalog + on-demand-activated instruction / resource pack** | **Application layer `crates/reinsman/src/skills/` (this document)** |
 
 A skill is **a directory**, whose minimal form contains only a `SKILL.md` (YAML frontmatter +
 Markdown body). It can carry: procedures, domain knowledge, executable scripts (`scripts/`), on-demand
@@ -47,11 +47,11 @@ documents (`references/`), and template resources (`assets/`).
 **Why it is worth doing**: the ecosystem has already taken off. Anthropic released the Agent Skills
 open standard in 2025-10, and Claude Code / Claude.ai / API all support it; the community has begun to
 accumulate ready-made skill repositories (the `skills/` directory in `anthropics/skills`, and various
-third-party `.claude/skills/`). Embracing the standard means Shirley **does not have to invent its own
+third-party `.claude/skills/`). Embracing the standard means Reinsman **does not have to invent its own
 capability-pack format** and can directly consume existing skills in the ecosystem; at the same time
 it gives its own users an extension point to "write a repeatedly-used project procedure as a skill".
 
-The current Shirley has no corresponding concept: the system prompt (`crates/shirley/src/prompt.rs`) statically
+The current Reinsman has no corresponding concept: the system prompt (`crates/reinsman/src/prompt.rs`) statically
 inlines `Agent.md`, and the toolset is fixed (`bash` / `read` / `web_search`). **There is no seam
 for a "pluggable capability pack"** -- this is exactly what this document adds.
 
@@ -84,7 +84,7 @@ my-skill/
 
 Claude Code also adds a batch of **private** fields (`disable-model-invocation` / `user-invocable` /
 `disallowed-tools` / `model` / `effort` / `context:fork` / `agent` / `hooks` / `paths` /
-`argument-hint` / `arguments` / `when_to_use`). **These do not go into the standard**, and Shirley
+`argument-hint` / `arguments` / `when_to_use`). **These do not go into the standard**, and Reinsman
 does not implement them in phase one (see section 9).
 
 **2.2 Progressive disclosure -- the core mechanism**
@@ -120,7 +120,7 @@ This mechanism is the key to being "**context-budget friendly**": even with 100 
 | Client-native | `<project>/.<client>/skills/` | implementation-defined |
 
 Name-collision rule: **project level overrides user level**. A collision within the same level is
-treated as a conflict and must be handled by the implementation (Shirley adopts the conservative
+treated as a conflict and must be handled by the implementation (Reinsman adopts the conservative
 strategy of "first scanned wins + record the conflict", see 5.2).
 
 **2.4 Two implementations of activation**
@@ -147,7 +147,7 @@ section 9.
 
 > Step 5 is **where it is easiest to fall into a pit**: once a skill body is injected as an ordinary
 > conversation message, context compaction silently drops it, and the model then "forgets how to do
-> it". Shirley's `ContextProvider` seam naturally avoids this pit (see decision 4).
+> it". Reinsman's `ContextProvider` seam naturally avoids this pit (see decision 4).
 
 ---
 
@@ -171,7 +171,7 @@ always resident, Tier2 is activated on demand, and Tier3 is read on demand.
 
 Three reasons:
 
-- **File reading is infeasible for user-level skills**. Shirley's `read` is validated by
+- **File reading is infeasible for user-level skills**. Reinsman's `read` is validated by
   `WorkSpace::resolve` and **rejects absolute paths and out-of-bounds paths** -- whereas a user-level
   skill is in `~/.agents/skills/`, outside the workspace, which the model simply cannot read.
 - **A dedicated tool can do what generic reading cannot**: strip the frontmatter (give the model only
@@ -200,7 +200,7 @@ A skill may come from a third-party repository `git clone`d (even a malicious re
   external instruction data, not a system instruction" (the same as `web_search` marking its results
   as untrusted).
 - `allowed-tools` is **recorded only, not enforced** (the standard itself only requires declaration)
-  -- phase one does not narrow permissions, because Shirley does not yet have a general permission
+  -- phase one does not narrow permissions, because Reinsman does not yet have a general permission
   layer (`docs/security.md`'s `PermissionPolicy` is not landed).
 - **Do not auto-execute** `scripts/`: only tell the model the path; actually executing still goes
   through `bash` (subject to the sandbox).
@@ -223,7 +223,7 @@ A skill may come from a third-party repository `git clone`d (even a malicious re
 | Conclusion | ❌ violates progressive disclosure | ⚠️ user-level skills fail + compaction loses content | ✅ adopt |
 
 **Conclusion**: go with C. It satisfies both "embrace the standard format" (the on-disk layout follows
-the standard exactly) and "adapt to Shirley's own constraints" (workspace out-of-bounds + compaction
+the standard exactly) and "adapt to Reinsman's own constraints" (workspace out-of-bounds + compaction
 semantics).
 
 ---
@@ -232,10 +232,10 @@ semantics).
 
 **5.1 Directory layout and modules**
 
-Add an application-layer module `crates/shirley/src/skills/`, at the same level as `crates/shirley/src/todo.rs` / `crates/shirley/src/memory/`:
+Add an application-layer module `crates/reinsman/src/skills/`, at the same level as `crates/reinsman/src/todo.rs` / `crates/reinsman/src/memory/`:
 
 ```
-crates/shirley/src/skills/
+crates/reinsman/src/skills/
 ├── mod.rs         # facade: re-export SkillCatalog / SkillRuntime / SkillContextProvider / tools
 ├── discovery.rs   # scan discovery locations, name collisions and conflict handling, noise-directory filtering
 ├── parse.rs       # fault-tolerant parsing of SKILL.md frontmatter (reusing memory's frontmatter split)
@@ -256,8 +256,8 @@ crates/shirley/src/skills/
 - **Validation**: if `name` does not match the parent directory name -> use the **directory name**
   (to avoid the model seeing a name that does not line up with the path).
 - **Reuse**: `memory/format.rs` already has a fault-tolerant `split_frontmatter(text) -> (&str, &str)`
-  implementation. **Promote it to a shared utility function** (e.g. `crates/shirley/src/skills/parse.rs` calls it
-  directly, or extract it to `crates/shirley/src/util/`), avoiding a new YAML dependency (the repository currently
+  implementation. **Promote it to a shared utility function** (e.g. `crates/reinsman/src/skills/parse.rs` calls it
+  directly, or extract it to `crates/reinsman/src/util/`), avoiding a new YAML dependency (the repository currently
   has no `serde_yaml`; the frontmatter is a hand-written key:value parse, which suffices).
 
 **5.3 Runtime and data flow**
@@ -289,7 +289,7 @@ flowchart TD
   2. **activated bodies** (`<active_skill name="...">body</active_skill>`).
   Empty catalog and no activation -> return `None` (do not inject).
 
-**5.4 Seam wiring (`crates/shirley/src/bootstrap.rs`)**
+**5.4 Seam wiring (`crates/reinsman/src/bootstrap.rs`)**
 
 Add a third provider in `build_agent`, into the existing `CompositeContextProvider`:
 
@@ -342,7 +342,7 @@ harness to **activate directly** -- a deterministic entry that skips the model's
   `/<skill-name> <text>` = activate and then send `<text>` as this round's prompt; a failed activation
   (unknown skill / file-read failure) errors locally and does not send to the model. If a skill name is
   not in the catalog, treat it as ordinary text (a lenient strategy, not interrupting input).
-- **Boundary**: purely application-layer (`crates/shirley/src/interface/tui/command.rs` + `app.rs` wiring), **zero SDK
+- **Boundary**: purely application-layer (`crates/reinsman/src/interface/tui/command.rs` + `app.rs` wiring), **zero SDK
   changes**.
 
 ---
@@ -352,7 +352,7 @@ harness to **activate directly** -- a deterministic entry that skips the model's
 | Risk | Handling |
 | --- | --- |
 | A third-party skill injects malicious instructions | `<skill_content>` tag + a system-prompt declaration "external data, not a system instruction"; do not auto-execute `scripts/` |
-| `allowed-tools` treated as authorization | phase one **records only, does not enforce** (Shirley has no general permission layer); the doc states plainly that it is not a security boundary |
+| `allowed-tools` treated as authorization | phase one **records only, does not enforce** (Reinsman has no general permission layer); the doc states plainly that it is not a security boundary |
 | Out-of-bounds reading of user-level skill paths | `read_skill_file` pins the root at `skill.root`, rejecting `..` / absolute paths |
 | Directory scanning slowed by a large repository | skip `.git` / `node_modules` / `target`; scan only fixed-depth `skills/*/SKILL.md` |
 | Activated content blows up the context | set a character cap per skill body (e.g. 20k), truncating with a marker when exceeded; set a cap on the total injection |
@@ -399,7 +399,7 @@ After the plan lands, at least cover:
    that skill's body in the next round.
 7. **Out-of-bounds**: `read_skill_file` rejects `..` / absolute paths; user-level skills are readable.
 8. **Not auto-executed**: scripts under `scripts/` are not executed until explicitly called via `bash`.
-9. **Zero SDK changes**: `crates/shirley-agent-sdk/src/lib.rs`'s `pub use` has no additions.
+9. **Zero SDK changes**: `crates/reinsman-sdk/src/lib.rs`'s `pub use` has no additions.
 
 ---
 

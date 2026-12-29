@@ -1,4 +1,4 @@
-# Shirley technical design · Plugins and plugin marketplace (detailed design)
+# Reinsman technical design · Plugins and plugin marketplace (detailed design)
 
 > Companion document: `docs/plugin-marketplace.md` (direction and decisions). This document lands it
 > into **implementable interfaces, types, wiring, data flow, and tests**. **Status: design (not
@@ -15,7 +15,7 @@
 
 ```
 local plugin directory my-plugin/
-  ├── shirley-plugin.json      # manifest
+  ├── reinsman-plugin.json      # manifest
   ├── skills/weather/SKILL.md  # kind=skill
   └── mcp.json                 # kind=mcp (stdio server)
 
@@ -30,9 +30,9 @@ instructions -- **once this is through, the marketplace is just its UI**.
 **Layers (following the repository's existing paradigm)**:
 
 ```
-application layer crates/shirley/src/plugins/ (new in this document, at the same level as crates/shirley/src/skills/)
+application layer crates/reinsman/src/plugins/ (new in this document, at the same level as crates/reinsman/src/skills/)
 ├── mod.rs          # facade: PluginHost / re-exports
-├── manifest.rs     # shirley-plugin.json parsing (lenient)
+├── manifest.rs     # reinsman-plugin.json parsing (lenient)
 ├── model.rs        # the normalized Plugin model (kind enum)
 ├── discovery.rs    # scan plugin directories / git sources
 ├── registry.rs     # enabled-plugin registration (plugins.json read/write + lock)
@@ -41,12 +41,12 @@ application layer crates/shirley/src/plugins/ (new in this document, at the same
 └── wire.rs         # bootstrap wiring: turn the normalized model into "skill list + tool factory + command candidates"
 ```
 
-The SDK (`crates/shirley-agent-sdk/`) is **untouched**. Plugin registration reuses two existing
+The SDK (`crates/reinsman-sdk/`) is **untouched**. Plugin registration reuses two existing
 seams: `ToolManager::register` (tools) and `SkillCatalog` / `SkillContextProvider` (skills).
 
 ---
 
-## 2. Normalized model (`crates/shirley/src/plugins/model.rs`)
+## 2. Normalized model (`crates/reinsman/src/plugins/model.rs`)
 
 ```rust
 /// An imported plugin (after normalization). Every kind is a "declaration"; registration happens later.
@@ -108,23 +108,23 @@ pub enum McpTransport {
 
 ---
 
-## 3. Manifest (`crates/shirley/src/plugins/manifest.rs`)
+## 3. Manifest (`crates/reinsman/src/plugins/manifest.rs`)
 
-**File**: `shirley-plugin.json` (the plugin root).
+**File**: `reinsman-plugin.json` (the plugin root).
 
 ```json
 {
   "name": "flight",
   "version": "1.0.0",
   "description": "Flight lookup + route map",
-  "author": { "name": "Shirley" },
+  "author": { "name": "Reinsman" },
   "capabilities": {
     "skills": ["skills/"],
     "commands": ["commands/"],
     "mcp": ["mcp.json"]
   },
   "requires": {
-    "shirley": ">=0.1",
+    "reinsman": ">=0.1",
     "permissions": ["network", "sandbox:bash"]
   }
 }
@@ -134,7 +134,7 @@ pub enum McpTransport {
 
 | Case | Handling |
 | --- | --- |
-| Missing `shirley-plugin.json` | treat as a **convention-directory plugin**: if `skills/` `commands/` `mcp.json` exist, accept them (compatible with the Claude Code style) |
+| Missing `reinsman-plugin.json` | treat as a **convention-directory plugin**: if `skills/` `commands/` `mcp.json` exist, accept them (compatible with the Claude Code style) |
 | Missing `name` | use the directory name (the same as a skill name taking the directory name) |
 | Missing `version` | `"0.0.0"`; fall back to `source.rev` in the lock |
 | Missing `capabilities` | fall back to convention-directory auto-discovery |
@@ -152,15 +152,15 @@ what it can".
 
 | Level | Path | Description |
 | --- | --- | --- |
-| Project level | `<root>/.shirley/plugins/<name>/` | travels with the repository |
-| User level | `~/.shirley/plugins/<name>/` | global |
-| git source | `~/.shirley/plugins/.cache/<name>@<rev>/` | where `/plugin add <url>` lands after fetching |
+| Project level | `<root>/.reinsman/plugins/<name>/` | travels with the repository |
+| User level | `~/.reinsman/plugins/<name>/` | global |
+| git source | `~/.reinsman/plugins/.cache/<name>@<rev>/` | where `/plugin add <url>` lands after fetching |
 
 Difference from skills: **skills are "use as soon as scanned", plugins are "only take effect when
 explicitly enabled"** (decision 5). So discovery (scan) and enabling (enabled) are two separate
 things.
 
-### 4.2 Enable registration (`~/.shirley/plugins.json`)
+### 4.2 Enable registration (`~/.reinsman/plugins.json`)
 
 ```json
 {
@@ -201,7 +201,7 @@ producing a `PluginHost` (read-only, shared across sessions). **But MCP connecti
 
 ---
 
-## 5. Adapter layer: importers (`crates/shirley/src/plugins/importer/`)
+## 5. Adapter layer: importers (`crates/reinsman/src/plugins/importer/`)
 
 ```rust
 /// Translate a source into a normalized Plugin. Only does mapping; does not register, execute, or start processes.
@@ -215,7 +215,7 @@ pub trait PluginImporter: Send + Sync {
 
 ### 5.1 NativeImporter (P0)
 
-Reads `shirley-plugin.json`; if missing, convention-directory discovery. **Always the fallback** (put
+Reads `reinsman-plugin.json`; if missing, convention-directory discovery. **Always the fallback** (put
 at the end of the chain).
 
 ### 5.2 ClaudeCodeImporter (P2)
@@ -270,7 +270,7 @@ let importers: Vec<Box<dyn PluginImporter>> = vec![
 
 ---
 
-## 6. MCP subsystem (`crates/shirley/src/plugins/mcp/`) -- the heaviest part
+## 6. MCP subsystem (`crates/reinsman/src/plugins/mcp/`) -- the heaviest part
 
 MCP is the only proper way to "add tools at runtime". Three things to design: **transport / client /
 tool wrapping**.
@@ -452,7 +452,7 @@ capabilities"**.
 ### 8.1 Add a `CommandOutcome` branch + `Builtin`
 
 ```rust
-// crates/shirley/src/interface/tui/command.rs
+// crates/reinsman/src/interface/tui/command.rs
 enum Builtin { Init, Model, Rewind, Session, Login, Plugin }  // add Plugin
 
 pub enum CommandOutcome {
@@ -576,7 +576,7 @@ singleton** (at the same level as `model_catalog`).
 
 ```json
 {
-  "name": "shirley-official",
+  "name": "reinsman-official",
   "plugins": [
     { "name": "flight", "source": "./plugins/flight", "description": "...", "version": "1.0.0" },
     { "name": "weather", "source": "https://github.com/x/weather-plugin", "version": "2.1.0" }
@@ -648,33 +648,33 @@ connect** to an MCP server.
 **Created (application layer)**:
 
 ```
-crates/shirley/src/plugins/mod.rs
-crates/shirley/src/plugins/manifest.rs
-crates/shirley/src/plugins/model.rs
-crates/shirley/src/plugins/discovery.rs
-crates/shirley/src/plugins/registry.rs
-crates/shirley/src/plugins/importer/mod.rs
-crates/shirley/src/plugins/importer/native.rs
-crates/shirley/src/plugins/importer/claude_code.rs   # P2
-crates/shirley/src/plugins/importer/codex.rs         # P2
-crates/shirley/src/plugins/mcp/mod.rs
-crates/shirley/src/plugins/mcp/transport.rs
-crates/shirley/src/plugins/mcp/client.rs
-crates/shirley/src/plugins/mcp/tool.rs
-crates/shirley/src/plugins/wire.rs
+crates/reinsman/src/plugins/mod.rs
+crates/reinsman/src/plugins/manifest.rs
+crates/reinsman/src/plugins/model.rs
+crates/reinsman/src/plugins/discovery.rs
+crates/reinsman/src/plugins/registry.rs
+crates/reinsman/src/plugins/importer/mod.rs
+crates/reinsman/src/plugins/importer/native.rs
+crates/reinsman/src/plugins/importer/claude_code.rs   # P2
+crates/reinsman/src/plugins/importer/codex.rs         # P2
+crates/reinsman/src/plugins/mcp/mod.rs
+crates/reinsman/src/plugins/mcp/transport.rs
+crates/reinsman/src/plugins/mcp/client.rs
+crates/reinsman/src/plugins/mcp/tool.rs
+crates/reinsman/src/plugins/wire.rs
 ```
 
 **Changed (application layer)**:
 
 | File | Change |
 | --- | --- |
-| `crates/shirley/src/main.rs` | `mod plugins;` |
-| `crates/shirley/src/bootstrap.rs` | `assemble` adds `PluginHost::load`; `build_agent` merges skills + registers MCP tools; `AgentFactory` adds a `plugin_host` field |
-| `crates/shirley/src/interface/tui/command.rs` | `Builtin::Plugin` + `CommandOutcome::PluginManager` |
-| `crates/shirley/src/interface/tui/app.rs` | plugin panel state + operation wiring |
-| `crates/shirley/src/interface/tui/ui.rs` | plugin panel rendering |
-| `crates/shirley/src/interface/desktop/*` | `agent_list_plugins` / `agent_add_plugin` / ... commands |
-| `crates/shirley/src/skills/catalog.rs` | `SkillCatalog::with_plugin_skills` (union + collision rules) |
+| `crates/reinsman/src/main.rs` | `mod plugins;` |
+| `crates/reinsman/src/bootstrap.rs` | `assemble` adds `PluginHost::load`; `build_agent` merges skills + registers MCP tools; `AgentFactory` adds a `plugin_host` field |
+| `crates/reinsman/src/interface/tui/command.rs` | `Builtin::Plugin` + `CommandOutcome::PluginManager` |
+| `crates/reinsman/src/interface/tui/app.rs` | plugin panel state + operation wiring |
+| `crates/reinsman/src/interface/tui/ui.rs` | plugin panel rendering |
+| `crates/reinsman/src/interface/desktop/*` | `agent_list_plugins` / `agent_add_plugin` / ... commands |
+| `crates/reinsman/src/skills/catalog.rs` | `SkillCatalog::with_plugin_skills` (union + collision rules) |
 | `Cargo.toml` | MCP needs tokio's process/io feature (`tokio` already present); HTTP uses `reqwest` (already present) |
 
 **Zero SDK changes** (hard constraint). If 9.2 finds a seam must be added (e.g. tool hot registration),

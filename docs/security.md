@@ -1,4 +1,4 @@
-**Shirley technical design · Security and permissions (P0)**
+**Reinsman technical design · Security and permissions (P0)**
 
 **Current status (2026-10-24):** the per-call permission layer has been removed by product
 decision. Tools execute directly; there is no capability profile, Jev sidecar review,
@@ -49,7 +49,7 @@ LOCAL_BASE_URL=http://127.0.0.1:8788/v1/chat/completions
 LOCAL_CONTEXT_WINDOW_TOKENS=104858
 ```
 
-3. Add default redaction on the `read` tool side: reject when it matches patterns such as `.env`, `*.pem`, `id_rsa*`, `*.key` (**implemented**, see `crates/shirley/src/tools/read.rs::is_secret_file`).
+3. Add default redaction on the `read` tool side: reject when it matches patterns such as `.env`, `*.pem`, `id_rsa*`, `*.key` (**implemented**, see `crates/reinsman/src/tools/read.rs::is_secret_file`).
 4. Long term: do not persist secrets to disk; inject them at startup from the environment or the system keychain.
 
 **4. Workspace isolation**
@@ -57,7 +57,7 @@ LOCAL_CONTEXT_WINDOW_TOKENS=104858
 Introduce the workspace concept on the SDK side; all file-type tools and the cwd of `bash` are constrained by it:
 
 ```rust
-// crates/shirley-agent-sdk/src/workspace.rs (new)
+// crates/reinsman-sdk/src/workspace.rs (new)
 pub struct Workspace {
     root: PathBuf,          // canonicalized absolute path
 }
@@ -88,7 +88,7 @@ Key points:
 Upgrade the hard-coded blacklist into a policy object inside the SDK:
 
 ```rust
-// crates/shirley-agent-sdk/src/permission.rs (new)
+// crates/reinsman-sdk/src/permission.rs (new)
 pub enum Decision {
     Allow,
     Deny { reason: String },
@@ -139,7 +139,7 @@ Keep `bash -c` (otherwise normal usage such as pipes and redirection would break
 
 **6.3 Audit**
 
-Record `(timestamp, tool, arguments, decision, exit_code)` for each tool call to `~/.shirley/audit.log`. When a long task goes wrong, this is the only basis for retrospective analysis.
+Record `(timestamp, tool, arguments, decision, exit_code)` for each tool call to `~/.reinsman/audit.log`. When a long task goes wrong, this is the only basis for retrospective analysis.
 
 **7. Acceptance**
 

@@ -1,4 +1,4 @@
-**Shirley technical design · Runtime hardening (P0)**
+**Reinsman technical design · Runtime hardening (P0)**
 
 **1. Current state and risks**
 
@@ -15,7 +15,7 @@ The main loop of `run_stream` currently has only one exit -- "this round has no 
 Retry, degradation, and cancellation semantics all depend on "can this error be retried". Right now `ModelError = String` throws away the status code and semantics entirely.
 
 ```rust
-// crates/shirley-agent-sdk/src/adapter/error.rs (new)
+// crates/reinsman-sdk/src/adapter/error.rs (new)
 #[derive(Debug, thiserror::Error)]
 pub enum ModelError {
     #[error("network request failed: {0}")]

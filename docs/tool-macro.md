@@ -1,9 +1,9 @@
-**Shirley technical design · Tool macro expressiveness (Tool Macro)**
+**Reinsman technical design · Tool macro expressiveness (Tool Macro)**
 
 > **Status: implemented.** The `#[tool]` function macro now supports optional companion hooks
 > `on_register = fn_name` / `on_unregister = fn_name`, and the macro wires the hooks into the generated `impl Tool`.
-> Contract tests are in `crates/shirley-agent-sdk/tests/tool_lifecycle.rs` (SDK side) and
-> `crates/shirley/src/tools/web_search.rs` (application side). For the trait-side mechanism, see `docs/tool-lifecycle.md`.
+> Contract tests are in `crates/reinsman-sdk/tests/tool_lifecycle.rs` (SDK side) and
+> `crates/reinsman/src/tools/web_search.rs` (application side). For the trait-side mechanism, see `docs/tool-lifecycle.md`.
 >
 > The body of this document preserves the reasoning from the planning phase and the **rejected alternatives**; **the wording in the "final plan" section below is authoritative**.
 
@@ -13,9 +13,9 @@ The `#[tool]` macro originally could only generate **stateless** tools -- the `G
 
 ```rust
 struct GenerateTool {
-    definition: ::shirley_agent_sdk::ToolDefinition,
+    definition: ::reinsman_sdk::ToolDefinition,
 }
-pub fn tool() -> impl ::shirley_agent_sdk::Tool + 'static {
+pub fn tool() -> impl ::reinsman_sdk::Tool + 'static {
     GenerateTool { definition: definition() }
 }
 ```
@@ -119,7 +119,7 @@ fn web_search_on_unregister(ctx: &mut ToolContext) -> Result<(), ToolError> {
 The macro inserts overrides into the generated `impl Tool`:
 
 ```rust
-fn on_register(&mut self, ctx: &mut ::shirley_agent_sdk::ToolContext) -> Result<(), ::shirley_agent_sdk::ToolError> {
+fn on_register(&mut self, ctx: &mut ::reinsman_sdk::ToolContext) -> Result<(), ::reinsman_sdk::ToolError> {
     super::web_search_on_register(ctx)
 }
 ```

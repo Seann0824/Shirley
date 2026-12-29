@@ -1,0 +1,22 @@
+[package]
+name = "reinsman-sdk-macros"
+version = "0.0.4"
+edition = "2024"
+description = "Procedural macros for reinsman-sdk (the #[tool] attribute)"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Seann0824/Reinsman"
+keywords = ["agent", "ai", "llm", "tools"]
+readme = "README.md"
+categories = ["development-tools::procedural-macro-helpers"]
+
+
+[lib]
+proc-macro = true
+
+[dependencies]
+syn = { version = "3.0.6", features = ["full"] }
+proc-macro2 = "1.0.107"
+quote = "1.0.47"
+
+[lints]
+workspace = true

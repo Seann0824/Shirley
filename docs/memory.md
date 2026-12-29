@@ -1,4 +1,4 @@
-**Shirley technical design · Memory system**
+**Reinsman technical design · Memory system**
 
 > Optional cross-device personal-memory sync and legacy-entry review are implemented; see [memory-sync.md](./memory-sync.md). Project memory stays on the execution host. The original local-only privacy assumptions below no longer apply when sharing is enabled.
 
@@ -16,7 +16,7 @@ take only its intuitive parts and avoid the pits it fell into (see section 7).
 **Scope statement**: this round only does the plan and the minimal landing (V1); no vector database /
 embeddings / graph database.
 
-> **Implementation status (V1 + V2 + V2.5 landed)**: `crates/shirley/src/memory/` (the seven modules `format` /
+> **Implementation status (V1 + V2 + V2.5 landed)**: `crates/reinsman/src/memory/` (the seven modules `format` /
 > `store` / `index` / `provider` / `curator` / `embed` / `vector`) + application-layer wiring
 > (`bootstrap.rs` / `interface/session/mod.rs` / TUI / desktop). **The SDK is unchanged**; it only reuses
 > the existing seam `ContextProvider`. V2.5 = retrieval upgraded to **hybrid retrieval (BM25 +
@@ -27,7 +27,7 @@ embeddings / graph database.
 
 **1. What to solve**
 
-Shirley is now "each session is an island": `session.rs` persists each session's raw Messages as
+Reinsman is now "each session is an island": `session.rs` persists each session's raw Messages as
 JSONL and rebuilds the `Agent` on restore, but **switching to another session, or opening a new one,
 leaves the model knowing nothing about the user**. `plan.md` lines 224-272 already set the direction,
 and the pain point can be summed up in one sentence:
@@ -39,7 +39,7 @@ There are three hard constraints around it (all from the user's reflection on th
 the memory design):
 
 1. **Complexity**: the previous version (AgentLab-style) depends on PG + pgvector + Neo4j + Ollama,
-   plus programmatic LLM extraction. **Shirley must be light and zero-external-service.**
+   plus programmatic LLM extraction. **Reinsman must be light and zero-external-service.**
 2. **Evidence**: a memory entry with no provenance cannot be traced back when it is wrong. **Every
    memory must be able to answer "which piece of evidence did this come from".**
 3. **Conflict handling**: relying on "keep the latest" or having the model guess irreversibly loses
@@ -62,7 +62,7 @@ And one **experience** requirement:
 Chapter 3 ranks storage formats by "decreasing simplicity / increasing expressiveness" into four
 tiers (Simple Notes -> Enhanced Notes -> JSON Cards -> Advanced JSON Cards), and concludes with a
 **hybrid mode**: structured cards for a small amount of key data, simple notes for a large amount of
-non-key facts. Shirley uses a **Markdown directory + YAML frontmatter** to cover both tiers at once --
+non-key facts. Reinsman uses a **Markdown directory + YAML frontmatter** to cover both tiers at once --
 the body is the note, the frontmatter is the structured fields.
 
 **Body contract (2026-10 revision)**: the **first line of the body is a one-sentence summary** (for
@@ -149,7 +149,7 @@ in (`store.rs::write_entry` -> `root_for_domain`): `personal` lands in the globa
 lands in the workspace root. Each root has the same directory structure.
 
 ```
-~/.shirley/memory/        # personal domain: user profile / preferences / cross-project facts
+~/.reinsman/memory/        # personal domain: user profile / preferences / cross-project facts
 ├── core.md                         # * always-resident layer: projection of this root's active entries (<= 2000 chars)
 ├── index.md                        # the program-maintained index page (one line each: id / type / summary / path)
 ├── vectors.json                    # semantic vector sidecar (V2.5, one per root)
@@ -158,10 +158,10 @@ lands in the workspace root. Each root has the same directory structure.
 ├── procedures/                     # procedural memory: behavior flows ("X first, then Y")
 └── facts/                          # semantic facts (profile / cross-project knowledge)
 
-~/.shirley/workspaces/<workspace-id>/memory/             # project domain: specific to the current workspace (stored globally, isolated per workspace)
+~/.reinsman/workspaces/<workspace-id>/memory/             # project domain: specific to the current workspace (stored globally, isolated per workspace)
 ├── core.md / index.md / vectors.json
 ├── episodic/ preferences/ procedures/ facts/
-~/.shirley/workspaces/<workspace-id>/sessions/*.jsonl    # raw evidence layer (already present, append-only)
+~/.reinsman/workspaces/<workspace-id>/sessions/*.jsonl    # raw evidence layer (already present, append-only)
 ```
 
 The semantic types align with chapter 3's three cognitive-science memory classes (episodic /
@@ -314,7 +314,7 @@ Three tasks, landed one by one:
 **5.3 Review: honest degradation, not pretending to be dual-model**
 
 Chapter 3 suggests Proposer / Reviewer use **models from different families** (cross-source mutual
-review). A local CLI is expensive, so Shirley **degrades in V1** to "same model with an independent
+review). A local CLI is expensive, so Reinsman **degrades in V1** to "same model with an independent
 prompt + deterministic checks":
 
 - Deterministic checks (not relying on an LLM): the frontmatter schema is valid, the `source` file
@@ -345,7 +345,7 @@ solve future tasks, and cannot change the environment / enter the trajectory / c
 agent's budget / expose future tasks**; **if there is no safe read-only surface, fall back to pure
 trajectory curation**.
 
-Landed in Shirley (V1 simplification):
+Landed in Reinsman (V1 simplification):
 
 - **The "environment" is the workspace**: read-only probing = the existing `read` / directory
   listing (the SDK's `WorkSpace` already guarantees out-of-bounds rejection); no new tools, no write
@@ -358,7 +358,7 @@ Landed in Shirley (V1 simplification):
   work_done / technical_details / important_files / next_steps / checkpoint_title`). The key
   boundaries are worth copying: **the distiller cannot see terminal feedback, cannot write memory,
   and treats the rollout as partial evidence rather than ground truth** -- one pass does not
-  automatically verify every intermediate assumption. Shirley V1 can skip the standalone distiller
+  automatically verify every intermediate assumption. Reinsman V1 can skip the standalone distiller
   first, but the curator's input prompt should carry the same boundary declaration.
 
 Effect (paper measurements, as directional reference): on CLBench, probing raises the pass rate
@@ -404,7 +404,7 @@ mechanistic explanation, not an established subgroup effect).
 
 **Must avoid** (the parts AgentLab "implemented badly"):
 
-- x Heavy backend (PG + pgvector + Neo4j + Ollama) -- violates Shirley's "zero dependency, light";
+- x Heavy backend (PG + pgvector + Neo4j + Ollama) -- violates Reinsman's "zero dependency, light";
 - x **Programmatic LLM extraction** (calling an LLM for conflict adjudication on every add) -- high
   cost, tying memory to model calls;
 - x Hard-coded magic numbers for semantic routing / importance, `unwrap_or_default()` breaking the
@@ -413,7 +413,7 @@ mechanistic explanation, not an established subgroup effect).
 - x **Only registering tools + system_prompt guidance, without automatic injection** -- exactly the
   source of "unstable experience".
 
-**Shirley does the opposite**: light, pure markdown, model-driven (the AI writes proactively + a
+**Reinsman does the opposite**: light, pure markdown, model-driven (the AI writes proactively + a
 background curator organizes automatically), **automatically injecting the always-resident layer**.
 
 ---
@@ -439,7 +439,7 @@ background curator organizes automatically), **automatically injecting the alway
 **9. Implementation location**
 
 ```
-crates/shirley/src/memory/
+crates/reinsman/src/memory/
 ├── format.rs    # entry schema (frontmatter parse / serialize)
 ├── store.rs     # MemoryStore: markdown directory read/write
 ├── index.rs     # index.md maintenance + retrieval (BM25 / vector / hybrid_search RRF fusion)
@@ -451,11 +451,11 @@ crates/shirley/src/memory/
 
 | File | Responsibility |
 | --- | --- |
-| `crates/shirley/src/memory/` (**application layer**) | the five submodules above |
-| `crates/shirley/src/bootstrap.rs` (application layer) | `build_agent` creates a fresh `Arc<MemoryRuntime>` per session, and via `CompositeContextProvider` combines `TodoContextProvider` and `MemoryContextProvider` into a **single** `context_provider` injection (the SDK's `Agent` takes only one provider, hence this glue). Returns `BuiltAgent { agent, memory }` -- bringing the `MemoryRuntime` handle back to the driver |
-| `crates/shirley/src/interface/session/mod.rs` (application layer) | `Session` holds `memory: Option<Arc<MemoryRuntime>>` (one per session, with an independent query slot); on leaving the foreground, `switch_to` / `create_new` calls `spawn_curation` (`Handle::try_current()` guard, background best-effort) |
-| `crates/shirley/src/interface/tui/mod.rs` / `desktop/shell.rs` (application layer) | before starting a round, `memory.set_query(this round's user input)` and **`await prefetch_query_vector()`** -- `ContextProvider::context()` is a **synchronous** interface while embedding is async HTTP, so the query vector must be **pre-fetched before entering `run_stream`** and put into an in-memory slot; `context()` only reads the slot and does no network |
-| `crates/shirley-agent-sdk/src/runtime/context.rs` (SDK) | reuses the existing generic seam `ContextProvider`, **unchanged** |
+| `crates/reinsman/src/memory/` (**application layer**) | the five submodules above |
+| `crates/reinsman/src/bootstrap.rs` (application layer) | `build_agent` creates a fresh `Arc<MemoryRuntime>` per session, and via `CompositeContextProvider` combines `TodoContextProvider` and `MemoryContextProvider` into a **single** `context_provider` injection (the SDK's `Agent` takes only one provider, hence this glue). Returns `BuiltAgent { agent, memory }` -- bringing the `MemoryRuntime` handle back to the driver |
+| `crates/reinsman/src/interface/session/mod.rs` (application layer) | `Session` holds `memory: Option<Arc<MemoryRuntime>>` (one per session, with an independent query slot); on leaving the foreground, `switch_to` / `create_new` calls `spawn_curation` (`Handle::try_current()` guard, background best-effort) |
+| `crates/reinsman/src/interface/tui/mod.rs` / `desktop/shell.rs` (application layer) | before starting a round, `memory.set_query(this round's user input)` and **`await prefetch_query_vector()`** -- `ContextProvider::context()` is a **synchronous** interface while embedding is async HTTP, so the query vector must be **pre-fetched before entering `run_stream`** and put into an in-memory slot; `context()` only reads the slot and does no network |
+| `crates/reinsman-sdk/src/runtime/context.rs` (SDK) | reuses the existing generic seam `ContextProvider`, **unchanged** |
 
 - The optional `remember` / `recall` memory tools go through an application-layer `Tool` (a
   hand-written `impl Tool`), **not into the SDK**.
@@ -480,7 +480,7 @@ crates/shirley/src/memory/
 3. Two conflicting preferences can coexist via a `supersedes` timeline, and retrieval sorts by time;
 4. When memory is empty, **it is not injected** and does not degrade the status quo.
 
-**V2 landing notes** (implementation in `crates/shirley/src/memory/`):
+**V2 landing notes** (implementation in `crates/reinsman/src/memory/`):
 
 - **V2-A retrieval upgraded to BM25** (`index.rs`): term-frequency saturation + document-length
   normalization + IDF; field differences are kept as **weighted term frequency** (`subject` x3 / body

@@ -11,10 +11,10 @@ if (process.platform !== "darwin") {
 }
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const source = join(root, "crates/shirley/src/interface/desktop/assets");
-const brand = join(root, "crates/shirley/src/interface/desktop/web/public/brand");
-const icons = join(root, "crates/shirley/icons");
-const temporary = mkdtempSync(join(tmpdir(), "shirley-brand-"));
+const source = join(root, "crates/reinsman/src/interface/desktop/assets");
+const brand = join(root, "crates/reinsman/src/interface/desktop/web/public/brand");
+const icons = join(root, "crates/reinsman/icons");
+const temporary = mkdtempSync(join(tmpdir(), "reinsman-brand-"));
 mkdirSync(brand, { recursive: true });
 mkdirSync(icons, { recursive: true });
 
@@ -24,11 +24,11 @@ function resize(input, output, size) {
 
 try {
   // Web artwork keeps the square, fully opaque portrait the interface expects.
-  const appIcon = join(temporary, "shirley-app-icon-rgba.png");
-  execFileSync("swift", [join(root, "scripts/encode-desktop-icon.swift"), join(source, "shirley-app-icon.png"), appIcon]);
-  resize(join(source, "shirley-character.png"), join(brand, "shirley-character.png"), 1152);
-  resize(appIcon, join(brand, "shirley-logo.png"), 256);
-  resize(appIcon, join(brand, "shirley-avatar.png"), 256);
+  const appIcon = join(temporary, "reinsman-app-icon-rgba.png");
+  execFileSync("swift", [join(root, "scripts/encode-desktop-icon.swift"), join(source, "reinsman-app-icon.png"), appIcon]);
+  resize(join(source, "reinsman-character.png"), join(brand, "reinsman-character.png"), 1152);
+  resize(appIcon, join(brand, "reinsman-logo.png"), 256);
+  resize(appIcon, join(brand, "reinsman-avatar.png"), 256);
 
   // Native icons use the macOS grid: continuous-corner squircle on an 824/1024
   // body, so Dock and Finder match the size and shape of system icons. The
@@ -37,10 +37,10 @@ try {
   // read lighter and smaller than its neighbours even though the body was
   // already grid-correct.
   const artworkZoom = "1.10";
-  const macIcon = join(temporary, "shirley-app-icon-macos.png");
+  const macIcon = join(temporary, "reinsman-app-icon-macos.png");
   execFileSync("swift", [
     join(root, "scripts/render-desktop-icon.swift"),
-    join(source, "shirley-app-icon.png"),
+    join(source, "reinsman-app-icon.png"),
     macIcon,
     artworkZoom,
   ]);
@@ -48,7 +48,7 @@ try {
     resize(macIcon, join(icons, filename), size);
   }
 
-  const iconset = join(temporary, "Shirley.iconset");
+  const iconset = join(temporary, "Reinsman.iconset");
   mkdirSync(iconset);
   for (const size of [16, 32, 128, 256, 512]) {
     resize(macIcon, join(iconset, `icon_${size}x${size}.png`), size);
@@ -79,7 +79,7 @@ try {
     offset += images[index].length;
   });
   writeFileSync(join(icons, "icon.ico"), Buffer.concat([directory, ...images]));
-  console.log("Exported Shirley web artwork, PNG app icons, macOS ICNS and Windows ICO.");
+  console.log("Exported Reinsman web artwork, PNG app icons, macOS ICNS and Windows ICO.");
 } finally {
   rmSync(temporary, { recursive: true, force: true });
 }

@@ -1,4 +1,4 @@
-# Shirley technical design · Plugins and the plugin marketplace (plugin / marketplace)
+# Reinsman technical design · Plugins and the plugin marketplace (plugin / marketplace)
 
 > **Status: design exploration (not landed).** This document only converges direction and reasons
 > through decisions; it contains no implementation commitment. The goal is to converge the scattered
@@ -10,14 +10,14 @@
 
 **1. What it solves**
 
-Shirley now has three kinds of "pluggable capability", but they are **each independent, each
+Reinsman now has three kinds of "pluggable capability", but they are **each independent, each
 discovered on their own, each injected on their own**:
 
 | Existing capability | Landing point | Discovery | Injection seam |
 | --- | --- | --- | --- |
-| skill (`docs/skills.md`) | `crates/shirley/src/skills/` | scan `.agents/skills` / `.claude/skills` | `SkillCatalog` + `SkillRuntime` + `ContextProvider` |
-| memory / ledger | `crates/shirley/src/memory/` `crates/shirley/src/todo.rs` | fixed | `ContextProvider` |
-| tools | `crates/shirley/src/tools/` | **hard-coded at compile time** (`bootstrap::assemble_tools`) | `ToolManager::register` |
+| skill (`docs/skills.md`) | `crates/reinsman/src/skills/` | scan `.agents/skills` / `.claude/skills` | `SkillCatalog` + `SkillRuntime` + `ContextProvider` |
+| memory / ledger | `crates/reinsman/src/memory/` `crates/reinsman/src/todo.rs` | fixed | `ContextProvider` |
+| tools | `crates/reinsman/src/tools/` | **hard-coded at compile time** (`bootstrap::assemble_tools`) | `ToolManager::register` |
 
 There are three layers to the problem:
 
@@ -27,7 +27,7 @@ There are three layers to the problem:
    be scattered together by **directory convention**, with no manifest, no version, no dependencies,
    no enable/disable.
 2. **Tools are hard-coded at compile time.** Beyond `bash` / `read` / `web_search`, the user
-   **cannot** add tools to Shirley at runtime -- unless they modify Rust and recompile. This is the
+   **cannot** add tools to Reinsman at runtime -- unless they modify Rust and recompile. This is the
    biggest experience gap compared with Claude Code / Codex.
 3. **Compatibility is zero.** The ecosystem has already accumulated a large number of Claude Code
    plugins, MCP servers, and Codex configs. We have **no entry point** to consume them.
@@ -65,7 +65,7 @@ single-file manifest + git source**.
 **2.2 Codex** (`config.toml`-driven, no concept of a "plugin")
 
 - All config is in `~/.codex/config.toml` (`[mcp_servers]` / `[profiles]` / custom providers).
-- Skills are in `~/.agents/skills` and repo `.agents/skills` (**the same standard as Shirley**).
+- Skills are in `~/.agents/skills` and repo `.agents/skills` (**the same standard as Reinsman**).
 - Slash commands = `~/.codex/prompts/*.md` (`/prompts:<name>`, `$1..$9` / `$ARGUMENTS`).
 - Project instructions = the `AGENTS.md` chain.
 
@@ -97,10 +97,10 @@ kind of capability.
 
 **3. Core decisions**
 
-**Decision 1: plugin = container, capability = kind; Shirley only recognizes the "normalized plugin
+**Decision 1: plugin = container, capability = kind; Reinsman only recognizes the "normalized plugin
 model".**
 
-Do not invent a "Shirley plugin runtime". Define a **normalized model**, into which foreign formats
+Do not invent a "Reinsman plugin runtime". Define a **normalized model**, into which foreign formats
 (Claude Code / Codex / MCPB) are translated by an **importer**, and then a **registrar** hangs each
 kind onto an **existing seam**. A new capability class = add a kind + a registration adapter, without
 touching the core.
@@ -112,13 +112,13 @@ touching the core.
 | `command` | `.md` slash / prompts | `CommandManager` + `CommandOutcome` (**existing**, extend the candidate source) |
 | `agent` | sub-agent `.md` | the subagent runtime of `docs/subagent.md` (**a plan exists, not landed**) |
 | `ui` | UI bundle / renderer | the desktop renderer registry + isolated mounting (**partly existing**, see section 7) |
-| `hook` | `hooks.json` | **new** lifecycle event seam (Shirley currently has **none**) |
+| `hook` | `hooks.json` | **new** lifecycle event seam (Reinsman currently has **none**) |
 | `theme` / `output-style` | JSON / md | a productized presentation layer (**low priority**, can be deferred) |
 
 **Decision 2: MCP is the only right way to "add a tool at runtime"; plugins do not carry native
 Rust.**
 
-Claude Code plugins can carry `bin/` and `package.json`; a Shirley plugin **cannot** carry arbitrary
+Claude Code plugins can carry `bin/` and `package.json`; a Reinsman plugin **cannot** carry arbitrary
 executable code directly into the process. There are two legitimate sources of tool capability:
 
 - **MCP server** (subprocess / HTTP) -- runtime, isolatable, cross-client universal. **Preferred.**
@@ -132,7 +132,7 @@ executable code directly into the process. There are two legitimate sources of t
 others".**
 
 The path to compatibility with Claude Code / Codex is **reading their manifest/config -> translating
-into the normalized model**, not making Shirley's plugin format look like one of them. Reason: formats
+into the normalized model**, not making Reinsman's plugin format look like one of them. Reason: formats
 fork, and importers can evolve independently, keeping the core model clean. This is exactly what the
 user called "making an adapter layer to smooth over differences".
 
@@ -158,7 +158,7 @@ all** for this (`csp=null`, no iframe precedent, see section 7).
 
 ```
 my-plugin/
-├── shirley-plugin.json      # normalized manifest (the only required file)
+├── reinsman-plugin.json      # normalized manifest (the only required file)
 ├── skills/                  # kind=skill (following the Agent Skills standard directory)
 ├── commands/                # kind=command
 ├── agents/                  # kind=agent
@@ -175,7 +175,7 @@ my-plugin/
   "name": "flight",
   "version": "1.0.0",
   "description": "flight search + route map (platform-exclusive)",
-  "author": { "name": "Shirley" },
+  "author": { "name": "Reinsman" },
   "capabilities": {
     "skills": ["skills/"],
     "commands": ["commands/"],
@@ -183,7 +183,7 @@ my-plugin/
     "ui": { "renderers": ["ui/renderers.json"] },
     "mcp": ["mcp.json"]
   },
-  "requires": { "shirley": ">=0.1", "permissions": ["network", "sandbox:bash"] }
+  "requires": { "reinsman": ">=0.1", "permissions": ["network", "sandbox:bash"] }
 }
 ```
 
@@ -259,7 +259,7 @@ tool) are highly consistent across all three** -- so the adapter layer is **thin
   etc.): **read only, do not implement**, log a warn. The reason is the same as `docs/skills.md`
   section 9.
 - A plugin's `bin/` + `package.json` auto-installing dependencies: **not done** (decision 2).
-- Claude's `hooks` (`PostToolUse` etc.): requires Shirley to have a lifecycle event seam first;
+- Claude's `hooks` (`PostToolUse` etc.): requires Reinsman to have a lifecycle event seam first;
   **deferred**.
 
 ---
@@ -268,7 +268,7 @@ tool) are highly consistent across all three** -- so the adapter layer is **thin
 
 **6.1 Three tiers, from light to heavy**
 
-1. **Local directory** (P0): `<root>/.shirley/plugins/<name>/` or `~/.shirley/plugins/`. Zero network.
+1. **Local directory** (P0): `<root>/.reinsman/plugins/<name>/` or `~/.reinsman/plugins/`. Zero network.
 2. **git source** (P1): `marketplace.json` indexes multiple plugins in a git repository; `/plugin add <url>`.
    Copying Claude Code: `name` / `source` / `description` / `version`.
 3. **Centralized registry** (deferred): just a **new source type** (HTTP fetch manifest + archive).
@@ -277,7 +277,7 @@ tool) are highly consistent across all three** -- so the adapter layer is **thin
 
 **6.2 Enable state and locking**
 
-- Enable/disable state lands in `~/.shirley/plugins.json` (the same family as
+- Enable/disable state lands in `~/.reinsman/plugins.json` (the same family as
   `projects.json`).
 - `version` + `source` + a **content hash** land in a lock (to prevent content drift under the same
   version number).
@@ -374,7 +374,7 @@ inside the host**:
 
 - The **contract** of the `flight-map` skill is "output a `flightmap` fence" -- only a **client that
   recognizes that fence** can render a map.
-- The renderer (`FlightMapRenderer`) is **compiled into Shirley** (route A).
+- The renderer (`FlightMapRenderer`) is **compiled into Reinsman** (route A).
 - Data fetching is in the `flight-cli` / `hnair-cli` skills (scripts + sandbox).
 
 So a "flight plugin" = 1 UI contract + 1 built-in renderer + N data-fetching skills. Another client

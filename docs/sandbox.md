@@ -1,6 +1,6 @@
-**Shirley technical design · Process sandbox (P0)**
+**Reinsman technical design · Process sandbox (P0)**
 
-This document distills the current design of `crates/shirley-agent-sdk/src/sandbox/`. It is the landing of the "OS-level sandbox" step in section 6 ("Runtime constraints") of `security.md`, answering one question: **when the Agent wants to execute an external command, how do we guarantee it runs in a "fake world" and cannot disturb the real world.**
+This document distills the current design of `crates/reinsman-sdk/src/sandbox/`. It is the landing of the "OS-level sandbox" step in section 6 ("Runtime constraints") of `security.md`, answering one question: **when the Agent wants to execute an external command, how do we guarantee it runs in a "fake world" and cannot disturb the real world.**
 
 **1. Why a separate layer**
 
@@ -122,11 +122,11 @@ Adding a backend only requires implementing the single `SandboxBackend` trait, a
 5. On command failure the model can get `stderr` and `exit_code` (following `security.md` 6.1).
 6. After connecting a real backend, trying to write outside the workspace must fail, and `degraded` is empty.
 
-Currently 1-5 are covered (see `crates/shirley-agent-sdk/tests/sandbox_smoke.rs`, 6 cases). Item 6 awaits the `sandbox-exec` / `bwrap` backends.
+Currently 1-5 are covered (see `crates/reinsman-sdk/tests/sandbox_smoke.rs`, 6 cases). Item 6 awaits the `sandbox-exec` / `bwrap` backends.
 
 **9. Design gap: who decides whether a tool is sandboxed**
 
-In the current implementation, **whether to go through the sandbox is decided by the tool author themselves**. Look at `crates/shirley/src/tools/bash.rs`:
+In the current implementation, **whether to go through the sandbox is decided by the tool author themselves**. Look at `crates/reinsman/src/tools/bash.rs`:
 
 ```rust
 let sandbox = Sandbox::new(ProcessBackend::default());
@@ -187,8 +187,8 @@ Right now there is only one tool, `bash`, and one backend, `ProcessBackend`; the
 **10. Not yet done (explicitly bounded)**
 
 - **Real isolation backends**: `sandbox-exec` / `bwrap` / microVM are all unconnected. Currently only `ProcessBackend`.
-- ~~**`Sandbox` is not wired into the `bash` tool**~~: it is wired in. `crates/shirley/src/tools/bash.rs` goes through `Sandbox::run`, keeping `bash -c` (without breaking pipes/redirection), the timeout is handed to the facade, and the result includes stderr/exit_code/a degradation hint. The command blacklist has since been **removed entirely** -- the sandbox is the only boundary.
+- ~~**`Sandbox` is not wired into the `bash` tool**~~: it is wired in. `crates/reinsman/src/tools/bash.rs` goes through `Sandbox::run`, keeping `bash -c` (without breaking pipes/redirection), the timeout is handed to the facade, and the result includes stderr/exit_code/a degradation hint. The command blacklist has since been **removed entirely** -- the sandbox is the only boundary.
 - **External verification of `degraded`**: currently only the backend's self-report is trusted, with no self-check probes.
 - **Outbound proxy**: `NetworkPolicy::Proxy` is only a declaration; the proxy itself (domain allowlist + auditing + content inspection) is not implemented. This is the key layer against data exfiltration, and also a high-incident area.
 - **Execution policy ownership not centralized**: currently whether to go through the sandbox is decided by the tool author; see section 9. Solve it together when a second external-execution tool appears.
-- **Audit persistence**: `SandboxOutput` is already `Serialize`, but it is not yet written to `~/.shirley/audit.log` (see `security.md` 6.3).
+- **Audit persistence**: `SandboxOutput` is already `Serialize`, but it is not yet written to `~/.reinsman/audit.log` (see `security.md` 6.3).

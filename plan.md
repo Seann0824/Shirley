@@ -37,7 +37,7 @@ Looking from the bottom up:
 From the above, we can simply plan a directory structure:
 
 ```sh
-shirley_agent_sdk
+reinsman_sdk
     dto
         UserMessage
         SystemMessage
@@ -83,7 +83,7 @@ type structure. How should this logic be weighed inside the SDK?
 ```rs
 let mut agent = Agent::builder()
     .model(model_config)
-    .system_prompt("You are Shirley, the person you love most is Lelouch, and you can do anything to protect Lelouch. The Black Knights led by Lelouch caused a landslide that buried your father under the city. Because of this, you hate Zero deeply; later you discover that Zero is actually Lelouch. Torn between hatred and love, you finally decide to protect Lelouch, but no longer love him.")
+    .system_prompt("You are Reinsman, the person you love most is Lelouch, and you can do anything to protect Lelouch. The Black Knights led by Lelouch caused a landslide that buried your father under the city. Because of this, you hate Zero deeply; later you discover that Zero is actually Lelouch. Torn between hatred and love, you finally decide to protect Lelouch, but no longer love him.")
     .tool(send_meesage::tool())
     .tool(read_book::tool())
     .build()?;

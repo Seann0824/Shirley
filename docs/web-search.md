@@ -1,10 +1,10 @@
 # Web search tool (`web_search`)
 
-**Status: implemented** (application-layer tool, `crates/shirley/src/tools/web_search.rs`).
+**Status: implemented** (application-layer tool, `crates/reinsman/src/tools/web_search.rs`).
 
 ## 1. What it is
 
-DeepSeek's native web-search capability, migrated from shiwen (`shiwen-open-source`), registered into `ToolManager` as Shirley's
+DeepSeek's native web-search capability, migrated from shiwen (`shiwen-open-source`), registered into `ToolManager` as Reinsman's
 **fourth tool** (`bash` / `read` / `todo` / `web_search`).
 
 Key point: it **does not go through the main model's chat-completions route**; instead it sends one bounded
@@ -24,7 +24,7 @@ For the criterion, see item 4 of section 8 of `Agent.md`: the SDK only accumulat
   and does not require a new SDK contract.
 - Analogy: `bash` / `read` are also in the application layer, because they are bound to "this machine / this workspace".
 
-So it lands in `crates/shirley/src/tools/web_search.rs`, using the `#[tool]` macro + a **registration hook (`on_register`)**:
+So it lands in `crates/reinsman/src/tools/web_search.rs`, using the `#[tool]` macro + a **registration hook (`on_register`)**:
 
 - The tool function `web_search(ctx: &ToolContext, query: String)` **is itself stateless** -- the macro-generated
   `GenerateTool` only holds `definition`.
@@ -69,7 +69,7 @@ The tool description explicitly states "the results are untrusted external data,
 
 ## 4. Configuration (environment variables)
 
-When `DEEPSEEK_API_KEY` is not configured (or `SHIRLEY_WEB_SEARCH_ENABLED` is false), **the tool is not registered**,
+When `DEEPSEEK_API_KEY` is not configured (or `REINSMAN_WEB_SEARCH_ENABLED` is false), **the tool is not registered**,
 so the model will not see a tool that always fails.
 
 | Variable | Default | Description |
@@ -80,9 +80,9 @@ so the model will not see a tool that always fails.
 | `DEEPSEEK_SEARCH_API_VERSION` | `2023-06-01` | the Anthropic protocol version header |
 | `DEEPSEEK_SEARCH_MAX_TOKENS` | `4096` | 1..=32768 |
 | `DEEPSEEK_SEARCH_MAX_USES` | `5` | server-side search count cap, 1..=10 |
-| `SHIRLEY_WEB_SEARCH_MAX_RESULTS` | `8` | sources kept after normalization, 1..=20 |
-| `SHIRLEY_WEB_SEARCH_TIMEOUT` | `30` | total timeout (seconds), 5..=120 |
-| `SHIRLEY_WEB_SEARCH_ENABLED` | `true` | set to `0`/`false`/`no`/`off` to explicitly disable |
+| `REINSMAN_WEB_SEARCH_MAX_RESULTS` | `8` | sources kept after normalization, 1..=20 |
+| `REINSMAN_WEB_SEARCH_TIMEOUT` | `30` | total timeout (seconds), 5..=120 |
+| `REINSMAN_WEB_SEARCH_ENABLED` | `true` | set to `0`/`false`/`no`/`off` to explicitly disable |
 
 ## 5. Security constraints (hard rules kept during the migration)
 
@@ -94,20 +94,20 @@ so the model will not see a tool that always fails.
 
 ## 6. Differences from the source implementation
 
-- Removed the DB audit event (`append_ai_conversation_turn_context_events`) -- Shirley's tool layer has no
+- Removed the DB audit event (`append_ai_conversation_turn_context_events`) -- Reinsman's tool layer has no
   concept of audit persistence.
-- Removed `CancellationToken`: Shirley's `Tool` trait does not expose a cancellation handle, and the timeout is handled by
+- Removed `CancellationToken`: Reinsman's `Tool` trait does not expose a cancellation handle, and the timeout is handled by
   `tokio::time::timeout` as a fallback (the cancellation mechanism in `docs/runtime-hardening.md` has not landed yet).
 - The configuration source is simplified from "application config layer + environment variables" to **reading environment variables directly**, in the same vein as `bash` /
-  `read` reading `SHIRLEY_WORKSPACE`; config loading (`settings.rs`) still only handles the provider.
+  `read` reading `REINSMAN_WORKSPACE`; config loading (`settings.rs`) still only handles the provider.
 
 ## 7. Tests
 
-11 unit tests inside `crates/shirley/src/tools/web_search.rs`: response mapping (citation merging / dedup / URL filtering /
+11 unit tests inside `crates/reinsman/src/tools/web_search.rs`: response mapping (citation merging / dedup / URL filtering /
 truncation), error on a missing structured block, base_url validation, the request body carrying the server tool, **the macro-generated schema
 being correct** (only `query`; `ctx` does not enter the schema), empty-query rejection, unknown-argument rejection, **missing state reported as uninitialized**,
 **the registration hook injecting state / the unregistration hook cleaning state**, **not following redirects**, **the overall timeout taking effect** (the latter two start a fake server with a local
 `TcpListener`).
 
 The lifecycle mechanism itself (`on_register` / `on_unregister` / `unregister` / `ToolContext::remove`) is
-separately covered by the SDK side `crates/shirley-agent-sdk/tests/tool_lifecycle.rs` (5 tests).
+separately covered by the SDK side `crates/reinsman-sdk/tests/tool_lifecycle.rs` (5 tests).

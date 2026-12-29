@@ -26,7 +26,7 @@
 #        400 -> a parameter is missing (e.g. Anthropic's 1M beta header, thinking's budget_tokens)
 #        429/503 -> either the parameters are invalid, or upstream is flaky -- distinguish with "A/B comparison + retry"
 #        500 -> upstream is down (retry / switch model)
-#   4. Only the last step is "does the actual payload Shirley sends get through" -- copy the adapter's real body
+#   4. Only the last step is "does the actual payload Reinsman sends get through" -- copy the adapter's real body
 #      (stream + thinking + tools), because a minimal curl payload getting through != the app being able to run.
 
 set -uo pipefail

@@ -1,20 +1,20 @@
-# Shirley
+# Reinsman
 
-A coding agent written in Rust, named after Shirley from *Code Geass*.
+A coding agent written in Rust, named after Reinsman from *Code Geass*.
 
 
 The repository is organized in three layers:
 
 | Layer | Location | Responsibility |
 | --- | --- | --- |
-| Application | `crates/shirley/src/` | A runnable TUI chat agent: registers tools and drives the interface |
-| SDK | `crates/shirley-agent-sdk/` | Business-agnostic Agent primitives (published to crates.io) |
-| Macros | `crates/shirley-agent-sdk-macros/` | The `#[tool]` attribute macro |
+| Application | `crates/reinsman/src/` | A runnable TUI chat agent: registers tools and drives the interface |
+| SDK | `crates/reinsman-sdk/` | Business-agnostic Agent primitives (published to crates.io) |
+| Macros | `crates/reinsman-sdk-macros/` | The `#[tool]` attribute macro |
 
 ## Running
 
 Tools execute directly without a permission profile, Jev review, or human approval prompt.
-The former `SHIRLEY_CAPABILITY_PROFILE`, `SHIRLEY_APPROVAL_*`, `SHIRLEY_SIDECAR_*`, and
+The former `REINSMAN_CAPABILITY_PROFILE`, `REINSMAN_APPROVAL_*`, `REINSMAN_SIDECAR_*`, and
 `JEV_API_KEY` settings are no longer used. Tool-local file access checks, command
 restrictions, and execution timeouts still apply. The current shell backend does not
 isolate filesystem or network access; see [security](docs/security.md).
@@ -27,14 +27,14 @@ cargo run
 Configuration comes from three layers, each overriding the previous one field by field:
 
 1. built-in defaults (protocol, model, context window)
-2. global `<config_dir>/shirley/config.toml`
+2. global `<config_dir>/reinsman/config.toml`
 3. environment variables (`LOCAL_*`)
 
 A layer only speaks for the keys it actually sets — anything omitted falls through to the layer below. All chats and projects read the same global configuration. `/login` saves there too.
 
 Configure memory embeddings in the **global** config so ordinary Chat and project
 sessions inherit the same semantic retrieval settings. On macOS this file is
-`~/Library/Application Support/shirley/config.toml`:
+`~/Library/Application Support/reinsman/config.toml`:
 
 ```toml
 [memory]
@@ -43,17 +43,17 @@ embedding_model = "nomic-embed-text"
 # embedding_api_key = "..." # only when the service requires authentication
 ```
 
-The embedding service must be running. Restart Shirley after changing these settings,
+The embedding service must be running. Restart Reinsman after changing these settings,
 since loaded chat/project runtimes retain their embedding client.
 
-All mutable application data lives under `<config_dir>/shirley/` (macOS:
-`~/Library/Application Support/shirley/`). `config.toml`, `projects.json` and personal
+All mutable application data lives under `<config_dir>/reinsman/` (macOS:
+`~/Library/Application Support/reinsman/`). `config.toml`, `projects.json` and personal
 `memory/` are shared globally. Each canonical workspace path maps to
 `workspaces/<workspace-id>/`, containing its `sessions/`, subagent transcripts, project
 `memory/` and a `workspace.json` identity record. Ordinary Chat uses the same storage rule.
 
-Existing project `.shirley/` directories are migrated on startup, including archived
-projects registered with Shirley. Missing global settings are imported once; existing
+Existing project `.reinsman/` directories are migrated on startup, including archived
+projects registered with Reinsman. Missing global settings are imported once; existing
 global values win. Original project configs are retained as `legacy-config.toml` in the
 global workspace state directory. Divergent same-path files cause an error and are
 preserved rather than overwritten. Run `cargo run --features desktop -- --migrate-data`
@@ -108,7 +108,7 @@ LOCAL_MODEL=deepseek-chat
 LOCAL_API_KEY=sk-...
 ```
 
-The same three, written in the global config file (`<config_dir>/shirley/config.toml`):
+The same three, written in the global config file (`<config_dir>/reinsman/config.toml`):
 
 ```toml
 # Chat Completions
@@ -145,19 +145,19 @@ To change the protocol, edit `LOCAL_PROTOCOL` or the global config file and rest
 ```sh
 cargo build
 cargo test
-cargo test -p shirley-agent-sdk
+cargo test -p reinsman-sdk
 cargo clippy --all-targets
 ```
 
 ## SDK
 
-`shirley-agent-sdk` can be used as a standalone library:
+`reinsman-sdk` can be used as a standalone library:
 
 ```sh
-cargo add shirley-agent-sdk
+cargo add reinsman-sdk
 ```
 
-See [`crates/shirley-agent-sdk/README.md`](crates/shirley-agent-sdk/README.md) for details.
+See [`crates/reinsman-sdk/README.md`](crates/reinsman-sdk/README.md) for details.
 
 ## Documentation
 

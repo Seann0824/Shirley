@@ -32,7 +32,7 @@ remain in force even when ignored/hidden files are enabled:
 - At most 50,000 yielded traversal entries and a cooperative 10-second scan deadline.
   Blocking filesystem calls cannot be preempted by this deadline.
 - NUL-containing files, symbolic links, suspected secret filenames (same policy as
-  `read`), VCS directories and `.shirley` state are always skipped. An explicitly
+  `read`), VCS directories and `.reinsman` state are always skipped. An explicitly
   requested symlink is resolved using the existing workspace boundary check.
 - Glob/regex/path validation errors are tool errors. Traversal/ignore/read errors are
   counted in a partial-search notice instead of silently reporting a complete search.

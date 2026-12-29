@@ -1,7 +1,7 @@
-# Shirley SDK · 0.0.3 重构设计（架构归位 + 命名重设计 + 迁移路径）
+# Reinsman SDK · 0.0.3 重构设计（架构归位 + 命名重设计 + 迁移路径）
 
 > 定位：这是一份**可执行的重构方案**（设计文档 + 迁移清单），不是纯提案。
-> 目标是把 `shirley-agent-sdk` 从「能跑、但边界与命名有债」的 `0.0.2`，整理成
+> 目标是把 `reinsman-sdk` 从「能跑、但边界与命名有债」的 `0.0.2`，整理成
 > 「扩展面清晰、命名自洽、可信」的 `0.0.3`。
 >
 > 关联文档：`docs/sdk-gaps.md`（能力缺口修复）、`docs/adapter-layer.md`（协议适配中间层）、
@@ -85,7 +85,7 @@ flowchart TB
 ### 2.2 目标目录（ASCII tree）
 
 ```
-crates/shirley-agent-sdk/src/
+crates/reinsman-sdk/src/
 ├── lib.rs                      # 门面：pub use 是全部公开契约
 ├── error.rs                    # ErrorKind / SdkError（跨层错误契约）
 ├── message/
@@ -168,7 +168,7 @@ message::Content       -> message::MessageContent   // 保留 `pub type Content 
 Agent::set_request_session_id  -> Agent::set_correlation_id
 ```
 
-**保留策略**：`0.0.3` 只做「新名 + deprecated 别名」，`0.0.4` 再删旧名。这样应用层（`crates/shirley`）可以分批跟随，不阻塞 SDK 发布。
+**保留策略**：`0.0.3` 只做「新名 + deprecated 别名」，`0.0.4` 再删旧名。这样应用层（`crates/reinsman`）可以分批跟随，不阻塞 SDK 发布。
 
 > 注意：`Message::User { content: Content }` 这类**字段名**不变，只改类型名。序列化格式（`role`/`content` JSON）完全不变 → **不影响 prefix cache**（C1）。
 
@@ -320,7 +320,7 @@ flowchart LR
 
 | 项 | 动作 | 验收 |
 | --- | --- | --- |
-| 4.1 | SDK 单测（Usage 语义、compaction 切片、阈值决策）+ cache hit-rate benchmark | `cargo test -p shirley-agent-sdk` 有实质覆盖 |
+| 4.1 | SDK 单测（Usage 语义、compaction 切片、阈值决策）+ cache hit-rate benchmark | `cargo test -p reinsman-sdk` 有实质覆盖 |
 | 4.2 | `CONTRIBUTING.md` + 「扩展点清单」文档 | 贡献者知道「加协议看 adapter/、加隔离看 sandbox/backend/、加工具看 examples/tools.rs」 |
 | 4.3 | `CHANGELOG.md` + 三 crate + workspace 依赖版本同步 `0.0.3` | 版本一致；`cargo publish --dry-run` 通过 |
 
@@ -340,7 +340,7 @@ flowchart LR
 4. `CHANGELOG.md` 记录所有 breaking（命名迁移）。
 5. `docs/README.md` 索引新增本文。
 6. `Agent.md` 与代码对齐（批次 1.3）。
-7. 应用层 `crates/shirley` 跟随新名后仍编译通过。
+7. 应用层 `crates/reinsman` 跟随新名后仍编译通过。
 
 ---
 
@@ -376,7 +376,7 @@ flowchart LR
 | `Compress` → `Compact` 全量正名 | 2.1 | ✅ landed | `CompactionConfig` / `CompactionStarted` / `CompactionFinished` / `AgentError::Compaction` / `compact_context` / `should_schedule_compaction` / `compaction_*` 字段 / prompt 文件改名 |
 | `message::Content` → `MessageContent` | 2.1 | ✅ landed | 保留 `#[deprecated] pub type Content = MessageContent;` 一版 |
 | 修正 `chat_completions` 过时注释 | 1.1 | ✅ landed | 见 §5.1 决策 |
-| 修 `shirley-agent-sdk` 单独编译失败（tokio `macros`） | — | ✅ landed | `try_join!` 需要 `macros` feature |
+| 修 `reinsman-sdk` 单独编译失败（tokio `macros`） | — | ✅ landed | `try_join!` 需要 `macros` feature |
 | `tool_calling.rs`（2199 行）拆分 | 1.2 | ⏭ deferred | 0.0.4；有 `tool_calling_content` 回归兜底 |
 | `Agent.md` 与代码对齐（multimodal/max_steps/complete/拼写） | 1.3 | ⏭ deferred | 0.0.4 文档批 |
 | `OutboundTransform` seam | 2.2 | ⏭ deferred | 0.0.4，最高优先级缺口 |

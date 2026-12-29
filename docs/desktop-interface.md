@@ -1,6 +1,6 @@
 # docs/desktop-interface.md
 
-**Shirley technical design · Desktop Interface**
+**Reinsman technical design · Desktop Interface**
 
 > **2026-10-24 update:** tool approval has been removed from the SDK, application,
 > desktop/server interfaces, and TUI. Tools execute directly. There are no approval
@@ -8,7 +8,7 @@
 > the approval path are superseded by this decision.
 
 > **Status: design phase (not yet implemented).** This document is the technical design for migrating
-> the shiwen chat UI to a Shirley desktop interface.
+> the shiwen chat UI to a Reinsman desktop interface.
 > **Confirmed decisions**: form 1 (Tauri 2 + React/TS, direct copy) / coexists with the TUI /
 > introducing a Node build chain is allowed / the approval flow is kept but not shown in phase one.
 > After landing, please fill in the "implementation landing" section and sync the document index in
@@ -21,9 +21,9 @@
 **1. What this document solves**
 
 The user likes shiwen's **chat interaction and UI** (not its business), and wants to add an interface
-to Shirley, migrating shiwen's chat UI over with Tauri and stripping out shiwen's custom logic.
+to Reinsman, migrating shiwen's chat UI over with Tauri and stripping out shiwen's custom logic.
 
-Shirley currently has only one interface: the ratatui TUI under `crates/shirley/src/interface/`. This design adds a
+Reinsman currently has only one interface: the ratatui TUI under `crates/reinsman/src/interface/`. This design adds a
 second interface -- a Tauri desktop window + React frontend -- that **coexists** with the TUI, the
 two **sharing the same underlying layer (LCA)**.
 
@@ -59,7 +59,7 @@ A shape question that must be clarified first (the user asked in these terms):
                     └───────────────┬─────────────────┘
                                     ▼
                     ┌───────────────────────────────┐
-                    │  shirley-agent-sdk::Agent      │
+                    │  reinsman-sdk::Agent      │
                     │  run_stream() → AgentEvent stream   │
                     └───────────────────────────────┘
 ```
@@ -75,11 +75,11 @@ to the same event stream, not the same rendering.**
 
 | Layer | Ownership | Notes |
 | --- | --- | --- |
-| `crates/shirley/src/settings.rs` / `session.rs` / `models.rs` / `prompt.rs` / `tools/` | **shared** | modules at the crate root, interface-independent, used by both interfaces |
-| `crates/shirley/src/main.rs`'s assembly | **shared, needs a small change** | currently "assemble then directly `interface::run`"; extract into `Bootstrap` and dispatch by mode |
-| `shirley-agent-sdk` (`Agent` / `AgentEvent`) | **shared** | untouched |
-| `crates/shirley/src/interface/` (tui/ui/app/update/event/selection/markdown/command) | **TUI-specific** | kept as-is |
-| `crates/shirley/src/interface/desktop/` (Tauri shell + `web/`) | **desktop-specific** | new |
+| `crates/reinsman/src/settings.rs` / `session.rs` / `models.rs` / `prompt.rs` / `tools/` | **shared** | modules at the crate root, interface-independent, used by both interfaces |
+| `crates/reinsman/src/main.rs`'s assembly | **shared, needs a small change** | currently "assemble then directly `interface::run`"; extract into `Bootstrap` and dispatch by mode |
+| `reinsman-sdk` (`Agent` / `AgentEvent`) | **shared** | untouched |
+| `crates/reinsman/src/interface/` (tui/ui/app/update/event/selection/markdown/command) | **TUI-specific** | kept as-is |
+| `crates/reinsman/src/interface/desktop/` (Tauri shell + `web/`) | **desktop-specific** | new |
 
 **Two refactors needed first**
 
@@ -95,7 +95,7 @@ to the same event stream, not the same rendering.**
    }
    ```
 2. **Slash-command ownership** (`/login` `/model` `/session` `/rewind` in
-   `crates/shirley/src/interface/tui/command.rs`). These are application-level behaviors that the desktop also needs.
+   `crates/reinsman/src/interface/tui/command.rs`). These are application-level behaviors that the desktop also needs.
    **Do not share them in the first step**: the desktop first does only rendering and send/receive,
    and the commands are sunk into a shared `commands` module in a later milestone.
 
@@ -105,7 +105,7 @@ to the same event stream, not the same rendering.**
 
 **Principle: minimum migration cost -- copy the key code directly, then wire up the SDK.**
 
-### 4.1 What to copy (shiwen path -> Shirley landing)
+### 4.1 What to copy (shiwen path -> Reinsman landing)
 
 | shiwen source | Role | Disposition |
 | --- | --- | --- |
@@ -114,7 +114,7 @@ to the same event stream, not the same rendering.**
 | `apps/web/src/lib/components/ai/AiChatComposer.tsx` | input box (auto-resize / Enter to send / stop) | copy |
 | `apps/web/src/lib/components/ai/AiMessageTimeline.tsx` | interleaves text blocks and tool cards by `content_offset` | copy |
 | `apps/web/src/lib/components/ai/AiMarkdown.tsx` | streaming markdown (based on `streamdown`) | copy (drop the citation plugin) |
-| `apps/web/src/lib/components/ai/AiAssistantAvatar.tsx` | assistant avatar | copy (swap for a Shirley figure or leave a placeholder) |
+| `apps/web/src/lib/components/ai/AiAssistantAvatar.tsx` | assistant avatar | copy (swap for a Reinsman figure or leave a placeholder) |
 | `apps/web/src/lib/components/ai/AiToolExecutionCard.tsx` / `AiToolActivityDisclosure.tsx` | tool execution card / activity collapsible | copy (keep the approval-path code, do not render it in phase one) |
 | `apps/web/src/lib/chat-input.ts` | Enter-to-send decision | copy |
 | `packages/ui/src/chat.tsx` (`Message` / `Bubble` / `MessageScroller` / `useMessageAutoScroll`) | chat base primitives | copy |
@@ -129,12 +129,12 @@ to the same event stream, not the same rendering.**
 | **A2UI surfaces** (`A2uiTurnSurface` / `A2uiClientAction` / `AiQuestionSurface`) | shiwen's own server-driven structured UI protocol | delete |
 | **Entity mentions / chips** (`EntityChips` / `EntityMentionPopover` / `useEntityMentions`) | article/space/document/material -- shiwen's knowledge base | **migrate its interaction skeleton, rebind the object to workspace files** (see 4.3) |
 | **Citations** (`[[citation:id]]` plugin / `inlineCitationMarkdown` / `StreamCitations`) | bound to shiwen retrieval + entity URLs | delete |
-| **Tool approval flow** (`approval_state` / `onToolDecision` / approve/reject on the card) | shiwen's human-in-the-loop gate; Shirley has no permission layer yet | **keep the code, do not show it in phase one** (the user confirmed) |
+| **Tool approval flow** (`approval_state` / `onToolDecision` / approve/reject on the card) | shiwen's human-in-the-loop gate; Reinsman has no permission layer yet | **keep the code, do not show it in phase one** (the user confirmed) |
 | **Entity/space/article anchoring** (`host_kind` / `promoted_space_id` / `host_repository`) | shiwen's workspace model | delete |
 | **Conversation sharing** (`AiConversationShare` / public sharing) | shiwen feature | delete |
 | **OCR / material upload** (`fetchMaterialOcrStatuses` / `handleMaterialUploaded`) | shiwen desktop app | delete |
-| **Desktop workspace switcher** (`useDesktopWorkspaces` / `DesktopScreen`) | shiwen desktop login/workspace (bound to its account system) | delete the shiwen implementation; **Shirley builds its own multi-project UX** (see 4.5) |
-| **SSE wire format** (`parseAiStreamEvent` / `streamAiMessage` in `packages/ai-session`) | shiwen server protocol | **rebind** to Shirley's `AgentEvent` (see section 6) |
+| **Desktop workspace switcher** (`useDesktopWorkspaces` / `DesktopScreen`) | shiwen desktop login/workspace (bound to its account system) | delete the shiwen implementation; **Reinsman builds its own multi-project UX** (see 4.5) |
+| **SSE wire format** (`parseAiStreamEvent` / `streamAiMessage` in `packages/ai-session`) | shiwen server protocol | **rebind** to Reinsman's `AgentEvent` (see section 6) |
 | `AiConversationMinimap` (turn thumbnails) | a row of small dashes on the left of the chat area, hover to preview / click to jump to a historical user turn | copy (already enabled: mounted at the **left edge** of the **chat area's outermost container `<main>`** (the block that expands the content and excludes the sidebar) -- `App.tsx` holds `transcriptViewportRef` and passes it through the transcript to `MessageScroller`, then positions the minimap inside `main`, outside `section`, with `className="left-3"` (12px from the left edge of `main`); and it **auto-shows/hides based on the available whitespace width** -- `App.tsx` uses `ResizeObserver` to measure the `main` width, and hides it outright when the left whitespace `(main width - 760) / 2` cannot fit 12 + 40px, never overlapping the chat content) |
 | shiwen dependencies beyond `lucide-react` (tiptap / blocknote / pdfjs / tesseract etc.) | shiwen document/OCR stack | do not introduce |
 
@@ -153,15 +153,15 @@ to the same event stream, not the same rendering.**
 shiwen's `@` logic (typing `@` triggers a candidate popover, selecting generates a chip, `EntityChips`
 echoes it) has a skeleton worth keeping, but the object it binds to is a shiwen knowledge-base entity
 (article/space/document/category/conversation/material). The only referenceable objects that really
-exist in Shirley are **files and directories in the workspace**, so it is **rebound** rather than
+exist in Reinsman are **files and directories in the workspace**, so it is **rebound** rather than
 copied:
 
-| shiwen source | Shirley landing | Change |
+| shiwen source | Reinsman landing | Change |
 | --- | --- | --- |
 | `lib/entity-mentions/useEntityMentions.ts` | `web/src/lib/file-mentions/useFileMentionSearch.ts` | the object becomes `FileReference`; search goes through the Rust side `agent_search_files` (local filesystem), no more paging / cursor; **keep only the headless search controller** (popover state + async search), the input area DOM is managed by the editor |
 | `lib/entity-mentions/EntityChips.tsx` | `web/src/lib/file-mentions/FileChips.tsx` | icons converge to file / directory; drop material OCR / delete-material; `FileChip` (single, inlineable) + `InlineReferences` (body interleaves placeholders and references) |
 | `lib/entity-mentions/EntityMentionPopover.tsx` | `web/src/lib/file-mentions/FileMentionPopover.tsx` | drop grouping (article/space/...), OCR badges, paging "load more"; keep only the result list + keyboard selection (the search box is carried by the editor, `showSearch=false`) |
-| `lib/entity-mentions/entityLoader.ts` | Rust `crates/shirley/src/workspace_search.rs` + `agent_search_files` | search lands in the application layer (workspace traversal + keyword ranking), not through the SDK |
+| `lib/entity-mentions/entityLoader.ts` | Rust `crates/reinsman/src/workspace_search.rs` + `agent_search_files` | search lands in the application layer (workspace traversal + keyword ranking), not through the SDK |
 
 - **How a reference enters the model**: `@` only acts on the interface -- after selection an inline
   chip is inserted at the cursor, and on send `shell.rs::compose_prompt` splices the reference path
@@ -212,13 +212,13 @@ the input area for `contenteditable` rich input:
 - **Implementation landing**: under `web/src/lib/file-mentions/`, `editor-dom.ts` (serialization /
   caret / DOM rebuild), `MentionEditor.tsx` (rich input), `useFileMentionSearch.ts` (headless
   search), `FileChips.tsx` (`FileChip` / `InlineReferences`). `AiChatComposer` gains an `inputSlot`
-  which, when passed, replaces the built-in textarea. `crates/shirley/src/App.tsx` wires it with the two states
+  which, when passed, replaces the built-in textarea. `crates/reinsman/src/App.tsx` wires it with the two states
   `input` + `references`, and `send()` uses `stripTokens` for the emptiness check.
 
 ### 4.3.1 Markdown render alignment (**fixed**)
 
 `AiMarkdown.tsx` is **byte-for-byte identical** to shiwen (only the `cn` import path differs), so the
-inconsistent rendering is **not in the component** but in the **CSS**: Shirley's `styles/index.css`
+inconsistent rendering is **not in the component** but in the **CSS**: Reinsman's `styles/index.css`
 is missing shiwen's `@source` line.
 
 Tailwind 4 does **not scan `node_modules`** by default. streamdown writes the utility classes for
@@ -227,9 +227,9 @@ each markdown block element (`mt-6` / `text-2xl` / `border-border` / `text-muted
 scan that JS, **not a single one** of these classes is compiled into the output CSS, and markdown
 renders "unstyled" (headings not enlarged, lists without spacing, code blocks without border /
 background, blockquotes without the vertical bar). shiwen's `index.css` has
-`@source ".../node_modules/streamdown/dist/*.js"`, which was missed during the Shirley migration.
+`@source ".../node_modules/streamdown/dist/*.js"`, which was missed during the Reinsman migration.
 
-Fix: restore that `@source` in `web/src/styles/index.css` (path written per Shirley's `web/` level as
+Fix: restore that `@source` in `web/src/styles/index.css` (path written per Reinsman's `web/` level as
 `../../node_modules/streamdown/dist/*.js`), and add the code-block scrollbar's `-track` /
 `-thumb:hover` rules (aligning with shiwen's `globals.css`). **When changing the frontend directory
 structure, the relative path of this `@source` line must be adjusted accordingly.**
@@ -237,7 +237,7 @@ structure, the relative path of this `@source` line must be adjusted accordingly
 ### 4.3.2 Fixed chat width + consecutive tool-call collection (**aligned**)
 
 shiwen's `AiConversationSurface` wraps **the transcript area + input box** together in a
-`max-w-190` (`calc(var(--spacing) * 190)` = 760px) centered column. Shirley originally lacked this
+`max-w-190` (`calc(var(--spacing) * 190)` = 760px) centered column. Reinsman originally lacked this
 wrapper, so the chat area stretched to fill the window. The reading column is still fixed-width and
 centered, but **the scroll viewport must span the whole right area** — otherwise the mouse wheel only
 works over the 760px column and the side gutters (left/right whitespace of `<main>`) do not scroll.
@@ -256,7 +256,7 @@ controls. So the whole right area responds to the wheel while the reading column
 "Collect consecutive tool calls together": shiwen's `FreeChatAssistantMessage` only makes the
 **user-visible** execution items (`pending` / approving / completed items with an `entity_url`) into
 separate cards, and stuffs **all** the rest into a single `AiToolActivityDisclosure` collapsible,
-rendered as one line "View process - N items". Shirley has no entity / approval rendering, so all
+rendered as one line "View process - N items". Reinsman has no entity / approval rendering, so all
 execution items go into the collapsible, and consecutive tool calls are collected into one line
 rather than one card per call. Inside `AiToolActivityDisclosure` it still sorts by `content_offset`
 and aggregates consecutive failures (`toolErrorUtils`). **The collapsible's landing is in 4.3.4**:
@@ -268,18 +268,18 @@ interleaved with body / thinking in event order.
 4.3.1's `@source` fix only solved "utility classes were not compiled into the output" -- streamdown's
 default styling itself still has a "marketing page" feel (`text-3xl` headings, `bg-muted` inline
 code, `my-4`/`space-y-4` large spacing), and it depends on a set of **shadcn-style tokens** that
-Shirley's `tokens.css` does not fully provide. So "desktop markdown is less elegant than the TUI" is
+Reinsman's `tokens.css` does not fully provide. So "desktop markdown is less elegant than the TUI" is
 a **two-layer problem**, and 4.3.1 only fixed the first layer. This subsection fixes the second
 layer: **no longer chasing pixel-for-pixel parity with shiwen, but directly benchmarking the TUI's
-(`crates/shirley/src/interface/tui/markdown.rs`) typography and color scheme.**
+(`crates/reinsman/src/interface/tui/markdown.rs`) typography and color scheme.**
 
 Three concrete bugs (all fixed):
 
 1. **`--color-sidebar` undefined**. streamdown paints the code block / table outer container as
-   `bg-sidebar` + `border-sidebar`, and Shirley's `tokens.css` has no such item -> these classes
+   `bg-sidebar` + `border-sidebar`, and Reinsman's `tokens.css` has no such item -> these classes
    resolve to nothing, and the container has **no background, no border**. Fix: add
    `--color-sidebar` to `tokens.css` (light `#f1f1ee` / dark `#20201e`, same family as inset).
-2. **`bg-muted` semantic conflict**. Shirley treats `--color-muted` as a **text gray** (`#676763`),
+2. **`bg-muted` semantic conflict**. Reinsman treats `--color-muted` as a **text gray** (`#676763`),
    while streamdown uses `bg-muted` as a **light background** (inline code, table header) -> it
    becomes "dark gray background + dark text", with terrible contrast. Fix: in `index.css` change the
    inline code back to a light inset background + thin border
@@ -430,14 +430,14 @@ Manual acceptance (not executed, does not mean the UI passes):
 
 ### 4.5 Multi-project (multi-workspace) UX (**landed**)
 
-Shirley is a standalone app, not bound to a single directory. The left sidebar **registers multiple
+Reinsman is a standalone app, not bound to a single directory. The left sidebar **registers multiple
 workspaces as "projects"**, each with its own sessions:
 
 **Interaction principle: each project item has a permanently visible "+ New session" button (you can
 open a new session directly under that project), and all other operations are tucked into a
 right-click menu** (hidden by default, not taking layout space) -- so the left sidebar stays clean
 and is not flooded by a row of hover buttons even when operation density is high. The right-click
-menu is a self-built lightweight primitive (`crates/shirley/src/ui/context-menu.tsx`, `react-dom` portal, **no new
+menu is a self-built lightweight primitive (`crates/reinsman/src/ui/context-menu.tsx`, `react-dom` portal, **no new
 dependency**), closing on Esc / clicking blank / scroll / resize, and auto-recovering into the
 viewport when near an edge. Destructive operations in menu items (archive / delete) are **confirmed
 a second time inside the menu**.
@@ -479,7 +479,7 @@ a second time inside the menu**.
   (`PanelLeftClose`) shrinks the whole bar's width to 0 (`transition-[width]` smooth transition);
   after collapsing, an "Expand" button floats out at the top left of the main area (`PanelLeftOpen`,
   absolutely positioned, not taking layout space). The preference is stored in `localStorage`
-  (`shirley.desktop.sidebar-collapsed`). **Auto-collapse when the window cannot fit**:
+  (`reinsman.desktop.sidebar-collapsed`). **Auto-collapse when the window cannot fit**:
   `matchMedia('(max-width: 900px)')` collapses on entering a narrow viewport (900 = sidebar 256 +
   content 760 no longer fits), only one-way collapsing, not auto-popping back -- respecting the
   user's subsequent explicit expand.
@@ -522,13 +522,13 @@ this pure-Rust repository**. This is the inherent cost of form 1; if unacceptabl
 
 ---
 
-**6. SDK integration: swap shiwen's stream for Shirley's `AgentEvent`**
+**6. SDK integration: swap shiwen's stream for Reinsman's `AgentEvent`**
 
 This is the core of "consuming our SDK". The shiwen frontend consumes SSE (`parseAiStreamEvent` ->
-`onThinking` / `onDelta` / `onTool` / `onCitations` / `onA2ui` / `onDone`). The Shirley side replaces
+`onThinking` / `onDelta` / `onTool` / `onCitations` / `onA2ui` / `onDone`). The Reinsman side replaces
 it with consuming `AgentEvent`:
 
-| Shirley `AgentEvent` | Frontend behavior |
+| Reinsman `AgentEvent` | Frontend behavior |
 | --- | --- |
 | `ContentDelta(text)` | append to the current assistant message body (`onDelta`) |
 | `ReasoningDelta(text)` | append to the thinking area (`onThinking`) |
@@ -579,14 +579,14 @@ a per-session pump task that pushes that session's events to the frontend via `a
 corresponding session view by `AgentEventWire`'s `project` + `session` (key = `project::session`, see
 `web/src/lib/bridge.ts`).
 
-**Tauri commands at a glance** (`crates/shirley/src/interface/desktop/shell.rs`):
+**Tauri commands at a glance** (`crates/reinsman/src/interface/desktop/shell.rs`):
 
-**Multi-project multi-session**: as a standalone app Shirley is not bound to a single directory and
+**Multi-project multi-session**: as a standalone app Reinsman is not bound to a single directory and
 can register **multiple workspaces** as "projects". The project registry `ProjectRegistry`
-(`crates/shirley/src/project.rs`) only records "where the project is", persisted to
-`~/.shirley/projects.json`; each project has an `AgentFactory` (each reads that project's
-`<root>/.shirley/config.toml`), and session logs still land in each project's own
-`~/.shirley/workspaces/<workspace-id>/sessions/` (stored globally). **Project id = canonical path** (globally
+(`crates/reinsman/src/project.rs`) only records "where the project is", persisted to
+`~/.reinsman/projects.json`; each project has an `AgentFactory` (each reads that project's
+`<root>/.reinsman/config.toml`), and session logs still land in each project's own
+`~/.reinsman/workspaces/<workspace-id>/sessions/` (stored globally). **Project id = canonical path** (globally
 unique), a session name is unique only within a project, so **the frontend route key =
 `project::session`** (the same as the backend pump key, with events tagged `project` + `session`).
 Runtimes are **lazily loaded per project** (`ensure_runtime`):
@@ -635,7 +635,7 @@ from the `runtimes` table), with on-disk data untouched, lazily loaded again nex
 > box (focusing on user intent rather than management logic); the session name is **auto-generated by
 > the AI after the first message is sent** (see below), and the user can rename it if they want to
 > change it. The session catalog and all operations go through the Rust side `SessionCatalog` --
-> **sharing the same implementation and the same `~/.shirley/workspaces/<workspace-id>/sessions` data as the TUI** (see
+> **sharing the same implementation and the same `~/.reinsman/workspaces/<workspace-id>/sessions` data as the TUI** (see
 > `docs/session.md` 8 decision 7). Switch / new / delete go through `SessionManager` (each session
 > holds its own independent `Agent`, and while running only that session is rejected). **The frontend
 > subscribes to events per session**: switching to a session does `agent_subscribe` (takes a
@@ -659,7 +659,7 @@ from the `runtimes` table), with on-disk data untouched, lazily loaded again nex
 > `broadcast` channel to reuse events), and **does not derive `Serialize`**. The bridge layer needs a
 > `to_wire` to map `AgentEvent` / `Message` into frontend DTOs (not adding `Serialize` to the SDK
 > directly, keeping the SDK contract small and protocol differences converging at the boundary --
-> consistent with `docs/README.md` principle 1). Landed as `crates/shirley/src/interface/desktop/wire.rs`.
+> consistent with `docs/README.md` principle 1). Landed as `crates/reinsman/src/interface/desktop/wire.rs`.
 >
 > To support tool cards, the two existing variants `ToolStarted` / `ToolFinished` **had fields
 > appended** (`arguments` / `ok` / `output` / `elapsed_ms`). This is a small change to the SDK's
@@ -678,14 +678,14 @@ from the `runtimes` table), with on-disk data untouched, lazily loaded again nex
 
 **M1 · minimal migration: render static fake data** (done)
 - [x] Extract `Bootstrap` + `Mode` dispatch in `main.rs` (TUI behavior unchanged)
-- [x] Create `crates/shirley/src/interface/desktop/` (Tauri 2 shell) + `crates/shirley/src/interface/desktop/web/` (React+TS+Vite+Tailwind 4)
+- [x] Create `crates/reinsman/src/interface/desktop/` (Tauri 2 shell) + `crates/reinsman/src/interface/desktop/web/` (React+TS+Vite+Tailwind 4)
 - [x] copy the components from 4.1 and `tokens.css`, removing the shiwen import (`@shiwen/ui` -> local)
 - [x] Delete the custom logic from 4.2 (keep the approval-path code, do not render it in phase one)
 - [x] Frontend `npm run dev` renders a fake conversation with a mock bridge (not depending on the Tauri shell)
 
 **M2 · integrate the SDK: send message -> streaming reply loop** (done)
-- [x] `to_wire(AgentEvent) -> DTO` (`crates/shirley/src/interface/desktop/wire.rs`)
-- [x] Tauri command `agent_send` + event `agent://event` (`crates/shirley/src/interface/desktop/shell.rs`)
+- [x] `to_wire(AgentEvent) -> DTO` (`crates/reinsman/src/interface/desktop/wire.rs`)
+- [x] Tauri command `agent_send` + event `agent://event` (`crates/reinsman/src/interface/desktop/shell.rs`)
 - [x] Frontend `lib/bridge.ts` consumes events (Tauri / mock dual mode), replacing shiwen's SSE consumption
 - [x] `ToolStarted` / `ToolFinished` events extended to carry `arguments` / `ok` / `output` / `elapsed_ms`
 
@@ -709,7 +709,7 @@ from the `runtimes` table), with on-disk data untouched, lazily loaded again nex
 1. `cargo run` (default) behaves exactly as today (the TUI is unaffected).
 2. `cargo desktop` (= `cargo run --features desktop -- --desktop`) opens a Tauri window, and can send
    messages and see streaming replies and tool execution cards. It is the **only** command needed:
-   `crates/shirley/build.rs` runs `npm run build` for the `desktop` feature (watching the web sources
+   `crates/reinsman/build.rs` runs `npm run build` for the `desktop` feature (watching the web sources
    via `cargo:rerun-if-changed`), because `web/dist` is gitignored and Tauri embeds it at compile time.
 3. The frontend shows no shiwen-specific concepts (A2UI / entity / citation / space / share); the
    approval-path code is kept but the approval state is not rendered in phase one. `@` references
@@ -731,5 +731,5 @@ from the `runtimes` table), with on-disk data untouched, lazily loaded again nex
 - ~~**Session consistency between the window and the TUI**: the two interfaces share the session
   catalog, so it needs to be confirmed whether "only one interface at a time" or coexistence is
   allowed.~~ -> **Decided: coexistence is allowed, no lock.** The two interfaces each scan the same
-  `~/.shirley/workspaces/<workspace-id>/sessions`, and when the same session is written by both sides at the same time,
+  `~/.reinsman/workspaces/<workspace-id>/sessions`, and when the same session is written by both sides at the same time,
   overwriting each other is **known and acceptable** behavior (no lock, no coordination).

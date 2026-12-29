@@ -1,8 +1,8 @@
-# Shirley 技术设计 · 开发阶段评估能力（Eval Harness）
+# Reinsman 技术设计 · 开发阶段评估能力（Eval Harness）
 
 > 定位：这是一份**技术方案**（设计文档），不是已落地实现。目标是把 harness2 里"真正能落地"的部分抽出来，
 > 去掉论文级重装备（4k rollout、离线递归自优化、benchmark 权重），只保留**开发阶段评估**必需的能力：
-> 用固定任务集反复跑 Shirley，产出可复现、可对比、可回归的分数。
+> 用固定任务集反复跑 Reinsman，产出可复现、可对比、可回归的分数。
 >
 > 关联文档：`docs/testing.md`（单元/契约/集成测试）与本文互补——前者测"代码是否正确"，
 > 本文测"agent 作为整体在真实任务上表现如何"。
@@ -34,33 +34,33 @@
 
 | harness2 的做法 | 本方案取舍 | 理由 |
 | --- | --- | --- |
-| **三轴解耦**：core（方法）/ substrate（执行器）/ benchmarks（任务集 + adapter） | **保留**，映射到 Shirley（§3） | 换任务集、换被测对象都不改调度逻辑 |
+| **三轴解耦**：core（方法）/ substrate（执行器）/ benchmarks（任务集 + adapter） | **保留**，映射到 Reinsman（§3） | 换任务集、换被测对象都不改调度逻辑 |
 | **BenchmarkAdapter 协议** | **保留**（简化） | 任务集是"数据 + 适配器"，不是硬编码 |
-| **证据物化到磁盘、按需 grep** | **保留** | 与 Shirley skills 渐进披露同思路；省上下文 |
+| **证据物化到磁盘、按需 grep** | **保留** | 与 Reinsman skills 渐进披露同思路；省上下文 |
 | **打分与选择解耦、answer-free** | **保留**（作为"评分不参与运行"的硬约束） | 防泄漏、防过拟合 |
 | **judge 失败 = None 不是 0** | **保留** | 区分"跑得差"与"没测成"，分母不污染 |
 | **preflight（花钱前体检）** | **保留** | 避免跑完才发现 judge 没配 |
-| **c1..c8 可编辑树 / SurfaceSpec** | **简化**为 `HarnessSpec`（§5） | Shirley 的可编辑面比 harness2 窄 |
+| **c1..c8 可编辑树 / SurfaceSpec** | **简化**为 `HarnessSpec`（§5） | Reinsman 的可编辑面比 harness2 窄 |
 | **Propose–Probe–Compose 递归、library 经验沉淀** | **丢**（留 §10 可选） | 开发期评估不需要自动改 harness |
 | **4k rollouts + 3k stages 预算** | **丢** | 成本不可接受；改为可配置小预算 |
 
 ---
 
-## 3. 架构：三轴映射到 Shirley
+## 3. 架构：三轴映射到 Reinsman
 
-harness2 的"被测对象"是 opencode/codex；**在 Shirley 里，被测对象就是 Shirley 自己**（及其 harness 变体）。
-所以 substrate 轴 = Shirley agent 运行时；benchmark 轴 = 任务集 + adapter；method 轴 = 调度/评分/报告。
+harness2 的"被测对象"是 opencode/codex；**在 Reinsman 里，被测对象就是 Reinsman 自己**（及其 harness 变体）。
+所以 substrate 轴 = Reinsman agent 运行时；benchmark 轴 = 任务集 + adapter；method 轴 = 调度/评分/报告。
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│ Method 层（crates/shirley/src/eval/runner.rs, grade.rs, report.rs）           │
+│ Method 层（crates/reinsman/src/eval/runner.rs, grade.rs, report.rs）           │
 │   与任务集、被测对象无关：排期、并发、超时、预算、落盘、报告    │
 └───────────────┬──────────────────────────────┬────────────────┘
                 │                              │
    ┌────────────▼───────────┐      ┌───────────▼───────────────┐
    │ Substrate 层            │      │ Benchmark 层               │
-   │ crates/shirley/src/eval/substrate.rs   │      │ crates/shirley/src/eval/bench/*.rs        │
-   │ ShirleySubstrate：      │      │ BenchmarkAdapter：         │
+   │ crates/reinsman/src/eval/substrate.rs   │      │ crates/reinsman/src/eval/bench/*.rs        │
+   │ ReinsmanSubstrate：      │      │ BenchmarkAdapter：         │
    │  surface() → HarnessSpec│      │  tasks() / task_prompt() / │
    │  materialise() → Agent  │      │  task_files() / validate() │
    │  execute() → Trajectory │      │  deliverables() / score()  │
@@ -75,17 +75,17 @@ harness2 的"被测对象"是 opencode/codex；**在 Shirley 里，被测对象�
 
 ## 4. 目录与入口
 
-Shirley 目前是**单 bin、无 `lib.rs`**，模块在 `main.rs` 声明，`Mode` 枚举分派
-`Tui / Desktop / Server`（`--desktop` / `--server` / `SHIRLEY_INTERFACE`）。因此 eval **不能做独立 `[[bin]]`**
+Reinsman 目前是**单 bin、无 `lib.rs`**，模块在 `main.rs` 声明，`Mode` 枚举分派
+`Tui / Desktop / Server`（`--desktop` / `--server` / `REINSMAN_INTERFACE`）。因此 eval **不能做独立 `[[bin]]`**
 （无法 import `bootstrap` 等模块），必须作为**新增 `Mode::Eval` 分支**接入，复用 `bootstrap::AgentFactory`。
 
 ```
-crates/shirley/src/
+crates/reinsman/src/
   eval/
     mod.rs           # facade + Mode::Eval 入口（run_eval(args)）
     task.rs          # Task / TaskSuite / TaskFile / Deliverable
     harness.rs       # HarnessSpec（可编辑面）+ 解析成 build_agent 的 override
-    substrate.rs     # ShirleySubstrate：materialise / execute / read_trajectory
+    substrate.rs     # ReinsmanSubstrate：materialise / execute / read_trajectory
     trajectory.rs    # Trajectory / Step + 统一渲染语法
     runner.rs        # run_suite：并发/超时/预算/resume/落盘
     grade.rs         # Grader trait + DeterministicGrader + JudgeGrader
@@ -102,15 +102,15 @@ crates/shirley/src/
 
 ```rust
 enum Mode { Tui, Desktop, Server, Eval }   // 新增 Eval
-// from_env_and_args(): 识别 --eval / SHIRLEY_INTERFACE=eval
+// from_env_and_args(): 识别 --eval / REINSMAN_INTERFACE=eval
 // main(): Mode::Eval => eval::run_eval(std::env::args().collect())?;
 ```
 
 CLI 形态：
 
 ```sh
-shirley --eval --suite local/coding-v1 --k 3 --harness base --out runs/
-shirley --eval --suite local/coding-v1 --harness prompt-v2 --compare runs/<base-run-id>
+reinsman --eval --suite local/coding-v1 --k 3 --harness base --out runs/
+reinsman --eval --suite local/coding-v1 --harness prompt-v2 --compare runs/<base-run-id>
 ```
 
 ---
@@ -118,7 +118,7 @@ shirley --eval --suite local/coding-v1 --harness prompt-v2 --compare runs/<base-
 ## 5. Harness 注入 seam（本方案最关键的一块）
 
 **约束（已核实）**：
-- system prompt 是 `crates/shirley/src/prompt.rs` 里 `include_str!` **编译期嵌入**的（函数形式每次解析，但模板固定）。
+- system prompt 是 `crates/reinsman/src/prompt.rs` 里 `include_str!` **编译期嵌入**的（函数形式每次解析，但模板固定）。
 - skills 是**运行时扫描目录**（`SkillCatalog`），可直接指向不同目录。
 - tools / model / max_steps 已能通过 `AgentFactory::build_agent_with(messages, tool_filter, max_steps)` 部分覆盖。
 
@@ -149,7 +149,7 @@ pub struct HarnessSpec {
 - 其余透传给现有 `build_agent_with`。
 
 > 之所以要这个 seam：如果只能在编译期换 prompt，就无法做"A/B 对比 prompt v1/v2"，也无法跑 harness2 式
-> "改 harness 再评"的进阶。这是把 eval 从"只能测一个固定 Shirley"升级成"能测 harness 变体"的最小代价。
+> "改 harness 再评"的进阶。这是把 eval 从"只能测一个固定 Reinsman"升级成"能测 harness 变体"的最小代价。
 
 `HarnessSpec::fingerprint` 用于：
 - 记录到 `meta.json`，A/B 时确认"除 harness 外其他一致"；
@@ -212,7 +212,7 @@ pub struct GradeResult {
 **磁盘布局（证据落盘，harness2 风格）**：
 
 ```
-<state>/shirley/evals/<suite>/<run_id>/
+<state>/reinsman/evals/<suite>/<run_id>/
   meta.json          # RunRecord（不含 score，见下）
   task.md            # 任务原文（answer-free）
   trajectory.md      # 统一语法渲染的完整轨迹（不裁剪）
@@ -314,7 +314,7 @@ pub trait Grader {
    让 selector 只读"任务 + 源码 + 产物"选一个，**score 不参与**；失��回退到已交付的 base，不 raise。
 2. **行为对比（P3）**：不是"哪个分高"，而是"哪个改动指到了轨迹里的具体某一刻"。
 3. **经验沉淀（P4）**：采纳后产出结构化 `<experience>` 入 `library/`，下个同域任务带上。
-   —— 这一步与 Shirley 现有 `memory` curator 同构，未来可复用。
+   —— 这一步与 Reinsman 现有 `memory` curator 同构，未来可复用。
 
 > 这些是 harness2 的"真东西"，但都需要"可重放 + 多次 rollout"，只有离线 eval 集能满足。
 > 故列为可选，不进 MVP。
@@ -325,7 +325,7 @@ pub trait Grader {
 
 | 里程碑 | 交付 | 验收标准 |
 | --- | --- | --- |
-| **M0 骨架** | `Mode::Eval` + `task/suite` + `ShirleySubstrate`（materialise/execute/read_trajectory）+ `runner` 单任务 + 轨迹落盘 | 能对 1 个本地 task 跑通 Shirley，产出 `trajectory.md` + `workspace/` + `meta.json`；不调用任何 grader |
+| **M0 骨架** | `Mode::Eval` + `task/suite` + `ReinsmanSubstrate`（materialise/execute/read_trajectory）+ `runner` 单任务 + 轨迹落盘 | 能对 1 个本地 task 跑通 Reinsman，产出 `trajectory.md` + `workspace/` + `meta.json`；不调用任何 grader |
 | **M1 确定性评分** | `DeterministicGrader` + `grade_suite` + `report`（markdown/json） | 一个含 5 个 task 的本地 suite 能跑完并出报告；分数可复现（同输入两次结果一致） |
 | **M2 A/B + judge** | `JudgeGrader`（None-on-failure）+ `HarnessSpec` 变体 + `--compare` + `EvalBudget` + preflight | 能对比 prompt-v1/v2 或 skills 开/关；judge 挂掉时报告显示"未测成"而非 0；超预算自动停 |
 | **M3（可选）盲选/对比** | `selection.rs` | 多 harness 候选能匿名盲选并给出理由；score 不参与选择 |
@@ -342,7 +342,7 @@ pub trait Grader {
 ## 12. 风险与开放问题
 
 1. **prompt 编译期嵌入**：`HarnessSpec.system_prompt_override` 是唯一可行 seam；若未来 prompt 需大改，
-   考虑把 prompt 也改成运行时加载（但会动 `crates/shirley/src/prompt.rs`，需单独评估对缓存前缀的影响）。
+   考虑把 prompt 也改成运行时加载（但会动 `crates/reinsman/src/prompt.rs`，需单独评估对缓存前缀的影响）。
 2. **非确定性**：模型温度、工具并发顺序 → 单次结果不可靠。方案用 **k 次重复 + 分布**而非单值；报告给均值 + 通过率。
 3. **judge 可靠性**：LLM judge 有偏差。MVP 以确定性 grader 为主，judge 只做"软指标"，且 None-on-failure。
 4. **沙箱降级**：`ProcessBackend` 无真隔离，eval 里如实标记 degraded；真隔离（sandbox-exec/bwrap）未接入前，
@@ -354,6 +354,6 @@ pub trait Grader {
 
 ## 13. 一句话总结
 
-把 Shirley 自己当成 harness2 的 "substrate"，把任务集当成 "benchmark"，方法层只做"跑 + 落盘 + 独立评分 + 报告"。
+把 Reinsman 自己当成 harness2 的 "substrate"，把任务集当成 "benchmark"，方法层只做"跑 + 落盘 + 独立评分 + 报告"。
 **MVP 只做固定 harness 的评估**（回归 + A/B），打分与执行彻底解耦、judge 失败为 None、证据全落盘；
 盲选 / 行为对比 / 经验沉淀作为可选进阶，等离线 eval 集成熟再上。

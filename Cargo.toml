@@ -6,19 +6,19 @@
 
 [workspace]
 members = [
-    "crates/shirley",
-    "crates/shirley-agent-sdk",
-    "crates/shirley-agent-sdk-macros",
+    "crates/reinsman",
+    "crates/reinsman-sdk",
+    "crates/reinsman-sdk-macros",
 ]
 # `cargo run` / `cargo build` with no `-p` operate on the application crate, so the
 # familiar `cargo run` (TUI) keeps working from the repository root.
-default-members = ["crates/shirley"]
+default-members = ["crates/reinsman"]
 resolver = "3"
 
 # Intra-workspace dependencies resolve to a single canonical version (M-CRATES-IN-WORKSPACE).
 [workspace.dependencies]
-shirley-agent-sdk = { version = "0.0.4", path = "crates/shirley-agent-sdk" }
-shirley-agent-sdk-macros = { version = "0.0.4", path = "crates/shirley-agent-sdk-macros" }
+reinsman-sdk = { version = "0.0.4", path = "crates/reinsman-sdk" }
+reinsman-sdk-macros = { version = "0.0.4", path = "crates/reinsman-sdk-macros" }
 
 # ---------------------------------------------------------------------------
 # Lint policy: Microsoft "Pragmatic Rust Guidelines"

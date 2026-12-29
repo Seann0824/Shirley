@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Shirley 工具参数报错反馈 — 现状确认（口径修正版）</title>
+<title>Reinsman 工具参数报错反馈 — 现状确认（口径修正版）</title>
 <style>
   :root {
     --bg: #faf9f6; --ink: #1d1c1a; --muted: #6b665e; --line: #e2ded4;
@@ -70,7 +70,7 @@
 <main>
 <header>
   <h1>工具参数报错反馈：模型现在到底收到什么？</h1>
-  <div class="sub">只确认，未改任何代码 · 证据取自仓库源码与 ~/.shirley 下 252 个会话 jsonl（数字为撰写时快照）</div>
+  <div class="sub">只确认，未改任何代码 · 证据取自仓库源码与 ~/.reinsman 下 252 个会话 jsonl（数字为撰写时快照）</div>
 </header>
 
 <div class="card note">
@@ -97,14 +97,14 @@
 <h2>2. 文本是怎么拼出来的（三步）</h2>
 <table>
   <tr><th>步骤</th><th>位置</th><th>做了什么</th></tr>
-  <tr><td>解析</td><td><code>crates/shirley-agent-sdk-macros/src/tool.rs:374-375</code></td><td>macro 生成的 <code>Arguments</code> 带 <code>#[derive(Deserialize, JsonSchema)]</code> + <code>#[serde(deny_unknown_fields)]</code>，未知字段被硬拒绝</td></tr>
-  <tr><td>包装</td><td><code>crates/shirley-agent-sdk-macros/src/tool.rs:404-411</code></td><td><code>serde_json::from_value::&lt;Arguments&gt;</code> 失败 → <code>ToolError::ArgumentsError(format!("invalid tool arguments: &#123;error&#125;"))</code>，serde 原文原样拼进去</td></tr>
-  <tr><td>前缀</td><td><code>crates/shirley-agent-sdk/src/tool/mod.rs:39</code></td><td><code>#[error("[invalid arguments]: &#123;0&#125;")]</code>；<code>:46-50</code> 归到 <code>ErrorKind::BadRequest</code></td></tr>
-  <tr><td>回传</td><td><code>crates/shirley-agent-sdk/src/runtime/agent.rs:548-556</code></td><td><code>MessageContent::text(error.to_string())</code> 直接写进 <code>Message::Tool&#123;content&#125;</code>，模型下一轮读到</td></tr>
+  <tr><td>解析</td><td><code>crates/reinsman-sdk-macros/src/tool.rs:374-375</code></td><td>macro 生成的 <code>Arguments</code> 带 <code>#[derive(Deserialize, JsonSchema)]</code> + <code>#[serde(deny_unknown_fields)]</code>，未知字段被硬拒绝</td></tr>
+  <tr><td>包装</td><td><code>crates/reinsman-sdk-macros/src/tool.rs:404-411</code></td><td><code>serde_json::from_value::&lt;Arguments&gt;</code> 失败 → <code>ToolError::ArgumentsError(format!("invalid tool arguments: &#123;error&#125;"))</code>，serde 原文原样拼进去</td></tr>
+  <tr><td>前缀</td><td><code>crates/reinsman-sdk/src/tool/mod.rs:39</code></td><td><code>#[error("[invalid arguments]: &#123;0&#125;")]</code>；<code>:46-50</code> 归到 <code>ErrorKind::BadRequest</code></td></tr>
+  <tr><td>回传</td><td><code>crates/reinsman-sdk/src/runtime/agent.rs:548-556</code></td><td><code>MessageContent::text(error.to_string())</code> 直接写进 <code>Message::Tool&#123;content&#125;</code>，模型下一轮读到</td></tr>
 </table>
 <p>手写工具（不走 macro）也是同一套写法，报错文本完全一致：
-<code>crates/shirley/src/tools/todo.rs:94-97</code>（<code>TodoUpdate</code> / <code>TodoStep</code> 同样 <code>deny_unknown_fields</code>：<code>crates/shirley/src/domain/todo.rs:79</code> 与 <code>:95</code>）、
-<code>crates/shirley/src/subagent/tool.rs:125-127</code>、<code>crates/shirley/src/tools/media.rs:262-264</code>、<code>crates/shirley/src/tools/recall.rs:76-79</code>。
+<code>crates/reinsman/src/tools/todo.rs:94-97</code>（<code>TodoUpdate</code> / <code>TodoStep</code> 同样 <code>deny_unknown_fields</code>：<code>crates/reinsman/src/domain/todo.rs:79</code> 与 <code>:95</code>）、
+<code>crates/reinsman/src/subagent/tool.rs:125-127</code>、<code>crates/reinsman/src/tools/media.rs:262-264</code>、<code>crates/reinsman/src/tools/recall.rs:76-79</code>。
 整个仓库 5 处 <code>invalid tool arguments:</code> 拼装点，措辞完全统一。</p>
 
 <h2>3. 历史统计（252 个 jsonl，口径收紧 = 正文以 <code>[invalid arguments]</code> 开头）</h2>
@@ -139,7 +139,7 @@
 </table>
 
 <h2>5. 别混淆：content 模式的纠错模板不是这条路</h2>
-<p><code>crates/shirley-agent-sdk/prompts/tool_calling_errors.md</code> 里有 5 条「可回显纠错」模板（<code>missing_name</code> / <code>invalid_params</code> / <code>truncated_params</code> / <code>leading_text</code> / <code>unclosed_tool</code>）。
+<p><code>crates/reinsman-sdk/prompts/tool_calling_errors.md</code> 里有 5 条「可回显纠错」模板（<code>missing_name</code> / <code>invalid_params</code> / <code>truncated_params</code> / <code>leading_text</code> / <code>unclosed_tool</code>）。
 那是 <strong>content 模式（XML 工具调用）解析错误</strong>的回退通道，走的是 <code>__protocol__</code> 这个保留工具名；
 和这次的 function calling 参数校验是两条路，对「传了不存在的参数」不起作用。</p>
 
@@ -157,7 +157,7 @@
 </ul>
 
 <footer>
-证据来源：仓库源码行号见正文；日志统计脚本扫描 <code>~/.shirley/**/*.jsonl</code>（252 个文件），口径 = <code>role=tool</code> 且正文以 <code>[invalid arguments]</code> 开头。本轮未修改任何代码。
+证据来源：仓库源码行号见正文；日志统计脚本扫描 <code>~/.reinsman/**/*.jsonl</code>（252 个文件），口径 = <code>role=tool</code> 且正文以 <code>[invalid arguments]</code> 开头。本轮未修改任何代码。
 </footer>
 </main>
 </body>

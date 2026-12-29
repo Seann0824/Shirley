@@ -1,4 +1,4 @@
-**Shirley technical design · Adapter middle layer (P1)**
+**Reinsman technical design · Adapter middle layer (P1)**
 
 **1. Current state and two pieces of design debt**
 
@@ -31,7 +31,7 @@ Introduce a "protocol-agnostic intermediate representation", and let each protoc
 The `Message` enum itself is already a decent intermediate representation; the only problem is that the "encode into protocol format" step is in the wrong place. Plan:
 
 ```rust
-// crates/shirley-agent-sdk/src/message/codec.rs (new)
+// crates/reinsman-sdk/src/message/codec.rs (new)
 pub trait MessageCodec {
     type Wire;
     fn encode(&self, message: &Message) -> Result<Self::Wire, CodecError>;
@@ -50,7 +50,7 @@ This is the more critical layer. The core is to downgrade the schema generated b
 **4.1 Intermediate model**
 
 ```rust
-// crates/shirley-agent-sdk/src/tool/schema.rs (new)
+// crates/reinsman-sdk/src/tool/schema.rs (new)
 #[derive(Debug, Clone)]
 pub enum ParamType {
     String,

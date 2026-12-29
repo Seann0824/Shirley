@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# deploy-cloud.sh -- build and deploy Shirley (server / cloud-web mode) to a Linux host.
+# deploy-cloud.sh -- build and deploy Reinsman (server / cloud-web mode) to a Linux host.
 #
 # Usage:
 #   scripts/deploy-cloud.sh [command] [options]
@@ -12,8 +12,8 @@
 #   releases   list releases on the server, marking the active one
 #
 # Options:
-#   --host USER@HOST        ssh target (required; or set $SHIRLEY_DEPLOY_HOST)
-#   --port PORT             ssh port (default: $SHIRLEY_DEPLOY_PORT, else 22)
+#   --host USER@HOST        ssh target (required; or set $REINSMAN_DEPLOY_HOST)
+#   --port PORT             ssh port (default: $REINSMAN_DEPLOY_PORT, else 22)
 #   --skip-web              do not run `npm run build` (reuse the existing dist)
 #   --skip-build            do not compile; upload the existing target binary
 #   --dry-run               print every remote action without executing it
@@ -23,15 +23,15 @@
 #   -h, --help              this help
 #
 # Environment:
-#   SHIRLEY_DEPLOY_HOST     ssh target (required unless --host is given)
-#   SHIRLEY_DEPLOY_PORT     default ssh port
-#   SHIRLEY_DEPLOY_ROOT     remote install root (default /opt/shirley)
-#   SHIRLEY_DEPLOY_USER     remote owner of the release tree (default shirley)
-#   SHIRLEY_DEPLOY_SERVICE  systemd unit name (default shirley)
-#   SHIRLEY_DEPLOY_HEALTH   URL probed from the server after restart (default http://127.0.0.1:8787/)
-#   SHIRLEY_DEPLOY_TOKEN    token for the authenticated probe (default: read from
+#   REINSMAN_DEPLOY_HOST     ssh target (required unless --host is given)
+#   REINSMAN_DEPLOY_PORT     default ssh port
+#   REINSMAN_DEPLOY_ROOT     remote install root (default /opt/reinsman)
+#   REINSMAN_DEPLOY_USER     remote owner of the release tree (default reinsman)
+#   REINSMAN_DEPLOY_SERVICE  systemd unit name (default reinsman)
+#   REINSMAN_DEPLOY_HEALTH   URL probed from the server after restart (default http://127.0.0.1:8787/)
+#   REINSMAN_DEPLOY_TOKEN    token for the authenticated probe (default: read from
 #                           <root>/cloud.env on the server, if present)
-#   SHIRLEY_BUILD_HOME      HOME used for the zig/cargo build (zig cannot resolve its cache dir
+#   REINSMAN_BUILD_HOME      HOME used for the zig/cargo build (zig cannot resolve its cache dir
 #                           when HOME is unset; defaults to the invoking user's HOME)
 #   ZIG_LOCAL_CACHE_DIR / ZIG_GLOBAL_CACHE_DIR  default /tmp/zig-cache and /tmp/zig-global
 #
@@ -48,7 +48,7 @@
 #      replaces the symlink in one rename(2). Never `ln -sfn <new> current` directly: that unlinks
 #      and recreates the link, leaving a window where `current` does not exist and the unit's
 #      ExecStart path is missing.
-#   4. **The web dist ships with the binary.** The server serves the SPA from `SHIRLEY_WEB_DIST`
+#   4. **The web dist ships with the binary.** The server serves the SPA from `REINSMAN_WEB_DIST`
 #      (= `<root>/current/web`), so a stale dist is a stale UI. Both go into the same release dir,
 #      so they can never skew.
 #   5. **Health checks are bounded and must not use `/api/status`.** That endpoint is an SSE stream
@@ -69,18 +69,18 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 TARGET="x86_64-unknown-linux-musl"
 FEATURES="server"
-BIN_NAME="Shirley"
-WEB_DIR="${REPO_ROOT}/crates/shirley/src/interface/desktop/web"
+BIN_NAME="Reinsman"
+WEB_DIR="${REPO_ROOT}/crates/reinsman/src/interface/desktop/web"
 
-DEPLOY_HOST="${SHIRLEY_DEPLOY_HOST:-}"
-DEPLOY_PORT="${SHIRLEY_DEPLOY_PORT:-22}"
-REMOTE_ROOT="${SHIRLEY_DEPLOY_ROOT:-/opt/shirley}"
-REMOTE_USER="${SHIRLEY_DEPLOY_USER:-shirley}"
-SERVICE="${SHIRLEY_DEPLOY_SERVICE:-shirley}"
+DEPLOY_HOST="${REINSMAN_DEPLOY_HOST:-}"
+DEPLOY_PORT="${REINSMAN_DEPLOY_PORT:-22}"
+REMOTE_ROOT="${REINSMAN_DEPLOY_ROOT:-/opt/reinsman}"
+REMOTE_USER="${REINSMAN_DEPLOY_USER:-reinsman}"
+SERVICE="${REINSMAN_DEPLOY_SERVICE:-reinsman}"
 # Empty means "derive it from the unit" (see resolve_health_url): hard-coding 127.0.0.1:8787 would
 # silently fail on any host that binds elsewhere, and a failed health check triggers an auto-rollback.
-HEALTH_URL="${SHIRLEY_DEPLOY_HEALTH:-}"
-HEALTH_TOKEN="${SHIRLEY_DEPLOY_TOKEN:-}"
+HEALTH_URL="${REINSMAN_DEPLOY_HEALTH:-}"
+HEALTH_TOKEN="${REINSMAN_DEPLOY_TOKEN:-}"
 
 COMMAND="deploy"
 SKIP_WEB=0
@@ -180,7 +180,7 @@ done
 
 # A host is required for anything that touches the server (build-only does not need one).
 if [[ "$COMMAND" != "build" && -z "$DEPLOY_HOST" ]]; then
-  die "no target host: pass --host user@host or set SHIRLEY_DEPLOY_HOST"
+  die "no target host: pass --host user@host or set REINSMAN_DEPLOY_HOST"
 fi
 
 # ---------------------------------------------------------------------------------------------
@@ -218,15 +218,15 @@ build_binary() {
 
   # zig cannot resolve its cache dir when HOME is unset (AppDataDirUnavailable), and rustup cannot
   # find the toolchain without a real HOME (~/.rustup) -- both happen in sandboxed shells where HOME
-  # is empty. So: honour SHIRLEY_BUILD_HOME, else keep a non-empty HOME, else derive the real home
+  # is empty. So: honour REINSMAN_BUILD_HOME, else keep a non-empty HOME, else derive the real home
   # from the passwd entry (do NOT fall back to /tmp: rustup then says "no default toolchain").
-  if [[ -z "${SHIRLEY_BUILD_HOME:-}" && -z "${HOME:-}" ]]; then
+  if [[ -z "${REINSMAN_BUILD_HOME:-}" && -z "${HOME:-}" ]]; then
     local real_home
     real_home="$(python3 -c 'import pwd, os; print(pwd.getpwuid(os.getuid()).pw_dir)' 2>/dev/null || true)"
-    [[ -n "$real_home" ]] || die "HOME is unset and cannot be derived; set SHIRLEY_BUILD_HOME to your home directory"
+    [[ -n "$real_home" ]] || die "HOME is unset and cannot be derived; set REINSMAN_BUILD_HOME to your home directory"
     export HOME="$real_home"
   else
-    export HOME="${SHIRLEY_BUILD_HOME:-$HOME}"
+    export HOME="${REINSMAN_BUILD_HOME:-$HOME}"
   fi
   export ZIG_LOCAL_CACHE_DIR="${ZIG_LOCAL_CACHE_DIR:-/tmp/zig-cache}"
   export ZIG_GLOBAL_CACHE_DIR="${ZIG_GLOBAL_CACHE_DIR:-/tmp/zig-global}"
@@ -270,11 +270,11 @@ deploy() {
   ssh_run "mkdir -p '${release_dir}/web'"
 
   log "upload binary + web dist"
-  scp_put "$bin" "${release_dir}/shirley"
+  scp_put "$bin" "${release_dir}/reinsman"
   put_dir_tar "$dist" "${release_dir}/web"
 
   log "fix ownership"
-  ssh_run "set -e; chown -R '${REMOTE_USER}:${REMOTE_USER}' '${release_dir}'; chmod 755 '${release_dir}/shirley'"
+  ssh_run "set -e; chown -R '${REMOTE_USER}:${REMOTE_USER}' '${release_dir}'; chmod 755 '${release_dir}/reinsman'"
 
   # Remember what we are replacing so a failed health check can be undone. (Dry-run never mutates
   # anything, so there is no previous release to report or roll back to.)
@@ -314,7 +314,7 @@ deploy() {
 # ---------------------------------------------------------------------------------------------
 # health check (bounded; never touches /api/status -- it is an SSE stream and would hang)
 # ---------------------------------------------------------------------------------------------
-# Resolve the URL to probe. Order: explicit SHIRLEY_DEPLOY_HEALTH > the unit's SHIRLEY_SERVER_ADDR
+# Resolve the URL to probe. Order: explicit REINSMAN_DEPLOY_HEALTH > the unit's REINSMAN_SERVER_ADDR
 # (that is where the server actually listens) > 127.0.0.1:8787 as a last resort. Deriving it from the
 # unit means the script works on a fresh host without the operator having to pass a private address.
 resolve_health_url() {
@@ -322,10 +322,10 @@ resolve_health_url() {
   local addr=""
   if (( ! DRY_RUN )); then
     addr="$(ssh_run "systemctl show -p Environment '${SERVICE}' 2>/dev/null" 2>/dev/null \
-      | tr ' ' '\n' | sed -n 's/^SHIRLEY_SERVER_ADDR=//p' | head -n1 | tr -d '\r')"
+      | tr ' ' '\n' | sed -n 's/^REINSMAN_SERVER_ADDR=//p' | head -n1 | tr -d '\r')"
   fi
   if [[ -z "$addr" ]]; then
-    warn "cannot derive SHIRLEY_SERVER_ADDR from unit ${SERVICE}; set SHIRLEY_DEPLOY_HEALTH"
+    warn "cannot derive REINSMAN_SERVER_ADDR from unit ${SERVICE}; set REINSMAN_DEPLOY_HEALTH"
     HEALTH_URL="http://127.0.0.1:8787/"
     return 0
   fi
@@ -362,7 +362,7 @@ health_check() {
 
   refs="$(ssh_run "curl -s --max-time 8 '${HEALTH_URL}' | grep -o 'assets/[^\"]*' | sort -u" | tr -d '\r' || true)"
   if [[ -z "$refs" ]]; then
-    warn "index.html references no assets/ files -- is SHIRLEY_WEB_DIST pointing at the right dir?"
+    warn "index.html references no assets/ files -- is REINSMAN_WEB_DIST pointing at the right dir?"
     return 1
   fi
   while IFS= read -r ref; do
@@ -384,16 +384,16 @@ health_check() {
   esac
 
   # 4) authenticated round trip, if a token is available. Look in the usual places: an explicit
-  #    SHIRLEY_DEPLOY_TOKEN wins; otherwise try <root>/cloud.env, then the conventional system
+  #    REINSMAN_DEPLOY_TOKEN wins; otherwise try <root>/cloud.env, then the conventional system
   #    env file /etc/<service>/cloud.env. (No path is hard-coded to one host.)
   if [[ -z "$HEALTH_TOKEN" ]]; then
-    HEALTH_TOKEN="$(ssh_run "for f in '${REMOTE_ROOT}/cloud.env' '/etc/${SERVICE}/cloud.env'; do [ -r \"\$f\" ] && sed -n 's/^SHIRLEY_SERVER_TOKEN=//p' \"\$f\" | head -n1 && break; done" | tr -d '\r' | head -n1 || true)"
+    HEALTH_TOKEN="$(ssh_run "for f in '${REMOTE_ROOT}/cloud.env' '/etc/${SERVICE}/cloud.env'; do [ -r \"\$f\" ] && sed -n 's/^REINSMAN_SERVER_TOKEN=//p' \"\$f\" | head -n1 && break; done" | tr -d '\r' | head -n1 || true)"
   fi
   if [[ -n "$HEALTH_TOKEN" ]]; then
     code="$(ssh_run "curl -s --max-time 8 -o /dev/null -w '%{http_code}' -X POST -H 'Authorization: Bearer ${HEALTH_TOKEN}' '${base}/api/cmd/agent_list_projects'" | tr -d '\r')"
     [[ "$code" == "200" ]] && ok "authenticated API call -> 200" || { warn "authenticated API call -> ${code}"; return 1; }
   else
-    warn "no SHIRLEY_SERVER_TOKEN found -- skipping the authenticated probe"
+    warn "no REINSMAN_SERVER_TOKEN found -- skipping the authenticated probe"
   fi
 
   return 0

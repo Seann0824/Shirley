@@ -1,9 +1,9 @@
-**Shirley technical design · Tool lifecycle (Tool Lifecycle)**
+**Reinsman technical design · Tool lifecycle (Tool Lifecycle)**
 
 > **Status: implemented.** Both the trait side (`on_register` / `on_unregister` / `ToolContext::remove` /
 > `ToolManager::unregister` / `Agent::unregister_tool`) and the macro side (`#[tool(on_register = ...,
 > on_unregister = ...)]`) have landed, and `web_search` has been migrated to this form. For macro-side details, see
-> `docs/tool-macro.md`; regression tests are in `crates/shirley-agent-sdk/tests/tool_lifecycle.rs`.
+> `docs/tool-macro.md`; regression tests are in `crates/reinsman-sdk/tests/tool_lifecycle.rs`.
 >
 > The body of this document preserves the reasoning from the planning phase (including rejected forms); **the wording in the "implementation landed" section below is authoritative**.
 
@@ -15,7 +15,7 @@
 2. **Registration and injection drift**. Registering a tool (`tool_manager.register`) and injecting a dependency (`tool_context.with(state)`) were **two manual steps**. Doing only the former and forgetting the latter does not fail to compile, and only blows up at runtime when `ctx.get` returns `None`.
 3. **No registration-time self-check**. Missing / wrong configuration could only be exposed on the first call.
 
-The application-layer status quo (`crates/shirley/src/main.rs`):
+The application-layer status quo (`crates/reinsman/src/main.rs`):
 
 ```rust
 let mut tool_context = ToolContext::new();

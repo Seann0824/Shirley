@@ -1,4 +1,4 @@
-**Shirley technical design · Responses protocol adapter**
+**Reinsman technical design · Responses protocol adapter**
 
 This document distills DeepSeek's Responses API (`POST /responses`) into a landable adapter plan.
 Protocol references:
@@ -9,7 +9,7 @@ Protocol references:
 Responses and ChatCompletions are **two different wire protocols, not aliases of the same protocol**. This document only describes
 "one more protocol implementation"; the refactor of the abstraction layer itself is in `docs/adapter-layer.md`.
 
-> **Status: implemented** (`crates/shirley-agent-sdk/src/adapter/responses/`).
+> **Status: implemented** (`crates/reinsman-sdk/src/adapter/responses/`).
 > Two trade-offs made at landing time:
 > 1. `codec` was extended from `(Encoder, Decoder)` to `(Encoder, Decoder, StreamDecoder)`,
 >    bringing streaming decoding into the abstraction too, so `invoke` no longer hard-branches by protocol;
@@ -281,7 +281,7 @@ type StreamDecoder = fn(reqwest::Response)
 
 **5.2 New files**
 
-`crates/shirley-agent-sdk/src/adapter/responses/{mod.rs, dto.rs}`, structured symmetrically with
+`crates/reinsman-sdk/src/adapter/responses/{mod.rs, dto.rs}`, structured symmetrically with
 `chat_completions/`: `mod.rs` holds `encode_request` / `decode_response` /
 `decode_stream_response`, `dto.rs` holds the deserialization structures.
 
@@ -329,8 +329,8 @@ In addition there are **3 real network tests** (by default `#[ignore]`), which h
 
 ```sh
 export DEEPSEEK_API_KEY=...
-# optional: SHIRLEY_RESPONSES_BASE_URL / SHIRLEY_RESPONSES_MODEL
-cargo test -p shirley-agent-sdk --lib responses::tests::live -- --ignored --nocapture
+# optional: REINSMAN_RESPONSES_BASE_URL / REINSMAN_RESPONSES_MODEL
+cargo test -p reinsman-sdk --lib responses::tests::live -- --ignored --nocapture
 ```
 
 | Test | Verifies | Result |

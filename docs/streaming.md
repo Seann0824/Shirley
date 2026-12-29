@@ -1,4 +1,4 @@
-**Shirley technical design · Streaming output (P1)**
+**Reinsman technical design · Streaming output (P1)**
 
 **1. Current state (landed; this document has become a "design description of an implemented capability")**
 
@@ -31,7 +31,7 @@ In non-streaming mode, during a long answer (or long reasoning) the TUI can only
 ChatCompletions streaming is `text/event-stream`, with each line `data: {...}`, ending with `data: [DONE]`. The current implementation does not have a separate `SseDecoder` struct; instead, inside `decode_stream_response` it uses a `buffer: String` and splits events by `\n\n`:
 
 ```rust
-// crates/shirley-agent-sdk/src/adapter/chat_completions/mod.rs (current)
+// crates/reinsman-sdk/src/adapter/chat_completions/mod.rs (current)
 let mut buffer = String::new();
 while let Some(chunk) = byte_stream.next().await {
     buffer.push_str(&String::from_utf8_lossy(&chunk));

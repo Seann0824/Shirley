@@ -279,7 +279,7 @@ produces a single `Finished(ModelResponse)`.
 `(encode_request, decode_response, decode_stream_response)`.
 `invoke()` needs no changes (streaming is already brought into the codec, see `docs/responses-api.md`).
 
-**5.2 New files**: `crates/shirley-agent-sdk/src/adapter/anthropic_messages/{mod.rs, dto.rs}`.
+**5.2 New files**: `crates/reinsman-sdk/src/adapter/anthropic_messages/{mod.rs, dto.rs}`.
 
 **5.3 Reuse**: `adapter::sse` (framing + extracting `data:`) is reused directly, shared with Responses.
 
@@ -343,7 +343,7 @@ All three have been run successfully against `https://api.deepseek.com/anthropic
 - `docs/security.md`: the sensitive marking of the `x-api-key` header (`set_sensitive(true)`) is the
   same as Bearer.
 
-**Implementation landing point**: `crates/shirley-agent-sdk/src/adapter/anthropic_messages/{mod.rs,dto.rs}`;
+**Implementation landing point**: `crates/reinsman-sdk/src/adapter/anthropic_messages/{mod.rs,dto.rs}`;
 `adapter::codec` adds a branch. **`Message` is unchanged** -- all protocol differences converge in the
 adapter layer, which is exactly the purpose of layering. All three protocols are now implemented, and
 the `codec`'s `UnsupportedProtocol` fallback branch is no longer reachable (the variant is kept for

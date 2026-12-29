@@ -1,4 +1,4 @@
-**Shirley technical design · Testing and benchmarks (P1)**
+**Reinsman technical design · Testing and benchmarks (P1)**
 
 **1. Current state**
 
@@ -102,7 +102,7 @@ Use fixed JSON snapshots for the protocol codec's inputs and outputs, so that ev
 
 ```mermaid
 graph TD
-    ROOT["crates/shirley-agent-sdk/tests/fixtures/"] --> CC["chat_completions/"]
+    ROOT["crates/reinsman-sdk/tests/fixtures/"] --> CC["chat_completions/"]
     CC --> F1["request_basic.json"]
     CC --> F2["request_with_tools.json"]
     CC --> F3["response_text.json"]
@@ -117,7 +117,7 @@ Use `insta` or hand-written snapshot comparison. Focus on covering both the miss
 A controllable fake model is needed to test the loop, retry, and cancellation:
 
 ```rust
-// crates/shirley-agent-sdk/tests/support/mock_server.rs
+// crates/reinsman-sdk/tests/support/mock_server.rs
 pub struct MockModel {
     // return preset responses in order
     responses: Vec<ModelResponse>,
@@ -168,7 +168,7 @@ Add `.github/workflows/ci.yml`:
 - cargo test --all
 ```
 
-The current 36 clippy warnings (`shirley-agent-sdk` 32 + application layer 4) should either be fixed or explicitly `allow`ed with a written reason. `-D warnings` is the only way to stop "things that could be fixed in passing" from piling up.
+The current 36 clippy warnings (`reinsman-sdk` 32 + application layer 4) should either be fixed or explicitly `allow`ed with a written reason. `-D warnings` is the only way to stop "things that could be fixed in passing" from piling up.
 
 **9. Acceptance**
 

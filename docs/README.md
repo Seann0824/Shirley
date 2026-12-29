@@ -1,6 +1,6 @@
 # docs/README.md (lines 1-57)
 
-**Shirley technical design index**
+**Reinsman technical design index**
 
 This set of documents is a technical design proposal for the current repository (the v0.1 state described by `Agent.md`). The goal is not a rewrite, but to close the "can I use it with confidence" gaps on top of the existing three-layer structure (application layer / SDK / macro), and to put the capabilities that `plan.md` has already sketched a direction for, but that have not yet landed, into an executable order.
 
@@ -15,7 +15,7 @@ This set of documents is a technical design proposal for the current repository 
 | `sandbox.md` | Process sandbox: spec / backend / degraded / timeout / ownership of the execution strategy | P0 |
 | `runtime-hardening.md` | max_steps, retry, timeout, cancellation, compaction robustness | P0 |
 | `compaction.md` | Context compaction optimization: cut-point compaction + layered retention | P0 |
-| `todo.md` | Task ledger `todo`: model self-maintained, task state that survives compaction / injected at the end of each round (**implemented**; the ledger lives in the application layer `crates/shirley/src/todo.rs`, the SDK only keeps the generic seam `ContextProvider`) | P0 |
+| `todo.md` | Task ledger `todo`: model self-maintained, task state that survives compaction / injected at the end of each round (**implemented**; the ledger lives in the application layer `crates/reinsman/src/todo.rs`, the SDK only keeps the generic seam `ContextProvider`) | P0 |
 | `session.md` | Session persistence and restore: application-layer SessionStore contract / rewind semantics / event-driven persistence | P0 |
 | `multi-session.md` | Multi-session parallelism: multiple Agents each running their own / events isolated per session (the channel is held by each Session) / per-session spawn + limit / remove `switch_session` (orchestration goes to the application layer) / same-session multiple drivers not supported (**P1 landed**: SessionManager + AgentFactory + SDK removal of switch_session; P2/P3 not landed) | P1 |
 | `streaming.md` | Streaming output and reasoning streaming | P1 |
@@ -59,7 +59,7 @@ The sandbox-layer landing design is in `sandbox.md`: it advances "secure by defa
 
 - Code size: `src` + `crates` total 2809 lines
 - Tests: 3 (all in the `read` tool), 0 on the SDK side
-- clippy: 36 warnings (`shirley-agent-sdk` 32 + application layer 4)
+- clippy: 36 warnings (`reinsman-sdk` 32 + application layer 4)
 - Known panic points: **cleared**. The unimplemented protocols in `codec` / `invoke` now return `Err(UnsupportedProtocol)` (see `docs/runtime-hardening.md`)
 - Unwired configuration: **wired**. `temperature` / `max_output_tokens` / `tool_choice` go into the request body, and a new `extra_body` escape hatch is added (see `docs/sdk-gaps.md` gap-4; the `request_timeout` field has been removed)
 - Unused `StopReason`: `MaxStepsReached`, `Cancelled` (`Completed` is currently the only value that is ever produced)

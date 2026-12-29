@@ -1,11 +1,11 @@
-**Shirley technical design · Cloud server (multi-project HTTP + SSE)**
+**Reinsman technical design · Cloud server (multi-project HTTP + SSE)**
 
-> Current connection/sync behavior: [Personal memory sync and remote chats](./memory-sync.md). Desktop uses a native authenticated HTTP/SSE proxy selected from the top-bar connection dialog. API authentication is implemented with `SHIRLEY_SERVER_TOKEN`; non-loopback listening requires a token. The older `serverUrl` selection and “no auth” descriptions below are historical. Project path allow-lists remain unimplemented.
+> Current connection/sync behavior: [Personal memory sync and remote chats](./memory-sync.md). Desktop uses a native authenticated HTTP/SSE proxy selected from the top-bar connection dialog. API authentication is implemented with `REINSMAN_SERVER_TOKEN`; non-loopback listening requires a token. The older `serverUrl` selection and “no auth” descriptions below are historical. Project path allow-lists remain unimplemented.
 
 
-This document describes the "cloud server" interface: running the whole Shirley Agent **on a
+This document describes the "cloud server" interface: running the whole Reinsman Agent **on a
 server** and reaching it from a browser, while the browser runs the **same desktop React build**
-(`crates/shirley/src/interface/desktop/web/dist`). It is a **sibling** of `desktop-interface.md` /
+(`crates/reinsman/src/interface/desktop/web/dist`). It is a **sibling** of `desktop-interface.md` /
 `multi-session.md`. The desktop already had every shape the cloud needed (`ProjectRegistry` +
 lazy per-project runtimes + per-project `SessionManager`), and the original `server.rs` was only a
 **degenerate, single-project copy** of it; the core move was to lift the desktop orchestration
@@ -18,17 +18,17 @@ transport layers over it — which is now the landed state (see the status block
 >
 > | Piece | Where it lives |
 > | --- | --- |
-> | Transport-agnostic core `ProjectRuntimeManager` | `crates/shirley/src/interface/runtime/mod.rs` (~966 lines: registry + lazy `runtimes` + `cancels` + `EventSink`; all project / session / run / model / file / skill / subagent commands + wire DTOs) |
-> | Thin Tauri transport | `crates/shirley/src/interface/desktop/shell.rs` (~474 lines: 27 `#[tauri::command]`s delegate to the core; per-session `publish` pump) |
-> | Thin HTTP + SSE transport | `crates/shirley/src/interface/server/mod.rs` (~437 lines: `POST /api/cmd/{name}`, `GET /api/events` via `Sse` + `stream::unfold`, `ServeDir` SPA fallback; default `127.0.0.1:8787`) |
-> | `index.json` session catalog | `crates/shirley/src/session.rs` (`FileSessionCatalog` lazy load: one read + temp+rename atomic write, mtime-hit reuse) |
+> | Transport-agnostic core `ProjectRuntimeManager` | `crates/reinsman/src/interface/runtime/mod.rs` (~966 lines: registry + lazy `runtimes` + `cancels` + `EventSink`; all project / session / run / model / file / skill / subagent commands + wire DTOs) |
+> | Thin Tauri transport | `crates/reinsman/src/interface/desktop/shell.rs` (~474 lines: 27 `#[tauri::command]`s delegate to the core; per-session `publish` pump) |
+> | Thin HTTP + SSE transport | `crates/reinsman/src/interface/server/mod.rs` (~437 lines: `POST /api/cmd/{name}`, `GET /api/events` via `Sse` + `stream::unfold`, `ServeDir` SPA fallback; default `127.0.0.1:8787`) |
+> | `index.json` session catalog | `crates/reinsman/src/session.rs` (`FileSessionCatalog` lazy load: one read + temp+rename atomic write, mtime-hit reuse) |
 > | `bridge.ts` fourth state | `isTauri && configuredServerUrl → createHttpBridge(serverUrl)`; `EventSource` listening on `agent_event` |
 > | Convenience launchers | `.cargo/config.toml`: `cargo desktop` / `cargo web` / `cargo tui` |
 >
 > The sections below keep their original "current state vs target" framing as **design rationale**.
 > Where they describe `server.rs` as a "partial copy" of the desktop, that describes the
 > **pre-landing** state and has since been superseded by the shared core. Still open (**P2**):
-> SSE auth middleware + `SHIRLEY_ALLOWED_ROOTS` allow-list, `agent_browse_dirs`, runtime LRU /
+> SSE auth middleware + `REINSMAN_ALLOWED_ROOTS` allow-list, `agent_browse_dirs`, runtime LRU /
 > idle unload, `load_tail(n)` paging — see §8–§9.
 
 > **User requirement (verbatim, Chinese)**: 「云端 web 版直接复用 desktop 的 React 前端（设计风格完全对齐），不要另造一套 UI。」
@@ -42,7 +42,7 @@ the rationale for *why* the extraction was done. The landed state is the shared 
 described in §2.
 
 Both interfaces already share the same LCA: `bootstrap::AgentFactory` + `interface::session::SessionManager`
-+ the `AgentEventWire` contract (`crates/shirley/src/interface/desktop/wire.rs`). The difference is **how many
++ the `AgentEventWire` contract (`crates/reinsman/src/interface/desktop/wire.rs`). The difference is **how many
 projects** each one knows about.
 
 | Concern | Desktop (`shell.rs`, Tauri) | Server (`server.rs`, HTTP) |
@@ -188,7 +188,7 @@ Replace the per-file scan with **one metadata index per workspace directory**, w
 and read in a single pass.
 
 ```
-~/.shirley/workspaces/<workspace-id>/sessions/
+~/.reinsman/workspaces/<workspace-id>/sessions/
 ├── index.json          <- NEW: session metadata index (one read)
 ├── 2024-06-01-a.jsonl  <- full raw Message log (source of truth)
 ├── 2024-06-01-a.title  <- title sidecar (unchanged)
@@ -364,7 +364,7 @@ subscription surface (`bridge.ts:555-678`), so pointing it at a remote base URL 
 ### 6.3 Configuration source
 
 - A **Tauri settings page** field for `serverUrl`, or
-- a launch argument `SHIRLEY_REMOTE_SERVER=<url>`.
+- a launch argument `REINSMAN_REMOTE_SERVER=<url>`.
 
 When set, the desktop behaves exactly like a browser pointed at that server: all Agent execution,
 tool calls, and files live on the server.
@@ -374,17 +374,17 @@ tool calls, and files live on the server.
 **6.4 Storage root (shared, no per-interface split)**
 
 There is **no** separate storage root per interface: desktop / TUI / cloud server all resolve
-`storage::global_root()` to the same `~/.shirley` directory. Running them on the same machine
+`storage::global_root()` to the same `~/.reinsman` directory. Running them on the same machine
 under the same OS user intentionally means they see the same `projects.json`, sessions, memory
 and `config.toml`. The earlier idea of an isolated cloud root (`home_cloud_root()` /
 `set_root_override()` / a process-level `OnceLock` override) was **dropped** — it does not exist
 in the code, and keeping the cloud on its own root only ever produced "the web can't see my
 desktop data" confusion. If a deployment genuinely needs isolation, run it as a different OS
-user / container so the whole `~/.shirley` is separate; the app itself keeps one root.
+user / container so the whole `~/.reinsman` is separate; the app itself keeps one root.
 
 `storage::global_root()` remains the single derivation point for `projects.json`,
 `workspaces/<id>/sessions`, and `config.toml`. The former one-time migration of
-`<config_dir>/shirley` into `~/.shirley` has been removed — `~/.shirley` is used as it is.
+`<config_dir>/reinsman` into `~/.reinsman` has been removed — `~/.reinsman` is used as it is.
 
 ---
 
@@ -397,7 +397,7 @@ and unsafe the moment it is exposed.
 | --- | --- |
 | `127.0.0.1` loopback, single user | No auth acceptable (status quo) |
 | `0.0.0.0` exposed | **Must** add auth: Bearer token on `POST /api/cmd/*`; `?token=` on the SSE stream (EventSource cannot set headers) |
-| Either | **Project path allow-list** `SHIRLEY_ALLOWED_ROOTS` — `agent_add_project` / `agent_browse_dirs` must reject paths outside the allow-list |
+| Either | **Project path allow-list** `REINSMAN_ALLOWED_ROOTS` — `agent_add_project` / `agent_browse_dirs` must reject paths outside the allow-list |
 
 The auth check is left as a **middleware mount point in `server.rs`** (an axum layer in front of the
 router), to be filled in at **P2**. The path allow-list is the same shape: a check inside
@@ -422,13 +422,13 @@ scripts/deploy-cloud.sh rollback --host root@your-server --release 20261020T1528
 # useful flags
 --host root@your-server --port 22  # a different machine
 --skip-web                         # reuse the existing dist (backend-only change)
---skip-build                       # reuse target/<triple>/release/Shirley
+--skip-build                       # reuse target/<triple>/release/Reinsman
 --dry-run                          # print every remote action, mutate nothing
 --no-rollback                      # do not auto-revert when the health check fails
 --keep 5                           # after success, keep only the 5 newest releases
 ```
 
-`--host` (or `SHIRLEY_DEPLOY_HOST`) is **required** for every command that touches the server
+`--host` (or `REINSMAN_DEPLOY_HOST`) is **required** for every command that touches the server
 (`deploy` / `rollback` / `releases`); `build` needs no host. Everything else is overridable by
 environment variable (`_PORT` / `_ROOT` / `_USER` / `_SERVICE` / `_HEALTH` / `_TOKEN`), so the same
 script points at another host without editing it.
@@ -437,7 +437,7 @@ script points at another host without editing it.
 
 - `rustup target add x86_64-unknown-linux-musl`
 - `cargo install cargo-zigbuild` + a `zig` on `PATH` (`brew install zig`)
-- `npm install` once under `crates/shirley/src/interface/desktop/web`
+- `npm install` once under `crates/reinsman/src/interface/desktop/web`
 - SSH key auth to the target host (`BatchMode=yes` is set, so an interactive password prompt will
   just fail — set up a key)
 
@@ -445,13 +445,13 @@ script points at another host without editing it.
 
 | Assumption | Default | Override |
 | --- | --- | --- |
-| release root | `/opt/shirley` | `SHIRLEY_DEPLOY_ROOT` |
+| release root | `/opt/reinsman` | `REINSMAN_DEPLOY_ROOT` |
 | `releases/<UTC ts>/` + `current` symlink | created by the script | — |
-| release tree owner | `shirley:shirley`, binary `755` | `SHIRLEY_DEPLOY_USER` |
-| systemd unit | `shirley.service` | `SHIRLEY_DEPLOY_SERVICE` |
-| served dist | `<root>/current/web` (`SHIRLEY_WEB_DIST` in the unit) | — |
-| health URL (from the server) | derived from the unit's `SHIRLEY_SERVER_ADDR` | `SHIRLEY_DEPLOY_HEALTH` |
-| API token | read from `<root>/cloud.env` if present | `SHIRLEY_DEPLOY_TOKEN` |
+| release tree owner | `reinsman:reinsman`, binary `755` | `REINSMAN_DEPLOY_USER` |
+| systemd unit | `reinsman.service` | `REINSMAN_DEPLOY_SERVICE` |
+| served dist | `<root>/current/web` (`REINSMAN_WEB_DIST` in the unit) | — |
+| health URL (from the server) | derived from the unit's `REINSMAN_SERVER_ADDR` | `REINSMAN_DEPLOY_HEALTH` |
+| API token | read from `<root>/cloud.env` if present | `REINSMAN_DEPLOY_TOKEN` |
 
 **Upload transport.** The binary goes up with a single `scp`; the web dist (~450 small files) goes
 up as **one streamed `tar`** over a single ssh connection (`tar -cf - . | ssh ... tar -xf -`). Copying
@@ -460,9 +460,9 @@ the dist file-by-file with `scp -r` is slow and, on a flaky link, gets cut mid-t
 as a whole. Every upload is wrapped in `retry 3`, so a transient drop does not abort the deploy.
 
 **Health URL derivation.** Rather than hard-code a probe address, the script reads the unit's
-`SHIRLEY_SERVER_ADDR` (`systemctl show -p Environment shirley`) and probes that host:port — a
+`REINSMAN_SERVER_ADDR` (`systemctl show -p Environment reinsman`) and probes that host:port — a
 wildcard bind (`0.0.0.0`) is rewritten to `127.0.0.1`. This matters because a *wrong* probe URL does
-not just warn: the health check fails and the deploy auto-rolls back. `SHIRLEY_DEPLOY_HEALTH`
+not just warn: the health check fails and the deploy auto-rolls back. `REINSMAN_DEPLOY_HEALTH`
 overrides the derivation when the service is fronted differently (e.g. behind a reverse proxy).
 
 **Why the artifact must be static.** The target hosts are CentOS 7 (glibc 2.17). A glibc-linked
@@ -473,7 +473,7 @@ server.
 
 **Health check (bounded, no hangs).** After the restart the script verifies, in order: the unit is
 `active`; `GET /` returns 200; every `assets/...` file referenced by `index.html` exists on disk
-(catches a stale `SHIRLEY_WEB_DIST`); an **unauthenticated** `POST /api/cmd/...` returns 401/403
+(catches a stale `REINSMAN_WEB_DIST`); an **unauthenticated** `POST /api/cmd/...` returns 401/403
 (auth still enforced — a 200 here means the server is exposed); and, when a token is available, an
 authenticated `POST` returns 200. Every remote `curl`/`ssh` carries a timeout. **Do not add an
 `/api/status` probe** — it is an SSE stream, its body stays empty without pushes, and a plain `curl`
@@ -499,7 +499,7 @@ worker in DevTools to confirm the new build.
 | **P1** | `bridge.ts` fourth state: `isTauri && serverUrl → createHttpBridge(serverUrl)`. | Desktop can connect to a remote server, zero new protocol. |
 | **P2** | SSE migration (`GET /ws` → `GET /api/events`, `EventSource`). | Lighter, auto-reconnecting event transport. |
 | **P2** | `agent_browse_dirs` (server directory browser) + `load_tail(n)` paging. | Nicer cloud project creation; large-session performance. |
-| **P2** | Auth middleware + `SHIRLEY_ALLOWED_ROOTS` allow-list. | Safe to expose beyond loopback. |
+| **P2** | Auth middleware + `REINSMAN_ALLOWED_ROOTS` allow-list. | Safe to expose beyond loopback. |
 
 > Note: the SSE migration is listed at P2 for sequencing, but it is a **precondition** for a
 > production cloud deployment — it can be pulled earlier if the server is exposed before P2.

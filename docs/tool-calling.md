@@ -1,4 +1,4 @@
-**Shirley technical design · Content tool-calling protocol (Content Tool-Calling Protocol)**
+**Reinsman technical design · Content tool-calling protocol (Content Tool-Calling Protocol)**
 
 > **Status: landed (P1).** This document designs a **pluggable** "content tool-parsing protocol" --
 > when a model / endpoint does not support native tool calling, it switches to a plain-text convention
@@ -7,7 +7,7 @@
 >
 > The reference implementation comes from `figmaagent` (commit `86fd6e8^`; its XML protocol was later
 > replaced by native function calling; that commit has been restored by rollback in the `figmaagent`
-> repository, `63b4480`). This document only describes the landing design on the Shirley side, and does
+> repository, `63b4480`). This document only describes the landing design on the Reinsman side, and does
 > not copy figmaagent's business logic.
 >
 > **The review conclusions (section 12) are confirmed**: (1) v1 = two gears, declarative + a custom
@@ -16,19 +16,19 @@
 > `SystemPromptContext`; (4) `zod-to-doc` is **not ported for now**, to be decided based on later errors.
 >
 > **Landing status (current code)**: the protocol core is in
-> `crates/shirley-agent-sdk/src/adapter/tool_calling.rs` (character-level state machine + streaming
+> `crates/reinsman-sdk/src/adapter/tool_calling.rs` (character-level state machine + streaming
 > parser + `render_schema_doc` + `encode_messages_for_content` + `parse_content_response`), exposing
 > externally only `ToolCallingMode::{Native,Tagged}` (attached to `ModelConfig.tool_calling`); the
 > integration point is `adapter/mod.rs::invoke()`, with **zero runtime changes**. The prompt body text is
-> extracted into `crates/shirley-agent-sdk/prompts/tool_calling_instructions.md` and
+> extracted into `crates/reinsman-sdk/prompts/tool_calling_instructions.md` and
 > `tool_calling_errors.md` (`include_str!`, consistent with the repository's prompts convention). For
-> the end-to-end integration test see `crates/shirley-agent-sdk/tests/tool_calling_content.rs` (a mock
+> the end-to-end integration test see `crates/reinsman-sdk/tests/tool_calling_content.rs` (a mock
 > plain-text endpoint runs a complete ReAct loop). For containment details and follow-ups see
 > `docs/tool-calling-refactor.md`.
 
 **1. What this document solves**
 
-Status quo: Shirley's tool calling **depends entirely on the vendor's native tool_calls**.
+Status quo: Reinsman's tool calling **depends entirely on the vendor's native tool_calls**.
 
 - Request side: all three protocols' `encode_request` encode `ToolDefinition` into the `tools` field;
 - Response side: `decode` / `decode_stream` parse `tool_calls` from structured fields;
@@ -185,7 +185,7 @@ accordingly, rather than making the user configure it manually every time they s
 
 1. **Provider declaration**: the model-list interface (`GET /v1/models`) carries **one extra field** on
    each model entry as an identifier, conventionally `tool_mode` (`"native" | "content"`, optional).
-   `crates/shirley/src/models.rs`'s `ModelDto` reads it, and `ModelEntry` carries it (a new `tool_mode: Option<String>`,
+   `crates/reinsman/src/models.rs`'s `ModelDto` reads it, and `ModelEntry` carries it (a new `tool_mode: Option<String>`,
    absent = undeclared).
 2. **Selection rule** (**model-first**, priority from high to low):
    - read the **model entry** declaration: `content` -> `ToolCalling::Content`, `native` -> `ToolCalling::Native`;
@@ -213,14 +213,14 @@ accordingly, rather than making the user configure it manually every time they s
    The fallback value `fallback` is provided by `AgentFactory::default_tool_calling()` (a config-layer
    product), injected into `App` when the TUI is constructed.
 
-> Why put it in the "model catalog" rather than probing in the prompt: Shirley's principle is to **draw
+> Why put it in the "model catalog" rather than probing in the prompt: Reinsman's principle is to **draw
 > the boundary at the deterministic part** (see `docs/README.md` design principles); model capabilities
 > are declared by provider metadata, which is more reliable than letting the model guess.
 
 **6. Parser design (character-level state machine)**
 
 Referencing `figmaagent/apps/figmaagent/src/shared/parser/parser.ts`, and tightening the boundary for
-Shirley's tool execution:
+Reinsman's tool execution:
 
 1. **Arbitrary fragmentation**: `write(chunk)` is fed incrementally, with state maintained across
    fragments -- `<na` + `me>` split into two pieces can still be reassembled.
@@ -246,7 +246,7 @@ Shirley's tool execution:
 
 **7. Integration points and change surface**
 
-**SDK (`crates/shirley-agent-sdk`)**
+**SDK (`crates/reinsman-sdk`)**
 
 | Location | Change |
 | --- | --- |
@@ -268,7 +268,7 @@ Shirley's tool execution:
 > codecs do not change a single line, consistent with "protocol differences converge in the adapter
 > layer".
 
-**Application layer (`crates/shirley/src/`)**
+**Application layer (`crates/reinsman/src/`)**
 
 | Location | Change |
 | --- | --- |
@@ -290,7 +290,7 @@ system prompt is a best-practice sample; the constraints that need porting (**al
 > (ported from figmaagent `zod-to-doc.ts`) into a compact, readable document (`key?: type  // comment`).
 
 1. **Tool catalog** (**landed**): `render_instructions` outputs the tool list (name / description /
-   parameter schema). figmaagent uses `zod-to-doc` to render JSON Schema into compact text; Shirley
+   parameter schema). figmaagent uses `zod-to-doc` to render JSON Schema into compact text; Reinsman
    ports it 1:1 with `render_schema_doc` (its input consumes `ToolDefinition.parameters` directly):
 
    ```text
@@ -311,7 +311,7 @@ system prompt is a best-practice sample; the constraints that need porting (**al
    `len/format`; objects / arrays recursive. **Token friendliness takes priority over schema
    completeness**; the ±`MAX_SAFE_INTEGER` sentinel constraints injected by `schemars` are filtered out
    (meaningless to an LLM). An unconventional structure falls back to `any`, without panicking.
-   (Shirley's `ToolDefinition.parameters` is already JSON Schema, so the renderer can consume it
+   (Reinsman's `ToolDefinition.parameters` is already JSON Schema, so the renderer can consume it
    directly, with no need to build a separate intermediate model.)
 
 2. **Output contract** (**landed**): make clear "each reply contains only XML, no characters outside
@@ -338,7 +338,7 @@ system prompt is a best-practice sample; the constraints that need porting (**al
    is no need for a termination tool like `fig_finish`; when the model "wants to end" it simply outputs
    only `<description>`. The contract should state clearly "to keep doing things you must send `<tool>`".
    (The reason figmaagent needs `fig_finish` is that its contract forces exactly one `<tool>` per round,
-   so a "no tool" end state never occurs; Shirley follows "no tool = stop", so this special case is not
+   so a "no tool" end state never occurs; Reinsman follows "no tool = stop", so this special case is not
    needed.)
 6. **Injection position (decided: extend `SystemPromptContext`)**: put it at the **front of the system
    prompt** (the tool set is stable within the session -> stable prefix -> KV-cache friendly). This is
@@ -353,7 +353,7 @@ cache-friendly.** (Do not reuse `ContextProvider` -- it is at the end, and would
 
 **9. Trade-offs vs figmaagent**
 
-| figmaagent | Shirley v1 | Reason |
+| figmaagent | Reinsman v1 | Reason |
 | --- | --- | --- |
 | Each round **must** have exactly one `<tool>`, stopped by `fig_finish` | "no `<tool>` = end", consistent with native stop; **does not introduce** `fig_finish` / `is_terminal` | consistent with the existing loop, minimal change |
 | Frontend character-level **streaming** parsing (RxJS) | **streaming parsing of visible increments** (`ContentStreamParser`) + **final-state parsing of `tool_calls`** | the display stream is real-time (`thinking` / `description` emitted as they arrive, tool block masked), while the control flow is still at `Finished`; same origin as figmaagent |

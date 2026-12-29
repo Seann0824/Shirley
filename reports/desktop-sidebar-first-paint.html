@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Shirley 桌面端侧边栏首屏空白 3 秒 — 根因与修复</title>
+<title>Reinsman 桌面端侧边栏首屏空白 3 秒 — 根因与修复</title>
 <style>
   :root {
     --bg: #faf9f6; --ink: #1d1c1a; --muted: #6b665e; --line: #e2ded4;
@@ -69,7 +69,7 @@
 <main>
 
 <header>
-  <h1>Shirley 桌面端「打开窗口后侧边栏空白 3 秒」<br>—— 根因确认与修复</h1>
+  <h1>Reinsman 桌面端「打开窗口后侧边栏空白 3 秒」<br>—— 根因确认与修复</h1>
   <div class="sub">配套报告：<code>reports/desktop-startup-session-loading.html</code>（问题清单 A–H）· <code>reports/desktop-startup-session-loading-perf.html</code>（第一轮 A/B 基准）· 本轮：定位并根治云端握手阻塞首屏</div>
 </header>
 
@@ -88,14 +88,14 @@
   <tr><td>所有命令的前置 await</td><td><code>web/src/lib/bridge.ts:1366</code>（<code>agentBridge()</code>）</td><td>任何命令先等 bridge 解析出实例</td></tr>
   <tr><td>hybrid bridge 的构造</td><td><code>web/src/lib/bridge.ts:1153-1154</code>（<code>createHybridBridge</code>）</td><td><code>await createTauriBridge(false)</code> / <code>await createTauriBridge(true)</code></td></tr>
   <tr><td>云端分支的构造</td><td><code>web/src/lib/bridge.ts:412</code></td><td><code>await nativeInvoke("agent_remote_start_events")</code> 在返回前必须完成</td></tr>
-  <tr><td>Rust 侧的命令</td><td><code>crates/shirley/src/interface/desktop/shell.rs:188-197</code></td><td><code>agent_remote_start_events</code> 内部 <code>connect_remote_events(&remote).await?</code></td></tr>
-  <tr><td>真正的阻塞点</td><td><code>crates/shirley/src/interface/desktop/shell.rs:170-185</code></td><td><code>connect_remote_events</code> 要拿到 SSE 响应头才返回，<code>tokio::time::timeout(10s, ..)</code></td></tr>
-  <tr><td>HTTP 客户端超时</td><td><code>crates/shirley/src/infra/remote.rs:88/90</code></td><td>connect_timeout 5 s，整请求 20 s</td></tr>
+  <tr><td>Rust 侧的命令</td><td><code>crates/reinsman/src/interface/desktop/shell.rs:188-197</code></td><td><code>agent_remote_start_events</code> 内部 <code>connect_remote_events(&remote).await?</code></td></tr>
+  <tr><td>真正的阻塞点</td><td><code>crates/reinsman/src/interface/desktop/shell.rs:170-185</code></td><td><code>connect_remote_events</code> 要拿到 SSE 响应头才返回，<code>tokio::time::timeout(10s, ..)</code></td></tr>
+  <tr><td>HTTP 客户端超时</td><td><code>crates/reinsman/src/infra/remote.rs:88/90</code></td><td>connect_timeout 5 s，整请求 20 s</td></tr>
 </table>
 <p>于是：<code>App</code> 的启动 effect、<code>reloadProjects</code>、<code>SessionSidebar.load()</code> 全部先 <code>await agentBridge()</code> —— 单个云端握手把整屏首帧拖住了。</p>
 
 <h3>1.2 直接测量云端握手（一手数据）</h3>
-<p>用 <code>~/.shirley/remote.json</code> 里已配置的地址与 token，直接 <code>curl</code> 那个 SSE 端点（<code>https://shirley.englife.space/api/events</code>）3 次采样：</p>
+<p>用 <code>~/.reinsman/remote.json</code> 里已配置的地址与 token，直接 <code>curl</code> 那个 SSE 端点（<code>https://reinsman.englife.space/api/events</code>）3 次采样：</p>
 <table>
   <tr><th>采样</th><th>TLS 握手</th><th>首字节</th><th>结果</th></tr>
   <tr><td>#1</td><td class="num">1.11 s</td><td class="num">2.02 s</td><td>200</td></tr>
@@ -105,8 +105,8 @@
 <p class="small">这解释了「至少 3 秒」和「偶尔更久」：正常 2–2.7 秒，遇到连接失败就要等 <code>connect_remote_events</code> 的 10 秒超时。</p>
 
 <h3>1.3 排除本地链路（一手数据，真实数据）</h3>
-<p>为避免把本地扫描当成根因，新增基准 <code>bench_real_sidebar_list_cost</code>（<code>#[ignore]</code>，<code>crates/shirley/src/domain/session.rs:1409-1470</code> 附近），直接跑你机器上真实的 <code>~/.shirley/workspaces</code>：</p>
-<pre><code>[bench] real workspaces under /Users/sean/.shirley/workspaces: 15
+<p>为避免把本地扫描当成根因，新增基准 <code>bench_real_sidebar_list_cost</code>（<code>#[ignore]</code>，<code>crates/reinsman/src/domain/session.rs:1409-1470</code> 附近），直接跑你机器上真实的 <code>~/.reinsman/workspaces</code>：</p>
+<pre><code>[bench] real workspaces under /Users/sean/.reinsman/workspaces: 15
 [bench]   91ccf2c1-5223-5571-8554-84ec812b0220      135 sessions     16.81 ms  (warm index)  label=会话初始化与加载优化
 [bench]   dd3e3c39-b2a6-5055-92c3-1ef67602f9b1       37 sessions      3.87 ms  (warm index)
 [bench]   a3e99c62-8bfe-5f10-aabd-58eea5ccfff2        1 sessions      1.75 ms  (warm index)
@@ -175,7 +175,7 @@
   <tr><td><code>cargo clippy --workspace --all-targets --features server</code></td><td class="good">exit 0</td></tr>
   <tr><td><code>cargo fmt --all -- --check</code></td><td class="good">FMT_OK</td></tr>
   <tr><td><code>npx tsc --noEmit</code></td><td class="good">0 error</td></tr>
-  <tr><td><code>npm run build</code>（<code>crates/shirley/src/interface/desktop/web</code>）</td><td class="good">✓ built in 11.07s</td></tr>
+  <tr><td><code>npm run build</code>（<code>crates/reinsman/src/interface/desktop/web</code>）</td><td class="good">✓ built in 11.07s</td></tr>
 </table>
 <p class="small">注：本轮改动全部在前端（TS/TSX）+ 一个 <code>#[ignore]</code> Rust 基准，未改动 Rust 主链路。</p>
 
@@ -187,8 +187,8 @@
 </ul>
 
 <footer>
-  数据来源：本机 <code>/Users/sean/.shirley/workspaces</code> 真实数据基准（<code>bench_real_sidebar_list_cost</code>）+ <code>curl</code> 直连云端 SSE 端点 3 次采样；代码位置均为当前工作区行号。基准可用
-  <code>SHIRLEY_BENCH_WORKSPACES=~/.shirley/workspaces cargo test -p Shirley --features server --lib bench_real_sidebar_list_cost -- --ignored --nocapture</code> 复跑。
+  数据来源：本机 <code>/Users/sean/.reinsman/workspaces</code> 真实数据基准（<code>bench_real_sidebar_list_cost</code>）+ <code>curl</code> 直连云端 SSE 端点 3 次采样；代码位置均为当前工作区行号。基准可用
+  <code>REINSMAN_BENCH_WORKSPACES=~/.reinsman/workspaces cargo test -p Reinsman --features server --lib bench_real_sidebar_list_cost -- --ignored --nocapture</code> 复跑。
 </footer>
 
 </main>

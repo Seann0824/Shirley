@@ -8,17 +8,17 @@
 2. 构建云端前端和服务：
 
    ```sh
-   cd crates/shirley/src/interface/desktop/web
+   cd crates/reinsman/src/interface/desktop/web
    npm ci
    npm run build
    cd ../../../..
    cargo build --release --features server
    ```
 
-3. 启动云端服务，设置 `SHIRLEY_SERVER_TOKEN` 为自己的长随机令牌。监听非回环地址时，未设置令牌会拒绝启动。例如已有 HTTPS 反向代理的部署可使用：
+3. 启动云端服务，设置 `REINSMAN_SERVER_TOKEN` 为自己的长随机令牌。监听非回环地址时，未设置令牌会拒绝启动。例如已有 HTTPS 反向代理的部署可使用：
 
    ```sh
-   SHIRLEY_SERVER_ADDR=127.0.0.1:8787 SHIRLEY_SERVER_TOKEN='<自己的访问令牌>' ./target/release/Shirley --server
+   REINSMAN_SERVER_ADDR=127.0.0.1:8787 REINSMAN_SERVER_TOKEN='<自己的访问令牌>' ./target/release/Reinsman --server
    ```
 
    反向代理需要转发 `/api/`，支持长连接 SSE，关闭事件流缓冲。远端客户端要求 HTTPS；本机 `localhost`、`127.0.0.1`、`[::1]` 允许 HTTP。
@@ -27,9 +27,9 @@
 5. 勾选“共享个人记忆”并保存；点击“立即同步”可查看结果。应用启动后每 30 秒同步一次，在开始对话和完成记忆整理后也会尝试同步。对话前的同步最多等待 3 秒，失败后使用本地副本。
 6. 点击“加载远端聊天”浏览远端项目和聊天列表。点击“使用本地”恢复本地列表。切换会重新加载页面；有草稿、图片附件或待发消息时，需先发送或清空。正在运行的对话留在原机器执行。
 
-浏览器直接打开云端地址时，输入同一个访问令牌。浏览器令牌只保存在当前页面会话的 `sessionStorage` 中；桌面令牌保存在本机 `~/.shirley/remote.json`，Unix 权限为 `0600`，不返回给前端。桌面的命令与 SSE 通过本地进程转发，不依赖跨域配置。
+浏览器直接打开云端地址时，输入同一个访问令牌。浏览器令牌只保存在当前页面会话的 `sessionStorage` 中；桌面令牌保存在本机 `~/.reinsman/remote.json`，Unix 权限为 `0600`，不返回给前端。桌面的命令与 SSE 通过本地进程转发，不依赖跨域配置。
 
-旧版通过开发者工具设置的 `shirley.serverUrl` 不再选择远端连接；改用顶栏连接入口。连接地址和共享开关由本地原生进程统一管理，TUI 同样读取该配置。
+旧版通过开发者工具设置的 `reinsman.serverUrl` 不再选择远端连接；改用顶栏连接入口。连接地址和共享开关由本地原生进程统一管理，TUI 同样读取该配置。
 
 ## 旧记忆迁移
 
@@ -45,7 +45,7 @@
 ## 存储与一致性
 
 ```text
-~/.shirley/
+~/.reinsman/
   remote.json                         # 云端地址、访问令牌、共享开关
   remote-sync-status.json             # 最近尝试/成功时间、错误、计数
   memory/

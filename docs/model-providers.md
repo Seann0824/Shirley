@@ -20,8 +20,8 @@
 管理界面会标注当前编辑的是“本机”还是“远端”。连接远端时，服务商设置经已鉴权的命令接口保存在远端；切回本地则编辑本机配置。开发浏览器的 mock 模式只演示界面，明确不写真实配置、不请求真实模型。
 
 ```text
-~/.shirley/model-providers.json               # 服务商连接、API Key、模型与默认选择
-~/.shirley/workspaces/<id>/sessions/
+~/.reinsman/model-providers.json               # 服务商连接、API Key、模型与默认选择
+~/.reinsman/workspaces/<id>/sessions/
   <session>.model.json                        # 仅服务商/模型标识，不含密钥
 ```
 

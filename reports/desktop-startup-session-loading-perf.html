@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Shirley 桌面端启动/会话加载修复 — 前后性能对比与落地报告</title>
+<title>Reinsman 桌面端启动/会话加载修复 — 前后性能对比与落地报告</title>
 <style>
   :root {
     --bg: #faf9f6; --ink: #1d1c1a; --muted: #6b665e; --line: #e2ded4;
@@ -69,7 +69,7 @@
 <main>
 
 <header>
-  <h1>Shirley 桌面端启动 / 会话加载修复<br>—— 落地记录与前后性能对比</h1>
+  <h1>Reinsman 桌面端启动 / 会话加载修复<br>—— 落地记录与前后性能对比</h1>
   <div class="sub">配套报告：<code>reports/desktop-startup-session-loading.html</code>（问题清单与方案 A–H）· 本次：A–H 已落地 + 历史迁移逻辑确认删除 + 同机 A/B 基准</div>
 </header>
 
@@ -83,11 +83,11 @@
 <h2>0. 测量方法（先说清楚数字是怎么来的）</h2>
 <table>
   <tr><th style="width:150px">项</th><th>做法</th></tr>
-  <tr><td>A/B 怎么做</td><td>用 <code>git worktree add /tmp/shirley-base HEAD</code>（HEAD = <code>ce6665a</code>，即修复前代码）在同一台机器、同一时刻构建并跑<strong>同一套基准代码</strong>；修复后数据来自当前工作区。测量环境完全一致，只用相对值判断趋势。</td></tr>
+  <tr><td>A/B 怎么做</td><td>用 <code>git worktree add /tmp/reinsman-base HEAD</code>（HEAD = <code>ce6665a</code>，即修复前代码）在同一台机器、同一时刻构建并跑<strong>同一套基准代码</strong>；修复后数据来自当前工作区。测量环境完全一致，只用相对值判断趋势。</td></tr>
   <tr><td>基准 fixture</td><td><code>bench_fixture</code>：120 个会话 × 200 轮（user + assistant 各一条），共 <span class="num">21.7 MiB</span>，平均 <span class="num">185 KiB/会话</span>——模拟一个用了一年的真实工作区。</td></tr>
   <tr><td>轮次</td><td>每项在修复前、修复后各跑 3 轮完整测试进程，取中位数（报告里同时给出原始区间，避免把噪声说成结论）。</td></tr>
   <tr><td>构建</td><td><code>cargo test</code> 默认 debug 测试二进制（未开 release）。这些数字是<strong>相对比较用的</strong>，不是生产性能承诺；真实 release 会整体更快，但相对关系不变。</td></tr>
-  <tr><td>入口</td><td><code>cargo test -p Shirley --features server --lib bench_ -- --ignored --nocapture</code>（基准用 <code>#[ignore]</code> 挂在既有 <code>mod tests</code> 内，不拖慢常规测试）</td></tr>
+  <tr><td>入口</td><td><code>cargo test -p Reinsman --features server --lib bench_ -- --ignored --nocapture</code>（基准用 <code>#[ignore]</code> 挂在既有 <code>mod tests</code> 内，不拖慢常规测试）</td></tr>
   <tr><td>机器</td><td>本机（macOS / Apple Silicon），无并行负载，测试串行跑同一测试二进制。</td></tr>
 </table>
 
@@ -221,7 +221,7 @@
 <h3>结论：是历史阶段的兼容逻辑，已删除</h3>
 <p>判定依据（两条独立证据互相印证）：</p>
 <ol>
-  <li><strong>git 历史</strong>：迁移代码随「全局状态根从 <code>&lt;config_dir&gt;/shirley</code> 收敛到 <code>~/.shirley</code>」那次改版引入。v0.0.1 / v0.0.2 两个 tag 里 <code>global_root</code>、<code>adopt_legacy</code>、<code>fn migrate(</code> 的出现次数都是 0；v0.0.3 起才出现。当前 <code>crates/shirley/Cargo.toml</code> 版本是 <code>0.0.4</code>。也就是说这段逻辑只服务于「从旧布局升上来」的那一次改版。</li>
+  <li><strong>git 历史</strong>：迁移代码随「全局状态根从 <code>&lt;config_dir&gt;/reinsman</code> 收敛到 <code>~/.reinsman</code>」那次改版引入。v0.0.1 / v0.0.2 两个 tag 里 <code>global_root</code>、<code>adopt_legacy</code>、<code>fn migrate(</code> 的出现次数都是 0；v0.0.3 起才出现。当前 <code>crates/reinsman/Cargo.toml</code> 版本是 <code>0.0.4</code>。也就是说这段逻辑只服务于「从旧布局升上来」的那一次改版。</li>
   <li><strong>它自己写的用途</strong>：源码注释原文就是「one-time migration … on the first run after the switch we move it over so nothing appears 'lost'」，并配了文件锁、冲突预检、跨文件系统字节比较、以及 <code>--migrate-data</code> 独立入口——典型的「改版过渡期脚手架」。</li>
 </ol>
 <p>副作用也不再有人承担：删除后 <code>AgentFactory::assemble_at</code> 少了 2 次全盘 I/O + 文件锁，<code>bootstrap.rs</code> 的装配链更短，<code>storage.rs</code> 从 <strong>638 行降到 88 行</strong>（<code>git diff --stat</code>：<code>-564</code> 行）。</p>
@@ -240,7 +240,7 @@
 <h2>8. 验证与回归</h2>
 <table>
   <tr><th style="width:250px">检查</th><th>结果</th></tr>
-  <tr><td><code>cargo test --workspace --features server</code></td><td>全绿：<code>Shirley --lib</code> 414 passed / 0 failed / 8 ignored；SDK 122 passed；其余集成测试全通过</td></tr>
+  <tr><td><code>cargo test --workspace --features server</code></td><td>全绿：<code>Reinsman --lib</code> 414 passed / 0 failed / 8 ignored；SDK 122 passed；其余集成测试全通过</td></tr>
   <tr><td><code>cargo clippy --workspace --all-targets --features server</code></td><td>exit 0，无 error（既有 warning 未增加；本次新增代码里的两处 pedantic 告警已修）</td></tr>
   <tr><td><code>cargo fmt --all -- --check</code></td><td>通过</td></tr>
   <tr><td><code>cargo build --workspace --features server</code></td><td>通过</td></tr>
@@ -252,15 +252,15 @@
 <h2>9. 改动文件清单</h2>
 <table>
   <tr><th>文件</th><th>改动</th></tr>
-  <tr><td><code>crates/shirley/src/domain/session.rs</code></td><td>index v2 + <code>size</code> 字段 + 三路缓存匹配 + <code>summary_from</code> 增量扫描 + <code>SessionCatalog::latest_name()</code>（返回类型为 <code>latest_name</code> 默认实现 + <code>FileSessionCatalog</code> mtime 覆盖）+ 删 <code>adopt_legacy</code> + 基准</td></tr>
-  <tr><td><code>crates/shirley/src/domain/project.rs</code></td><td><code>TOUCH_PERSIST_INTERVAL_MS = 60_000</code> 去抖 + 基准</td></tr>
-  <tr><td><code>crates/shirley/src/infra/storage.rs</code></td><td>删除全部迁移逻辑（638 → 88 行）</td></tr>
-  <tr><td><code>crates/shirley/src/infra/settings.rs</code></td><td>测试里去掉迁移调用</td></tr>
-  <tr><td><code>crates/shirley/src/bootstrap.rs</code></td><td>去掉 <code>migrate</code> / <code>adopt_legacy</code> 调用、删依赖迁移的测试、加 <code>bench_assemble_cost</code></td></tr>
-  <tr><td><code>crates/shirley/src/lib.rs</code></td><td>删 <code>migrate_legacy_root()</code> 调用块</td></tr>
-  <tr><td><code>crates/shirley/src/interface/desktop/shell.rs</code></td><td>启动改 <code>register_default</code>（惰性装配）</td></tr>
-  <tr><td><code>crates/shirley/src/interface/runtime/mod.rs</code></td><td><code>runtime_from_factory</code> 改 <code>latest_name()</code></td></tr>
-  <tr><td><code>crates/shirley/src/interface/desktop/web/src/App.tsx</code></td><td>A / B / C / D + 事件广播接线</td></tr>
+  <tr><td><code>crates/reinsman/src/domain/session.rs</code></td><td>index v2 + <code>size</code> 字段 + 三路缓存匹配 + <code>summary_from</code> 增量扫描 + <code>SessionCatalog::latest_name()</code>（返回类型为 <code>latest_name</code> 默认实现 + <code>FileSessionCatalog</code> mtime 覆盖）+ 删 <code>adopt_legacy</code> + 基准</td></tr>
+  <tr><td><code>crates/reinsman/src/domain/project.rs</code></td><td><code>TOUCH_PERSIST_INTERVAL_MS = 60_000</code> 去抖 + 基准</td></tr>
+  <tr><td><code>crates/reinsman/src/infra/storage.rs</code></td><td>删除全部迁移逻辑（638 → 88 行）</td></tr>
+  <tr><td><code>crates/reinsman/src/infra/settings.rs</code></td><td>测试里去掉迁移调用</td></tr>
+  <tr><td><code>crates/reinsman/src/bootstrap.rs</code></td><td>去掉 <code>migrate</code> / <code>adopt_legacy</code> 调用、删依赖迁移的测试、加 <code>bench_assemble_cost</code></td></tr>
+  <tr><td><code>crates/reinsman/src/lib.rs</code></td><td>删 <code>migrate_legacy_root()</code> 调用块</td></tr>
+  <tr><td><code>crates/reinsman/src/interface/desktop/shell.rs</code></td><td>启动改 <code>register_default</code>（惰性装配）</td></tr>
+  <tr><td><code>crates/reinsman/src/interface/runtime/mod.rs</code></td><td><code>runtime_from_factory</code> 改 <code>latest_name()</code></td></tr>
+  <tr><td><code>crates/reinsman/src/interface/desktop/web/src/App.tsx</code></td><td>A / B / C / D + 事件广播接线</td></tr>
   <tr><td><code>.../web/src/lib/session-events.ts</code></td><td>新增：会话变更事件通道</td></tr>
   <tr><td><code>.../web/src/components/ai/SessionSidebar.tsx</code></td><td>删轮询 → 事件/聚焦/可见性 + 150 ms 节流</td></tr>
   <tr><td><code>docs/*.md</code> ×4、<code>Agent.md</code></td><td>同步删除迁移描述</td></tr>

@@ -1,4 +1,4 @@
-**Shirley technical design · SDK capability gap fixes (P0)**
+**Reinsman technical design · SDK capability gap fixes (P0)**
 
 This document handles three SDK issues reported by consumers. All three were verified against the code, and their common thread is: **the SDK did something on the application's behalf that the application should have decided** -- deciding the request-body shape, deciding whether a tool has state, deciding tool order.
 
@@ -227,7 +227,7 @@ async fn save_section(
 ) -> Result<String, ToolError> { ... }
 ```
 
-(`ToolContext` or `shirley_agent_sdk::ToolContext` both work; a function has at most one ctx parameter.)
+(`ToolContext` or `reinsman_sdk::ToolContext` both work; a function has at most one ctx parameter.)
 
 Application side:
 

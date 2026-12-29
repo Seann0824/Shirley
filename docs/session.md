@@ -1,4 +1,4 @@
-**Shirley technical design · Session persistence and recovery**
+**Reinsman technical design · Session persistence and recovery**
 
 This document lands the line in `plan.md` -- "the AI model died halfway through the chat, and I did not
 dare close the window" -- into a concrete plan.
@@ -57,7 +57,7 @@ session must be reset to look like messages".
 
 > After the multi-session refactor, session persistence is **entirely owned by the application
 > layer**: `SessionStore` / `SessionError` and the concrete implementation both live in
-> `crates/shirley/src/session.rs`, and the SDK no longer holds any session concept (the `Agent` has no `session`
+> `crates/reinsman/src/session.rs`, and the SDK no longer holds any session concept (the `Agent` has no `session`
 > field, no recovery / persistence / truncation logic, and only emits `MessageAdded`). The following
 > section records the **shape** of the contract (the content is unchanged, the ownership changed to
 > the application layer); for the historical ownership see section 7.
@@ -65,7 +65,7 @@ session must be reset to look like messages".
 **2.1 The `SessionStore` trait**
 
 ```rust
-// crates/shirley/src/session.rs (application layer)
+// crates/reinsman/src/session.rs (application layer)
 pub trait SessionStore: Send + Sync {
     /// Append a message to the tail of the log. A ContextSummary produced by compaction also goes here.
     fn append(&self, message: &Message) -> Result<(), SessionError>;
@@ -92,7 +92,7 @@ There is **deliberately no** `delete` / `update` / `search` -- they are not need
   from going async. If the storage backend is async-driven, the implementation absorbs it internally
   (a synchronous driver like `rusqlite` is the least trouble). **Contract synchronous, implementation
   free.**
-- **`SessionError` stays in `crates/shirley/src/session.rs`** (living with the implementation), defined with
+- **`SessionError` stays in `crates/reinsman/src/session.rs`** (living with the implementation), defined with
   `thiserror`, display format `[prefix]: detail` (two variants `Io` / `Backend`). The application
   layer no longer funnels it into `AgentError` via `#[from]` -- it no longer crosses the SDK boundary.
 
@@ -253,14 +253,14 @@ in-memory derived (not persisted):
 **7. Landing order (all landed; the contract has moved out of the SDK)**
 
 > Originally the `SessionStore` contract landed in the SDK
-> (`crates/shirley-agent-sdk/src/session/mod.rs`), with the `Agent` holding a `session` field and
+> (`crates/reinsman-sdk/src/session/mod.rs`), with the `Agent` holding a `session` field and
 > syncing on construction / write / rewind. After the multi-session refactor, the session was
 > **extracted wholesale to the application layer**: the SDK deleted the `session` module / field /
 > `SessionError` variant, the atomic capability `truncate_messages` only rolls back memory and returns
 > the new length; the business method `Session::rewind_last_user_turn` lives with the contract in
-> `crates/shirley/src/session.rs`, and persistence is changed to application-layer event-driven.
+> `crates/reinsman/src/session.rs`, and persistence is changed to application-layer event-driven.
 
-1. ~~**`SessionStore` + `SessionError`**~~ -- landed, **owned by `crates/shirley/src/session.rs`** (defined with
+1. ~~**`SessionStore` + `SessionError`**~~ -- landed, **owned by `crates/reinsman/src/session.rs`** (defined with
    `thiserror`, two variants `Io` / `Backend`); no longer exported by the SDK.
 2. ~~**Persistence wiring**~~ -- landed: the SDK only `yield MessageAdded`; the application layer's
    `Session::apply_event` does `store.append` on receipt (a path shared by TUI / desktop).
@@ -272,7 +272,7 @@ in-memory derived (not persisted):
    last user, take the original text), then `store.truncate` according to the post-rollback
    `agent.messages()` length (minus system).
 
-**Application-layer backend**: `JsonlSessionStore` in `crates/shirley/src/session.rs` is a real `SessionStore`
+**Application-layer backend**: `JsonlSessionStore` in `crates/reinsman/src/session.rs` is a real `SessionStore`
 implementation -- one `Message` per line persisted as JSONL. `Session` holds
 `Arc<dyn SessionStore>`, so a session is therefore **visible across process restarts** (recovery
 happens when `SessionManager` switches / creates). `truncate` first writes a temp file then atomically
@@ -298,8 +298,8 @@ The previous seven sections solve "how one session is persisted and recovered". 
 
 **Decision 1: one session = one independent log; the directory is the index.**
 
-The single file `<root>/.shirley/session.jsonl` is upgraded to a directory
-`~/.shirley/workspaces/<workspace-id>/sessions/<name>.jsonl`, where each session is still a complete JSONL log (reusing
+The single file `<root>/.reinsman/session.jsonl` is upgraded to a directory
+`~/.reinsman/workspaces/<workspace-id>/sessions/<name>.jsonl`, where each session is still a complete JSONL log (reusing
 `JsonlSessionStore`, semantics unchanged). The name defaults to the creation timestamp
 (`YYYYMMDD-HHMMSS`), and **scanning the directory is "listing the sessions"** -- no extra index file is
 needed, and there is no consistency problem of "the index and the log disagreeing" (continuing
@@ -317,7 +317,7 @@ the application layer**)
 > `store.load()` then `build_agent(log)`, and persistence is changed to application-layer event-driven
 > (see sections 2 / 3). The following paragraph is the **transitional semantics of the single-session
 > era**, kept as a historical record; for the current implementation see `SessionManager::switch_to`
-> in `crates/shirley/src/interface/session/mod.rs`.
+> in `crates/reinsman/src/interface/session/mod.rs`.
 
 `Agent::switch_session(Arc<dyn SessionStore>)` was once the only newly added SDK public method,
 symmetric with `/model`'s `set_model`: the model config, system prompt, working directory, tools, and
@@ -330,7 +330,7 @@ set recovered by a cold start".
 **Decision 3: the session catalog (`SessionCatalog`) converges "where sessions come from", symmetric
 with `ModelCatalog`.**
 
-`crates/shirley/src/session.rs` defines the `SessionCatalog` trait (`list` / `open` / `create` / `create_named` /
+`crates/reinsman/src/session.rs` defines the `SessionCatalog` trait (`list` / `open` / `create` / `create_named` /
 `create_lazy` / `rename` / `delete`) and the local implementation `FileSessionCatalog`. The `/session`
 command and the picker UI depend only on the interface, so if a remote / database backend is wanted in
 the future, the UI does not need to change. The last four methods have default implementations
@@ -360,7 +360,7 @@ application-layer `Session`, with the persistence path unchanged), the only diff
 treated as an empty log / a no-op. The TUI's "+ New Session" and the desktop's `agent_new_session`
 both go through `create_lazy`, with consistent semantics.
 
-The old single-file `<root>/.shirley/session.jsonl` used to be adopted as a `legacy` session on
+The old single-file `<root>/.reinsman/session.jsonl` used to be adopted as a `legacy` session on
 first run. That upgrade migration has been removed together with the rest of the legacy state
 migration: session logs now come only from `<state>/sessions/*.jsonl`.
 
@@ -388,7 +388,7 @@ old inode". `delete(name)` deletes the log and best-effort deletes the title sid
 **Decision 7: desktop and TUI share the same session data.**
 
 The two interfaces **share the directory described by the same `FileSessionCatalog` instance**
-(`~/.shirley/workspaces/<workspace-id>/sessions`) -- this is the landing point of "sharing one copy of data": complete the
+(`~/.reinsman/workspaces/<workspace-id>/sessions`) -- this is the landing point of "sharing one copy of data": complete the
 operations at the catalog layer, and the two interfaces automatically share them. The desktop side
 puts the factory's `session_catalog` (previously TUI-only) into `DesktopState` as well, adding
 commands:

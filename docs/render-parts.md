@@ -140,7 +140,7 @@ RenderPart[] --> fallback_text() --> TUI / 日志 / cloud web
 | 阶段 | 内容 | 验收 |
 | --- | --- | --- |
 | **P0（本轮）** | `RenderPart` 契约 + `fallback_text`；SDK `ToolFinished` **追加** `structured`；工具输出进会话视图（含 `Message::Tool` 还原）；`ItemWire` 追加 `parts`/`output`/`ok`；前端 `RenderParts` 按 kind 分发；TUI 显示 fallback 文本 | 切会话工具输出不丢；TUI 不空白；`cargo test --workspace --features server` 绿；SDK 公开 API 除一处 append 外无变化 |
-| **P1（已实现）** | artifact store（`<state>/artifacts/<uuid>.<ext>`）+ `agent_asset_url` 一条命令三 transport（desktop `shirley-asset://` 自定义 scheme / server `GET /api/asset/<handle>` / 前端 `AssetUrlProvider` + `useAssetUrl`）+ jail / mime / 大小 | 工具产出的图在桌面与 cloud web 都能内联显示、点击放大；`.jsonl` 里不含工具产物的 base64 |
+| **P1（已实现）** | artifact store（`<state>/artifacts/<uuid>.<ext>`）+ `agent_asset_url` 一条命令三 transport（desktop `reinsman-asset://` 自定义 scheme / server `GET /api/asset/<handle>` / 前端 `AssetUrlProvider` + `useAssetUrl`）+ jail / mime / 大小 | 工具产出的图在桌面与 cloud web 都能内联显示、点击放大；`.jsonl` 里不含工具产物的 base64 |
 | **P2（切片已实现）** | 生产者接入：`read` 命中图片 → `Image`、**`bash` 命令产物自动 → `Image`**、`{content, parts}` 信封约定、产物渲染提到主对话流、cloud 相对路径拼 `baseUrl`；余下：`web_search` → `Link`、`Data` schema 注册表、skill 自带渲染组件 | 新增一种产物只需改工具 / 前端，`session` 与 `wire` 零改动 |
 | P3 | 流式产物（边生成边渲染）、产物 GC、跨会话产物复用 | 未排期；P3 不做之前不要提前抽象 |
 
@@ -162,7 +162,7 @@ RenderPart[] --> fallback_text() --> TUI / 日志 / cloud web
 
 ### P1 落地结果（已实现）
 
-**通道形状：不透明 handle，不是路径型 URL。** `agent_asset_url(project, id)` 先经 `ArtifactStore::resolve` 过 jail，再铸一个 uuid v4 句柄登记到 `ProjectRuntimeManager.assets`（`std::sync::Mutex`，因为 Tauri 的 scheme handler 是同步函数；`MAX_ASSET_HANDLES = 512`，超限直接 `clear()` —— 句柄是"页面在屏时的缓存"，不是持久状态，前端重开消息会重新铸）。返回 `shirley-asset://localhost/<handle>`（桌面）或 `/api/asset/<handle>`（server）。三条理由：URL 里不出现项目路径（canonical path 带斜杠难编码）；句柄只能由已认证/本机命令铸造，顺带解决 server 端 `<img>` 无法附加 `Authorization` 的问题；撤销只需清 map。
+**通道形状：不透明 handle，不是路径型 URL。** `agent_asset_url(project, id)` 先经 `ArtifactStore::resolve` 过 jail，再铸一个 uuid v4 句柄登记到 `ProjectRuntimeManager.assets`（`std::sync::Mutex`，因为 Tauri 的 scheme handler 是同步函数；`MAX_ASSET_HANDLES = 512`，超限直接 `clear()` —— 句柄是"页面在屏时的缓存"，不是持久状态，前端重开消息会重新铸）。返回 `reinsman-asset://localhost/<handle>`（桌面）或 `/api/asset/<handle>`（server）。三条理由：URL 里不出现项目路径（canonical path 带斜杠难编码）；句柄只能由已认证/本机命令铸造，顺带解决 server 端 `<img>` 无法附加 `Authorization` 的问题；撤销只需清 map。
 
 落地清单：
 
@@ -170,7 +170,7 @@ RenderPart[] --> fallback_text() --> TUI / 日志 / cloud web
 2. `bootstrap.rs`：`AgentFactory.artifacts: Arc<ArtifactStore>`，`assemble_tools(&ArtifactStore)` 把它塞进 `ToolContext`（存裸值，读时 `ctx.get::<ArtifactStore>()` 得 `Arc`）。
 3. `tools/read.rs`：命中图片扩展名时 `put_file` 入库并返回 `{"content": "[image] …", "parts": [{"kind":"image","source":{"kind":"artifact","id":…}}]}`；文本路径仍是 `Value::String`（**请求字节不变，prefix cache 不受影响**）；无 store 时降级为只含 `content` 的对象。
 4. `interface/runtime`：`asset_handle(project, id)` / `asset_by_handle(handle)`。
-5. `interface/desktop/shell.rs`：`register_uri_scheme_protocol("shirley-asset", …)` + `agent_asset_url` 命令；`interface/server`：dispatch 增 `agent_asset_url`，路由增 `GET /api/asset/{handle}`，**挂在 `route_layer(authorize)` 之后且不要求 bearer** —— 句柄本身就是能力。
+5. `interface/desktop/shell.rs`：`register_uri_scheme_protocol("reinsman-asset", …)` + `agent_asset_url` 命令；`interface/server`：dispatch 增 `agent_asset_url`，路由增 `GET /api/asset/{handle}`，**挂在 `route_layer(authorize)` 之后且不要求 bearer** —— 句柄本身就是能力。
 6. 前端：`bridge.assetUrl(project, id)`（四套 transport 各一处）；`RenderParts.tsx` 的 `AssetUrlProvider`（项目域 + id→URL 缓存）与 `useAssetUrl`（`url` 直出、`artifact` 异步解析、解析失败退回 `fallback_text`）；`ImagePart` 内联缩略图 + 点击在**应用内遮罩**放大（Esc / 点背景关闭，不跳系统看图器）；`App.tsx` 用 provider 包住 transcript，并把用户粘贴图在实时与快照两条路径上都落成 `Image` part。
 
 两处与计划的偏差：
@@ -258,10 +258,10 @@ RenderPart[] --> fallback_text() --> TUI / 日志 / cloud web
 
 ### 决策：HTML 不走 URL，走文本 + `srcdoc`
 
-直觉做法是把 HTML 也塞进 `shirley-asset://` 那样的 URL，然后 `<iframe src=...>`。这条路我们不采用，三个理由：
+直觉做法是把 HTML 也塞进 `reinsman-asset://` 那样的 URL，然后 `<iframe src=...>`。这条路我们不采用，三个理由：
 
 1. **同源即同权**。用 URL 加载，iframe 的源就是应用的源，生成出来的页面能读 `localStorage`、能拿到 bearer token、在桌面端还能碰 Tauri IPC。等于把「工具产出一段代码」升级成「工具在你的应用里执行任意代码」。
-2. **自定义 scheme 在 iframe 内不可靠**。桌面端 `shirley-asset://` 是 Tauri 自己注册的协议，子框架加载要跨一层 webview 的资源解析，行为随平台/版本漂移。
+2. **自定义 scheme 在 iframe 内不可靠**。桌面端 `reinsman-asset://` 是 Tauri 自己注册的协议，子框架加载要跨一层 webview 的资源解析，行为随平台/版本漂移。
 3. **cloud 有 CORS**。cloud web 的 origin 是页面，资产在 server 上，`<iframe src>` 拿不到带 `Authorization` 的响应头 —— 和 `<img>` 同样的老问题，只是 `<img>` 我们早就是靠拼 `baseUrl` 绕过去的，iframe 绕不过去。
 
 所以新增一条只读文本命令 `agent_asset_text { project, id }`：
