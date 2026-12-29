@@ -12,10 +12,8 @@ if (process.platform !== "darwin") {
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const source = join(root, "crates/reinsman/src/interface/desktop/assets");
-const brand = join(root, "crates/reinsman/src/interface/desktop/web/public/brand");
 const icons = join(root, "crates/reinsman/icons");
 const temporary = mkdtempSync(join(tmpdir(), "reinsman-brand-"));
-mkdirSync(brand, { recursive: true });
 mkdirSync(icons, { recursive: true });
 
 function resize(input, output, size) {
@@ -23,12 +21,26 @@ function resize(input, output, size) {
 }
 
 try {
-  // Web artwork keeps the square, fully opaque portrait the interface expects.
+  // The single artwork is the typographic monogram source rendered by `generate-brand-icon.py`
+  // (the illustrated character / avatar exports were retired with the Code Geass artwork, and
+  // the web logo export went with them: the interface renders no image brand mark at all).
   const appIcon = join(temporary, "reinsman-app-icon-rgba.png");
   execFileSync("swift", [join(root, "scripts/encode-desktop-icon.swift"), join(source, "reinsman-app-icon.png"), appIcon]);
-  resize(join(source, "reinsman-character.png"), join(brand, "reinsman-character.png"), 1152);
-  resize(appIcon, join(brand, "reinsman-logo.png"), 256);
-  resize(appIcon, join(brand, "reinsman-avatar.png"), 256);
+
+  // PWA / favicon set referenced by manifest.webmanifest, index.html and the service-worker
+  // precache list. Full-bleed like the Windows icon: the page supplies its own rounding, and the
+  // monogram sits well inside a maskable icon's safe zone.
+  const webIcons = join(root, "crates/reinsman/src/interface/desktop/web/public/icons");
+  mkdirSync(webIcons, { recursive: true });
+  for (const [filename, size] of [
+    ["favicon-32.png", 32],
+    ["apple-touch-icon.png", 180],
+    ["icon-192.png", 192],
+    ["icon-512.png", 512],
+    ["icon-maskable-512.png", 512],
+  ]) {
+    resize(appIcon, join(webIcons, filename), size);
+  }
 
   // Native icons use the macOS grid: continuous-corner squircle on an 824/1024
   // body, so Dock and Finder match the size and shape of system icons. The
@@ -79,7 +91,7 @@ try {
     offset += images[index].length;
   });
   writeFileSync(join(icons, "icon.ico"), Buffer.concat([directory, ...images]));
-  console.log("Exported Reinsman web artwork, PNG app icons, macOS ICNS and Windows ICO.");
+  console.log("Exported the Reinsman logo, PWA icons, PNG app icons, macOS ICNS and Windows ICO.");
 } finally {
   rmSync(temporary, { recursive: true, force: true });
 }

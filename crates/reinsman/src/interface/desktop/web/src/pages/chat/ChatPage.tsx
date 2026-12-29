@@ -1,0 +1,210 @@
+import type { ReactNode, RefObject } from "react";
+import { ScrollArea } from "@/ui/scroll-area";
+import { AiConversationTranscript, type AiTranscriptMessage } from "@/components/ai/AiConversationTranscript";
+import { AiConversationSkeleton } from "@/components/ai/AiConversationSkeleton";
+import { AiConversationMinimap } from "@/components/ai/AiConversationMinimap";
+import { AssistantMessage } from "@/components/AssistantMessage";
+import { AssetUrlProvider } from "@/components/ai/RenderParts";
+import { TaskCard } from "@/components/ai/TaskCard";
+import { NewChatControls } from "@/components/ai/NewChatControls";
+import { SubagentSection } from "@/components/ai/SubagentSection";
+import { UserMessageAttachments } from "@/components/ai/ChatAttachments";
+import { PendingQueue, StatusPill } from "@/components/ai/RuntimeStatus";
+import { InlineReferences } from "@/lib/file-mentions/FileChips";
+import { viewKey, type AppMode, type SessionView } from "@/lib/session-view";
+import type { ProjectEntry } from "@/lib/bridge";
+import type { StateSnapshotWire } from "@/types/wire";
+
+/**
+ * The chat page: the session transcript surface (the default content-area destination).
+ *
+ * Owns no data — `App.tsx` keeps the state and passes the foreground session's view in, so
+ * switching sessions or pages never remounts any logic. The page is purely the geometry of
+ * the conversation column (fixed `max-w-190` reading width, bottom stack pinned under the
+ * scroll viewport, minimap in the left gutter) plus the render wiring for transcript rows.
+ *
+ * `hero` / `composer` stay composed by `App.tsx`: both read a dozen pieces of app-level
+ * state (editor DOM, dictation, slash search, uploads), so passing them as slots keeps this
+ * page a pure layout instead of forwarding that whole state bag twice.
+ */
+export function ChatPage({
+  activeProject,
+  sessionName,
+  view,
+  busy,
+  error,
+  isNewChat,
+  editing,
+  editingMessageId,
+  onEditMessage,
+  status,
+  taskPanelOpen,
+  onCloseTaskPanel,
+  onRemovePending,
+  mode,
+  projects,
+  onSelectMode,
+  onSelectProject,
+  onAddProject,
+  hero,
+  composer,
+  mainRef,
+  transcriptViewportRef,
+  minimapFits,
+}: {
+  activeProject: string | null;
+  sessionName: string | null;
+  view: SessionView;
+  busy: boolean;
+  error: string;
+  isNewChat: boolean;
+  /** Inline edit of the last user message is active (the composer is rendered in the transcript). */
+  editing: boolean;
+  editingMessageId: string | null;
+  onEditMessage: (message: AiTranscriptMessage) => void;
+  status: StateSnapshotWire | null;
+  /** The task ledger panel is open for this session. */
+  taskPanelOpen: boolean;
+  onCloseTaskPanel: () => void;
+  onRemovePending: (id: string) => void;
+  mode: AppMode;
+  projects: ProjectEntry[];
+  onSelectMode: (mode: AppMode) => void;
+  onSelectProject: (project: string) => void;
+  onAddProject: () => void;
+  hero: ReactNode;
+  composer: ReactNode;
+  mainRef: RefObject<HTMLElement>;
+  transcriptViewportRef: RefObject<HTMLDivElement>;
+  minimapFits: boolean;
+}) {
+  return (
+    <main ref={mainRef} aria-label="Conversation" className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+      {/* Full-width column: the scroll viewport must span the whole right area so the
+          wheel works over the side gutters too. The reading column itself stays 760px
+          (`max-w-190`) and centered via the per-child wrappers below. */}
+      <section className="flex w-full min-h-0 flex-1 flex-col">
+      {view.loading ? (
+        // History snapshot not yet arrived: render a skeleton first, giving the user immediate "loading message history" feedback.
+        <div className="mx-auto w-full max-w-190 min-h-0 flex-1 overflow-hidden">
+          <AiConversationSkeleton />
+        </div>
+      ) : isNewChat ? (
+        // Standalone new-chat (Codex-style empty session) flow: welcome content +
+        // centered input + Chat/Work and associated-project switching below. It
+        // automatically degrades to the normal session layout once the first message is sent.
+        <ScrollArea
+          className="min-h-0 flex-1"
+          // Radix's viewport has one `display: table` content wrapper (inline style). Turn it
+          // into a full-height row so the welcome column keeps centering vertically on md+.
+          viewportClassName="[&>div]:!flex [&>div]:!min-h-full [&>div]:!items-start md:[&>div]:!items-center"
+        >
+          <div className="mx-auto flex w-full max-w-190 flex-col items-center gap-2">
+            {hero}
+            {composer}
+            <NewChatControls
+              mode={mode}
+              projects={projects}
+              activeProject={activeProject}
+              onSelectMode={onSelectMode}
+              onSelectProject={onSelectProject}
+              onAddProject={onAddProject}
+            />
+          </div>
+        </ScrollArea>
+      ) : (
+      <AssetUrlProvider project={activeProject}>
+      <AiConversationTranscript
+        messages={view.messages}
+        conversationKey={activeProject && sessionName ? viewKey(activeProject, sessionName) : "main"}
+        viewportRef={transcriptViewportRef}
+        extraContentKey={busy ? "busy" : ""}
+        emptyContent={hero}
+        editableMessageId={
+          !busy && activeProject && sessionName
+            ? ([...view.messages].reverse().find((message) => message.role === "user")?.id ?? null)
+            : null
+        }
+        onEditMessage={onEditMessage}
+        editingMessageId={editingMessageId}
+        renderEditContent={() => composer}
+        renderMessageAttachments={(message) => <UserMessageAttachments parts={message.parts} />}
+        renderMessageContent={(message) =>
+          message.role === "assistant" ? (
+            <AssistantMessage
+              content={message.content}
+              streaming={message.status === "streaming"}
+              segments={view.turnSegments[String(message.id)] ?? []}
+              durationMs={message.durationMs}
+              failed={message.status === "error"}
+              stopReason={message.stopReason}
+            />
+          ) : (
+            <InlineReferences content={message.content} references={message.references ?? []} />
+          )
+        }
+        contentClassName="mx-auto w-full max-w-190"
+      />
+      </AssetUrlProvider>
+      )}
+      {/* Bottom stack (subagents / status / task / pending / composer): stays pinned
+          under the scroll viewport, centered at the same 760px reading width. */}
+      <div className="mx-auto flex w-full max-w-190 shrink-0 flex-col">
+      {!isNewChat && activeProject && sessionName && (
+        // Subagents dispatched in this session (docs/subagent.md decision 10): shown inline
+        // in the session page (not as a separate sidebar panel). Click a row to expand the
+        // child transcript; a running child can be cancelled from its row.
+        <SubagentSection
+          key={`${activeProject}::${sessionName}`}
+          project={activeProject}
+          session={sessionName}
+        />
+      )}
+      {!isNewChat && (
+        <>
+          {error && (
+            <p className="mx-3 mb-1 text-body-sm text-danger-ink" role="alert">
+              {error}
+            </p>
+          )}
+          {/* Task ledger: model-maintained task progress. **Not resident** — shown only
+              when the user opens it via the composer's task toggle (the toggle carries a
+              live progress badge so the "is it moving" signal stays visible). */}
+          {view.todo && taskPanelOpen && (
+            <TaskCard
+              task={view.todo}
+              onClose={onCloseTaskPanel}
+            />
+          )}
+          {/* Single runtime status row: liveness / health / worked-for (status channel) +
+              compressing / context usage (render channel). One row, no duplication. */}
+          <StatusPill
+            status={status}
+            compressing={view.compressing}
+            contextUsage={view.contextUsage}
+          />
+          {/* Pending queue: messages submitted early while running, sent automatically once the previous turn ends. */}
+          <PendingQueue
+            turns={view.pending}
+            onRemove={onRemovePending}
+          />
+          {/* While editing the last user message, the composer is rendered inline at that
+              message's position (see the transcript above); hide the bottom one to avoid two
+              editors sharing the same state. */}
+          {!editing && composer}
+        </>
+      )}
+      </div>
+      </section>
+      {/* Minimap: attached to the left edge of the chat area's outermost container (main), hover to preview past user turns.
+          Shown only when the left gutter fits it — hidden outright when the window cannot fit it, never overlapping the chat content. */}
+      {minimapFits && view.messages.some((message) => message.role === "user") && (
+        <AiConversationMinimap
+          messages={view.messages}
+          viewportRef={transcriptViewportRef}
+          className="left-3"
+        />
+      )}
+    </main>
+  );
+}

@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Reinsman — 空聊天品牌名出场动画预览</title>
+<style>
+  :root {
+    --canvas: #f7f7f5; --ink: #171715; --muted: #676763; --accent: #dbe66a; --line: #e9e8e3;
+    --font-display: "Songti SC", "STSong", "Noto Serif CJK SC", serif;
+    --ease-product: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  :root[data-theme="dark"] {
+    --canvas: #131312; --ink: #f1f1ed; --muted: #9c9c96; --accent: #cbd65c; --line: #262625;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 28px 20px 48px; background: var(--canvas); color: var(--ink);
+    font-family: -apple-system, "SF Pro Text", "PingFang SC", system-ui, sans-serif;
+    transition: background 180ms var(--ease-product), color 180ms var(--ease-product);
+  }
+  .bar { max-width: 860px; margin: 0 auto 22px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+  .bar h2 { font-size: 15px; font-weight: 600; margin: 0 auto 0 0; }
+  button {
+    font: inherit; font-size: 13px; padding: 7px 13px; border-radius: 999px; cursor: pointer;
+    border: 1px solid var(--line); background: transparent; color: var(--ink);
+    transition: background 140ms var(--ease-product), border-color 140ms var(--ease-product);
+  }
+  button:hover { border-color: var(--ink); }
+  .stage {
+    max-width: 860px; margin: 0 auto; border: 1px solid var(--line); border-radius: 16px;
+    background: var(--canvas); padding: 40px 16px 56px;
+    display: flex; flex-direction: column; align-items: center;
+  }
+  /* --- 与桌面端一致的品牌出场动画（tokens.css 的 --animate-brand-* / @keyframes brand-*） --- */
+  .brand-reveal { display: flex; flex-direction: column; align-items: center; text-align: center; }
+  .wordmark {
+    margin: 0; font-family: var(--font-display); font-size: 2.375rem; line-height: 1;
+    letter-spacing: -0.03em; color: var(--ink);
+  }
+  .brand-letter { display: inline-block; animation: brand-letter 520ms var(--ease-product) both; }
+  .rein { margin-top: 12px; width: min(232px, 58vw); height: 16px; color: var(--muted); }
+  .rein path { animation: brand-rein 900ms var(--ease-product) both; }
+  .rein circle { animation: brand-fade 480ms var(--ease-product) both; }
+  .hint { margin: 16px 0 0; max-width: 24rem; font-size: 13px; line-height: 1.6; color: var(--muted); animation: brand-fade 480ms var(--ease-product) both; }
+  kbd { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; padding: 1px 5px; border: 1px solid var(--line); border-radius: 5px; }
+  @keyframes brand-letter { from { opacity: 0; translate: 0 0.5em; } to { opacity: 1; translate: 0 0; } }
+  @keyframes brand-rein { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+  @keyframes brand-fade { from { opacity: 0; translate: 0 0.25em; } to { opacity: 1; translate: 0 0; } }
+  @media (prefers-reduced-motion: reduce) {
+    * { animation-duration: 0.01ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; }
+  }
+  /* --- 静态对照：移除头像后的界面状态 --- */
+  .grid { max-width: 860px; margin: 26px auto 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+  .card { border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+  .card h3 { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin: 0 0 14px; }
+  .card p { font-size: 12.5px; line-height: 1.6; color: var(--muted); margin: 12px 0 0; }
+  .monogram {
+    display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px;
+    border-radius: 8px; background: var(--ink); color: var(--canvas);
+    font-family: var(--font-display); font-size: 17px; line-height: 1; user-select: none;
+  }
+  .monogram.big { width: 64px; height: 64px; border-radius: 14px; font-size: 34px; }
+  .transcript-row { display: flex; gap: 10px; align-items: flex-start; }
+  .avatar-wrap { position: relative; display: inline-flex; width: 36px; height: 36px; align-items: center; justify-content: center; flex: none; }
+  .dot { position: absolute; right: 0; bottom: 0; width: 8px; height: 8px; border-radius: 999px; background: var(--ink); box-shadow: 0 0 0 2px var(--canvas); animation: pulse-soft 1.6s ease-in-out infinite; }
+  @keyframes pulse-soft { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+  .reply { flex: 1; font-size: 13.5px; line-height: 1.65; }
+  .swatches { display: flex; gap: 8px; flex-wrap: wrap; }
+  .swatch { width: 42px; height: 42px; border-radius: 9px; border: 1px solid var(--line); }
+  .note { max-width: 860px; margin: 22px auto 0; font-size: 12.5px; line-height: 1.7; color: var(--muted); }
+  .note code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; }
+</style>
+</head>
+<body>
+  <div class="bar">
+    <h2>Reinsman · 空聊天品牌名出场动画</h2>
+    <button id="replay">重播动画</button>
+    <button id="theme">切换深色</button>
+  </div>
+
+  <div class="stage" id="stage">
+    <div class="brand-reveal">
+      <h1 class="wordmark" aria-label="Reinsman">
+        <span class="brand-letter" aria-hidden="true">R</span><span class="brand-letter" aria-hidden="true">e</span><span class="brand-letter" aria-hidden="true">i</span><span class="brand-letter" aria-hidden="true">n</span><span class="brand-letter" aria-hidden="true">s</span><span class="brand-letter" aria-hidden="true">m</span><span class="brand-letter" aria-hidden="true">a</span><span class="brand-letter" aria-hidden="true">n</span>
+      </h1>
+      <svg class="rein" viewBox="0 0 232 16" fill="none" aria-hidden="true">
+        <path d="M2 11 C 34 3, 62 14, 94 8 S 154 2, 184 9 C 199 12, 212 11, 222 6" pathLength="1" stroke="currentColor" stroke-opacity="0.45" stroke-width="1" stroke-linecap="round" stroke-dasharray="1" />
+        <circle cx="222" cy="6" r="2.4" fill="var(--accent)" />
+      </svg>
+      <p class="hint">Start chatting with Reinsman. Type <kbd>@</kbd> to reference workspace files, or <kbd>/</kbd> to invoke a skill.</p>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h3>聊天消息 — 无头像</h3>
+      <div class="transcript-row">
+        <div class="reply">助手回复直接左对齐显示正文；流式回复期间只有正文区域的 shimmer 占位，<br/>消息前面不再有头像，也没有那个脉冲小圆点。</div>
+      </div>
+      <p><code>AiConversationTranscript</code> 去掉 <code>AiAssistantAvatar</code>（含 pendingLabel 那处），骨架屏的 32px 占位方块与 <code>pl-9</code> 缩进一并删除。</p>
+    </div>
+    <div class="card">
+      <h3>侧边栏 — 无头像</h3>
+      <div style="display:flex;gap:10px;align-items:center;height:44px;border:1px solid var(--line);border-radius:10px;padding:0 10px">
+        <span style="font-size:12.5px;color:var(--muted)">Home · Library · ⋯ · Settings · 主题</span>
+      </div>
+      <p>左侧导航栏底部原来的品牌标记已移除，图标按钮到主题切换就结束。原 256px web logo 导出（<code>/brand/reinsman-logo.png</code>）、<code>/brand/</code> 目录、service worker 预缓存条目一并删掉。</p>
+    </div>
+    <div class="card">
+      <h3>应用图标 / favicon（保留）</h3>
+      <div style="display:flex;gap:12px;align-items:flex-end">
+        <span class="monogram big" aria-hidden="true">R</span>
+        <span class="monogram" aria-hidden="true">R</span>
+      </div>
+      <p>只在 Dock / 任务栏 / 浏览器标签上出现：<code>assets/reinsman-app-icon.png</code> → <code>icons/</code> 原生图标 + <code>public/icons/</code> favicon / PWA 图标。界面里不再渲染任何图像品牌标记。</p>
+    </div>
+    <div class="card">
+      <h3>色彩</h3>
+      <div class="swatches">
+        <span class="swatch" style="background:var(--canvas)" title="canvas"></span>
+        <span class="swatch" style="background:var(--ink)" title="ink"></span>
+        <span class="swatch" style="background:var(--accent)" title="accent"></span>
+        <span class="swatch" style="background:var(--muted)" title="muted"></span>
+      </div>
+      <p>canvas / ink / accent / muted —— 全部来自 <code>tokens.css</code>，深浅色两套。</p>
+    </div>
+  </div>
+
+  <p class="note">
+    预览页与桌面端共用同一组 keyframes 与 token：<code>--animate-brand-letter (520ms)</code>、<code>--animate-brand-rein (900ms)</code>、
+    <code>--animate-brand-fade (480ms)</code>，缓动 <code>--ease-product</code>。字母逐个上浮（间隔 55ms，起始 180ms），
+    最后一字落定后细线画出、末端 acccent 节点亮起，最后淡入提示文案。开启系统「减弱动态效果」时全部直接落在终态（延迟一并清零）。
+  </p>
+
+<script>
+  const LETTER_DELAY = 180, STAGGER = 55;
+  const REIN_DELAY = LETTER_DELAY + 7 * STAGGER + 420;
+  const HINT_DELAY = REIN_DELAY + 380;
+  const stage = document.querySelector("#stage");
+  const template = document.createElement("template");
+  template.innerHTML = stage.innerHTML;
+
+  function applyDelays(root) {
+    root.querySelectorAll(".brand-letter").forEach((el, i) => {
+      el.style.animationDelay = `${LETTER_DELAY + i * STAGGER}ms`;
+    });
+    root.querySelector(".rein path").style.animationDelay = `${REIN_DELAY}ms`;
+    root.querySelector(".rein circle").style.animationDelay = `${REIN_DELAY + 700}ms`;
+    root.querySelector(".hint").style.animationDelay = `${HINT_DELAY}ms`;
+  }
+
+  document.querySelector("#replay").addEventListener("click", () => {
+    stage.innerHTML = "";
+    stage.appendChild(template.content.cloneNode(true));
+    applyDelays(stage);
+  });
+  document.querySelector("#theme").addEventListener("click", (event) => {
+    const root = document.documentElement;
+    const dark = root.dataset.theme === "dark";
+    root.dataset.theme = dark ? "light" : "dark";
+    event.target.textContent = dark ? "切换深色" : "切换浅色";
+  });
+  applyDelays(stage);
+</script>
+</body>
+</html>

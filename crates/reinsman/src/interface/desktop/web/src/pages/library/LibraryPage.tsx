@@ -1,5 +1,4 @@
 import {
-  ArrowLeft,
   ArrowUpDown,
   ChevronDown,
   FileText,
@@ -39,15 +38,12 @@ import { cn } from "@/ui/utils";
  */
 export function LibraryPage({
   project,
-  onClose,
   onReference,
 }: {
   /** Which project's library to show (ids are project-scoped, so the jail is too). */
   project: string;
-  /** Leave the page — used after handing an entry back to the composer. There is no
-   *  in-page close button: the rail's Library icon is the way in and out. */
-  onClose: () => void;
-  /** Hand the entry back to the composer as a `media` chip. */
+  /** Hand the entry back to the composer as a `media` chip; the caller swaps the page back
+   *  to the chat (this page owns no navigation of its own). */
   onReference: (entry: LibraryEntry) => void;
 }) {
   const [entries, setEntries] = useState<LibraryEntry[] | null>(null);
@@ -112,29 +108,14 @@ export function LibraryPage({
   const shown = visible.slice(0, limit);
   const pick = (entry: LibraryEntry) => {
     onReference(entry);
-    onClose();
   };
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-canvas">
       <div className="mx-auto flex w-full max-w-[80rem] shrink-0 flex-col gap-5 px-6 pt-8 md:px-10">
-        {/* Title left, actions right. Same order as the reference: sort · density · search · new. */}
-        <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
-          <div className="flex min-w-0 items-center gap-2">
-            {/* Leaving the library is the one thing this page must always offer: on a phone it is
-                a full-surface page with no rail behind it, so without this the only exits were
-                "pick a file" or reload. */}
-            <button
-              type="button"
-              aria-label="Back to chat"
-              title="Back to chat"
-              onClick={onClose}
-              className={ICON_BUTTON}
-            >
-              <ArrowLeft className="size-4" />
-            </button>
-            <h1 className="truncate font-display text-title-sm text-ink">Library</h1>
-          </div>
+        {/* No page title and no back button: the sidebar's Library row already says where we
+            are and is the way in and out. Only the toolbar — sort · density · search · new. */}
+        <header className="flex flex-wrap items-center justify-end gap-x-4 gap-y-3">
           <div className="flex flex-wrap items-center gap-2">
             <ContextMenu
               menu={

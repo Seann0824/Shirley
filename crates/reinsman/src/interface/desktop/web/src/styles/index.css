@@ -364,6 +364,14 @@
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
   }
+  /* The brand reveal staggers with inline animation-delay + backwards fill; without
+     dropping the delay too, reduced motion would hide the wordmark until the last letter's
+     delay elapsed. Zero the delay so the final state lands immediately. */
+  .animate-brand-letter,
+  .animate-brand-rein,
+  .animate-brand-fade {
+    animation-delay: 0ms !important;
+  }
 }
 
 /* Mobile web shares the desktop components, with navigation overlaid rather than
@@ -417,8 +425,8 @@
   [data-ai-chat-composer] button { min-height: 40px; }
   [data-ai-chat-composer] button[type="submit"],
   [data-ai-chat-composer] button[aria-label="Stop generating"] { min-width: 44px; min-height: 44px; }
-  .chat-welcome { flex-shrink: 0; gap: 0.5rem; padding-block: 1rem; }
-  .chat-welcome img { height: clamp(72px, 20dvh, 160px); }
+  .chat-welcome { flex-shrink: 0; padding-block: 1rem; }
+  .chat-welcome .brand-welcome-hint { padding-inline: 0.5rem; }
   .new-chat-controls { flex-shrink: 0; }
   .new-chat-controls > div { max-width: 100%; }
   .new-chat-controls button { min-height: 40px; }

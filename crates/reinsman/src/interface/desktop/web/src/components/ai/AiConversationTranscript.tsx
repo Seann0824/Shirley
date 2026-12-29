@@ -7,7 +7,6 @@ import {
   useMessageAutoScroll,
 } from "@/ui/chat";
 import { Pencil } from "lucide-react";
-import { AiAssistantAvatar } from "./AiAssistantAvatar";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { AiMarkdown } from "@/components/ai/AiMarkdown";
 import type { FileReference } from "@/lib/file-mentions/types";
@@ -114,7 +113,6 @@ export function AiConversationTranscript({
                   align={isAssistant ? "start" : "end"}
                   className={isAssistant ? "flex-col items-start gap-2" : "flex-col items-end gap-2"}
                 >
-                  {isAssistant && <AiAssistantAvatar responding={message.status === "streaming"} />}
                   {!isAssistant && !editing && renderMessageAttachments?.(message)}
                   {editing && renderEditContent ? (
                     renderEditContent(message, index)
@@ -161,7 +159,6 @@ export function AiConversationTranscript({
           })}
           {pendingLabel && (
             <Message align="start" className="flex-col items-start gap-2" aria-live="polite">
-              <AiAssistantAvatar responding />
               <Bubble variant="ghost">
                 <span className="shimmer">{pendingLabel}…</span>
               </Bubble>

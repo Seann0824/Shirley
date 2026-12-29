@@ -110,11 +110,11 @@ to the same event stream, not the same rendering.**
 | shiwen source | Role | Disposition |
 | --- | --- | --- |
 | `apps/web/src/lib/components/ai/AiConversationSurface.tsx` | conversation shell (transcript + composer) | copy |
-| `apps/web/src/lib/components/ai/AiConversationTranscript.tsx` | message list + auto-scroll + avatar | copy (the minimap is already extracted; the host `App.tsx` mounts it at the left edge of the chat area's outermost container `<main>`) |
+| `apps/web/src/lib/components/ai/AiConversationTranscript.tsx` | message list + auto-scroll (+ avatar upstream) | copy (the minimap is already extracted; the host `App.tsx` mounts it at the left edge of the chat area's outermost container `<main>`) |
 | `apps/web/src/lib/components/ai/AiChatComposer.tsx` | input box (auto-resize / Enter to send / stop) | copy |
 | `apps/web/src/lib/components/ai/AiMessageTimeline.tsx` | interleaves text blocks and tool cards by `content_offset` | copy |
 | `apps/web/src/lib/components/ai/AiMarkdown.tsx` | streaming markdown (based on `streamdown`) | copy (drop the citation plugin) |
-| `apps/web/src/lib/components/ai/AiAssistantAvatar.tsx` | assistant avatar | copy (swap for a Reinsman figure or leave a placeholder) |
+| `apps/web/src/lib/components/ai/AiAssistantAvatar.tsx` | assistant avatar | **dropped**: the transcript and the sidebar render no avatar at all; the illustrated Code Geass avatar and welcome character were retired with the rename and the empty chat now shows the `BrandReveal` wordmark animation |
 | `apps/web/src/lib/components/ai/AiToolExecutionCard.tsx` / `AiToolActivityDisclosure.tsx` | tool execution card / activity collapsible | copy (keep the approval-path code, do not render it in phase one) |
 | `apps/web/src/lib/chat-input.ts` | Enter-to-send decision | copy |
 | `packages/ui/src/chat.tsx` (`Message` / `Bubble` / `MessageScroller` / `useMessageAutoScroll`) | chat base primitives | copy |
@@ -498,7 +498,47 @@ Deleted along with it: `HeaderTabs.tsx` (tab strip), `WorkspaceTabs.tsx` (conten
 `BrowserView.tsx`, `lib/browser-bridge.ts`, the Rust `interface/desktop/browser.rs` module and its
 `agent_browser_*` commands, plus the header entry points (Globe / Settings / "more" menu) and
 `DesktopChrome`'s `onNewBrowserTab` / `topContent` / `onAddProject` props. New session and add
-project remain in the sidebar, settings and the theme toggle in the left icon rail.
+project remain in the sidebar, settings and the theme toggle in the sidebar's navigation footer.
+
+**Left column (one panel, no second rail)**: the separate `w-14` icon rail is gone. The frame is
+now just the title bar plus the sidebar (both `bg-frame`, a neutral gray `#ececee` light /
+`#1c1c1e` dark); the chat surface to the sidebar's right is the only rounded panel
+(`md:rounded-tl-2xl` on the main column), so the single visual seam on the left of the window is
+that inner corner plus the frame/canvas color step — no `border-r` line anywhere. Consequences: the
+header's left area width is `w-64` (it tracks the sidebar only), the Library page keeps the sidebar
+mounted on desktop (the sidebar is the only navigation surface), and the content area widened by
+the removed rail's 56px.
+
+**Sidebar contents (second pass, product simplification)**: no brand row on desktop (mobile keeps
+its `md:hidden` close button), no Home destination, and **no "Recent" aggregation** (sessions live
+under their project and Pinned, so a session is never listed twice — `COLLAPSED_RECENT_KEY` and the
+aggregation are deleted). The list starts with a **Library row above "New session"** (full-width
+row button, highlighted while the page is `"library"` via the `page` prop), then the collapsible
+Pinned / Projects groups. The bottom row keeps only **Settings + appearance** as two compact
+`NavButton` icons — it is not a full-width navigation bar any more.
+
+**Layout container + pages (third pass, no navigation history)**: the header's **Back / Forward
+pair is gone**, and with it the whole history mechanism (`SessionLocation` / `NavigationHistory`,
+`removeLocations`, `navigateHistory`, the sync-into-history effect and its three
+`setNavigationHistory` callers) — the content area swaps pages in place, so a history cursor could
+only ever point at the session just left. The divider tick at the right end of the header's left
+area is gone too (the frame/canvas color step is the only seam). The component tree is now split by
+function:
+
+| File | Role |
+| --- | --- |
+| `layout/AppLayout.tsx` | layout container: frame (title bar) + the permanent sidebar + the **swappable page column** (`md:rounded-tl-2xl bg-canvas`); exports the `AppPage` union (`"chat" \| "library"`) |
+| `components/Sidebar.tsx` | the global sidebar (renamed from `components/ai/SessionSidebar.tsx`): every destination lives here, and it drives the page switch via `page` / `onSelectPage` |
+| `pages/chat/ChatPage.tsx` | the conversation page (transcript column, bottom stack, minimap) |
+| `pages/library/LibraryPage.tsx` | the library page |
+| `lib/session-view.ts` | shared view types (`SessionView` / `PendingTurn` / `AppMode` / `emptyView` / `viewKey`) |
+| `components/ai/RuntimeStatus.tsx` | `StatusPill` / `PendingQueue` (extracted out of `App.tsx` for the chat page) |
+
+`App.tsx` keeps the state and the page selection (`useState<AppPage>("chat")`, replacing
+`libraryOpen`); a page is a plain state swap — no `react-router`, because the shell has no URLs and
+no deep links to protect. The Library page lost its in-page **"Library" title and back button**:
+the sidebar's Library row already names the page and is the way in and out (picking an entry hands
+it to the composer and swaps back to chat).
 
 If an in-app browser is wanted again, the design notes kept in git history (this section before the
 removal) describe the child-webview-per-tab approach and its ACL boundary.
@@ -625,7 +665,7 @@ from the `runtimes` table), with on-disk data untouched, lazily loaded again nex
 > semantics as the TUI's `/model`, just changing from a "popover panel" to a "send-bar inline
 > dropdown".
 
-> **Session management (left sidebar `SessionSidebar.tsx`)**: modeled on Codex's `/resume` picker,
+> **Session management (left sidebar `components/Sidebar.tsx`)**: modeled on Codex's `/resume` picker,
 > providing list / switch / new / rename (inline edit) / delete (confirm a second time in the menu)
 > under the project grouping; **each project row has a permanent "+ New session" button**, the
 > project group header row right-click provides new project, a project row right-click provides
@@ -692,7 +732,7 @@ from the `runtimes` table), with on-disk data untouched, lazily loaded again nex
 **M3 · complete sessions and commands**
 - [x] Model-switch selector (placed next to the send button, `ModelSelector.tsx` + `agent_list_models` / `agent_set_model`)
 - [x] `@` references: workspace file/directory mention popover + chip display (see 4.3; `agent_search_files` + `file-mentions/`)
-- [x] Session management: list / switch / new (open an empty session, AI auto-names it) / rename / delete (`SessionSidebar.tsx` + `SessionCatalog`, sharing data with the TUI)
+- [x] Session management: list / switch / new (open an empty session, AI auto-names it) / rename / delete (`components/Sidebar.tsx` + `SessionCatalog`, sharing data with the TUI)
 - [x] **Multi-project (multi-workspace)**: register / switch / rename / archive / restore (`ProjectRegistry` + `agent_*_project` commands, see 4.5)
 - [ ] desktop presentation of commands like `/login` `/session`
 - [ ] Interaction alignment with the TUI (thinking display / tool-argument expansion / scrolling)

@@ -41,9 +41,10 @@
      nothing -> the containers had no background and no border. */
   --color-sidebar: #f1f1ee;
   /* Dedicated background for the outermost frame (top title bar + left sidebar):
-     intentionally deeper than canvas so the frame and content area are distinguishable at
-     a glance; decoupled from --color-sidebar (used by markdown code blocks). */
-  --color-frame: #e9e8e3;
+     a neutral gray (no warm/khaki cast) that still sits a step below canvas so the frame
+     and the content area stay distinguishable at a glance; decoupled from --color-sidebar
+     (used by markdown code blocks). */
+  --color-frame: #ececee;
   --color-muted: #676763;
   --color-line: rgb(23 23 21 / 9%);
   --color-line-strong: rgb(23 23 21 / 16%);
@@ -257,6 +258,43 @@
       translate: 0 0;
     }
   }
+
+  /* Empty-chat brand reveal (BrandReveal): the wordmark rises in letter by letter, a rein
+     line draws under it and settles on its knot, then the hint fades in. This is a one-off
+     entrance rather than an interaction response, so its timing is deliberately slower than
+     the motion scale above and lives only here (delays are set inline per letter). */
+  --animate-brand-letter: brand-letter 520ms var(--ease-product) both;
+  --animate-brand-rein: brand-rein 900ms var(--ease-product) both;
+  --animate-brand-fade: brand-fade 480ms var(--ease-product) both;
+
+  @keyframes brand-letter {
+    from {
+      opacity: 0;
+      translate: 0 0.5em;
+    }
+    to {
+      opacity: 1;
+      translate: 0 0;
+    }
+  }
+  @keyframes brand-rein {
+    from {
+      stroke-dashoffset: 1;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+  @keyframes brand-fade {
+    from {
+      opacity: 0;
+      translate: 0 0.25em;
+    }
+    to {
+      opacity: 1;
+      translate: 0 0;
+    }
+  }
 }
 
 :root[data-theme="dark"] {
@@ -269,7 +307,7 @@
   --color-panel: var(--color-overlay);
   --color-ink: #f1f1ed;
   --color-sidebar: #20201e;
-  --color-frame: #1d1d1b;
+  --color-frame: #1c1c1e;
   --color-muted: #aaa9a2;
   --color-line: rgb(241 241 237 / 10%);
   --color-line-strong: rgb(241 241 237 / 18%);

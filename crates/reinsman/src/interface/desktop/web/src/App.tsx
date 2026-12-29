@@ -1,29 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Clock, LoaderCircle, X } from "lucide-react";
-import { DesktopChrome } from "@/components/DesktopChrome";
+import { AppLayout, type AppPage } from "@/layout/AppLayout";
 import {
   AiConversationTranscript,
   type AiTranscriptMessage,
 } from "@/components/ai/AiConversationTranscript";
 import { AiChatComposer } from "@/components/ai/AiChatComposer";
-import { Button } from "@/ui/button";
-import { ScrollArea } from "@/ui/scroll-area";
-import { AssistantMessage } from "@/components/AssistantMessage";
-import { ComposerAttachments, UserMessageAttachments, attachmentsFromMessage, restoreUserMessage, splitMessageReferences } from "@/components/ai/ChatAttachments";
+import { ComposerAttachments, attachmentsFromMessage, restoreUserMessage, splitMessageReferences } from "@/components/ai/ChatAttachments";
 import { AssetUrlProvider } from "@/components/ai/RenderParts";
-import { TaskCard } from "@/components/ai/TaskCard";
 import { ModelSelector } from "@/components/ai/ModelSelector";
 import { VoiceInputButton } from "@/components/ai/VoiceInputButton";
 import { ComposerAddMenu } from "@/components/ai/ComposerAddMenu";
-import { SessionSidebar } from "@/components/ai/SessionSidebar";
+import { Sidebar } from "@/components/Sidebar";
 import { notifySessionsChanged, PROJECTS_CHANGED_EVENT } from "@/lib/session-events";
 import { EditProjectDialog } from "@/components/ai/EditProjectDialog";
-import { LibraryPage } from "@/components/ai/LibraryPage";
-import { NewChatControls } from "@/components/ai/NewChatControls";
-import { SubagentSection } from "@/components/ai/SubagentSection";
-import { AiConversationSkeleton } from "@/components/ai/AiConversationSkeleton";
-import { AiConversationMinimap } from "@/components/ai/AiConversationMinimap";
-import { InlineReferences } from "@/lib/file-mentions/FileChips";
+import { LibraryPage } from "@/pages/library/LibraryPage";
+import { ChatPage } from "@/pages/chat/ChatPage";
+import { BrandReveal } from "@/components/ai/BrandReveal";
 import { FileMentionPopover } from "@/lib/file-mentions/FileMentionPopover";
 import {
   MentionEditor,
@@ -48,6 +40,7 @@ import type { AgentEventWire, SessionSnapshot, StateSnapshotWire, TaskViewWire, 
 import type { AiSegment, AiToolExecution } from "@/types/ai";
 import { cn } from "@/ui/utils";
 import { MOBILE_LAYOUT_QUERY, useMobileLayout } from "@/lib/use-mobile-layout";
+import { emptyView, viewKey, type AppMode, type PendingTurn, type SessionView } from "@/lib/session-view";
 
 let messageSeq = 0;
 const nextId = () => `m${++messageSeq}`;
@@ -100,81 +93,6 @@ const MINIMAP_WIDTH_PX = 40;
 const CHAT_PROJECT_ID = "__chat__";
 
 /**
- * UI mode: Chat (no associated project) / Work (switchable associated project). **Derived
- * from the foreground project**; not persisted separately.
- */
-type AppMode = "chat" | "work";
-
-/**
- * A "pending" message: submitted early by the user while a turn is running, queued to
- * send automatically once the previous turn ends.
- *
- * Corresponds one-to-one with `dispatchTurn`'s params (`display` for echo, `text` sent
- * to the model, `refs` / `sendPaths` for `@` references). Stored per session in
- * `SessionView.pending`; not lost when switching away and back.
- */
-type PendingTurn = {
-  id: string;
-  project: string;
-  session: string;
-  text: string;
-  display: string;
-  refs: FileReference[];
-  sendPaths: string[];
-  /** Pasted images as `data:` URLs (routed to `agent_send`'s `images` channel). */
-  images: string[];
-};
-
-/**
- * View state for a single session (transcript + per-turn segments + busy / error).
- *
- * Multi-project multi-session: events are tagged with `project` + `session`; each
- * session holds its own view; the current session renders while background sessions keep
- * accumulating (context is not lost when switching away). Switching sessions = changing
- * which view renders + which event stream is subscribed. The view key is
- * `project::session` — session names are unique only within a project, so they collide
- * across projects.
- */
-type SessionView = {
-  messages: AiTranscriptMessage[];
-  turnSegments: Record<string, AiSegment[]>;
-  busy: boolean;
-  retryStatus: string | null;
-  error: string;
-  /** History snapshot not yet arrived: render optimistically, showing a skeleton. */
-  loading: boolean;
-  /** Task-ledger snapshot (`null` = empty ledger / no ledger). Drives the task card and status line. */
-  todo: TaskViewWire | null;
-  /** Compressing context (`compression_started` -> `compression_finished`). */
-  compressing: boolean;
-  /** Context usage (used / limit tokens), from the `context_usage` event. */
-  contextUsage: { used: number; limit: number } | null;
-  /** Most recently reported usage, from the `usage` event. */
-  usage: UsageWire | null;
-  /** Pending queue: messages the user submitted early while busy, sent automatically in order once the previous turn ends. */
-  pending: PendingTurn[];
-};
-
-function emptyView(): SessionView {
-  return {
-    messages: [],
-    turnSegments: {},
-    busy: false,
-    retryStatus: null,
-    error: "",
-    loading: false,
-    todo: null,
-    compressing: false,
-    contextUsage: null,
-    usage: null,
-    pending: [],
-  };
-}
-
-/** View key: unique across projects. */
-const viewKey = (project: string, session: string) => `${project}::${session}`;
-
-/**
  * Does this reference contribute media to the turn (rather than a workspace path)?
  *
  * Two payload shapes are "attachable": a pasted image (`data:` URL, in hand) and an
@@ -184,122 +102,6 @@ const viewKey = (project: string, session: string) => `${project}::${session}`;
 const isAttachable = (reference: FileReference): boolean =>
   reference.kind === "image" || reference.kind === "media";
 
-type SessionLocation = { project: string; session: string };
-type NavigationHistory = { entries: SessionLocation[]; index: number };
-
-function removeLocations(history: NavigationHistory, remove: (entry: SessionLocation) => boolean): NavigationHistory {
-  const entries = history.entries.filter((entry) => !remove(entry));
-  const index = history.entries.slice(0, history.index + 1).filter((entry) => !remove(entry)).length - 1;
-  return { entries, index };
-}
-
-/**
- * Content-free runtime-status pill (P2): derived purely from the `status://event` stream.
- *
- * Unlike the render stream (which only fires on an `AgentEvent`), the status channel ticks
- * every second even while the model is streaming or a tool is running — so it can tell
- * "long generation" apart from "actually stuck". It carries no prompt / output / tool args.
- *
- * `Worked for Ns` is derived from the backend's `seconds_since_turn_start`; the stall hint
- * from `seconds_since_progress` (last *real* progress: a completed model or tool call).
- */
-function StatusPill({
-  status,
-  compressing,
-  contextUsage,
-}: {
-  status: StateSnapshotWire | null;
-  compressing: boolean;
-  contextUsage: { used: number; limit: number } | null;
-}) {
-  const percent =
-    contextUsage && contextUsage.limit > 0
-      ? Math.round((contextUsage.used / contextUsage.limit) * 100)
-      : null;
-  const idle = !status || status.liveness === "idle";
-  // Nothing to show at all: no live status, no compression, no context usage.
-  if (idle && !compressing && percent === null) return null;
-
-  const seconds = status?.seconds_since_turn_start ?? null;
-  const stalled = status ? status.liveness === "stalled" || status.liveness === "unreachable" : false;
-  const tone = !status
-    ? "text-muted"
-    : status.stale || status.liveness === "unreachable"
-      ? "text-danger-ink"
-      : stalled
-        ? "text-warn-ink"
-        : "text-muted";
-  const label = !status || status.liveness === "idle"
-    ? null
-    : status.stale
-      ? "stale · last known state"
-      : status.liveness === "unreachable"
-        ? "connection lost"
-        : status.liveness === "stalled"
-          ? `stalled · no progress for ${status.seconds_since_progress ?? 0}s`
-          : status.health === "compacting"
-            ? "compacting context"
-            : status.health === "retrying"
-              ? "retrying"
-              : status.health === "slow_tool"
-                ? `slow tool${status.health_detail ? ` · ${status.health_detail}` : ""}`
-                : status.activity === "tool_call"
-                  ? "running tool"
-                  : status.activity === "model_call"
-                    ? "thinking"
-                    : "working";
-  const spinning = compressing || (status ? !stalled && status.liveness !== "idle" : false);
-  return (
-    <div className={cn("mx-3 mb-1 flex items-center gap-2 text-caption", tone)} role="status" aria-live="polite">
-      {spinning && (
-        <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
-      )}
-      {label && <span>{label}</span>}
-      {percent !== null && (
-        <span className="font-utility">Context {percent}%</span>
-      )}
-      {seconds !== null && !stalled && (
-        <span className="font-utility">· worked for {seconds}s</span>
-      )}
-    </div>
-  );
-}
-
-/**
- * Pending queue: messages the user submitted early while a turn was running, queued to
- * send automatically once the previous turn ends.
- *
- * Only appears when the foreground session has queued items; shows each body (with chip
- * placeholders stripped) and allows removal. Send order = enqueue order (first
- * submitted, first sent).
- */
-function PendingQueue({ turns, onRemove }: { turns: PendingTurn[]; onRemove: (id: string) => void }) {
-  if (turns.length === 0) return null;
-  return (
-    <div className="mx-3 mb-1 rounded-card border border-line bg-surface px-3 py-2 shadow-card">
-      <div className="mb-1 flex items-center gap-1.5 text-caption text-muted">
-        <Clock className="size-3.5" aria-hidden="true" />
-        Pending · {turns.length}
-      </div>
-      <ul className="flex flex-col gap-1">
-        {turns.map((turn) => (
-          <li key={turn.id} className="flex items-start gap-2 text-body-sm text-ink">
-            <span className="min-w-0 flex-1 truncate">{stripTokens(turn.display)}</span>
-            <button
-              type="button"
-              aria-label="Remove this pending message"
-              className="mt-0.5 shrink-0 rounded-control p-0.5 text-muted transition-colors hover:bg-selected hover:text-ink"
-              onClick={() => onRemove(turn.id)}
-            >
-              <X className="size-3.5" />
-            </button>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
 export function App() {
   // One view per session (background sessions are kept too, so switching back does not lose them), keyed by `project::session`.
   const [views, setViews] = useState<Record<string, SessionView>>({});
@@ -307,8 +109,9 @@ export function App() {
   const [projects, setProjects] = useState<ProjectEntry[]>([]);
   // Project being edited in the "Edit project" dialog (rename + source folders); null = closed.
   const [editingProjectEntry, setEditingProjectEntry] = useState<ProjectEntry | null>(null);
-  /** The media library is a global inventory, not a session view, so it is its own overlay. */
-  const [libraryOpen, setLibraryOpen] = useState(false);
+  /** Which page the content area shows. A plain state swap, not a route: the desktop shell
+   *  has no URLs and no navigation history. */
+  const [page, setPage] = useState<AppPage>("chat");
   const [activeProject, setActiveProject] = useState<string | null>(null);
   const [sessionName, setSessionName] = useState<string | null>(null);
   // Which runtime a NEW send / new chat targets. Existing projects & sessions keep their own
@@ -351,8 +154,6 @@ export function App() {
   const [model, setModel] = useState("");
   // UI-level error (project / session / model switch failure); runtime errors go into each session view's `error`.
   const [uiError, setUiError] = useState("");
-  const [navigationHistory, setNavigationHistory] = useState<NavigationHistory>({ entries: [], index: -1 });
-  const [navigationBusy, setNavigationBusy] = useState(false);
   const [sessionTitles, setSessionTitles] = useState<Record<string, string>>({});
   // Content-free runtime status per session (`project::session`), from the separate
   // `status://event` channel. Kept apart from `views` because it ticks independently of
@@ -365,15 +166,6 @@ export function App() {
     }
   }, [activeProject, sessionName]);
 
-  useEffect(() => {
-    if (!activeProject || !sessionName) return;
-    setNavigationHistory((prev) => {
-      const current = prev.entries[prev.index];
-      if (current?.project === activeProject && current.session === sessionName) return prev;
-      const entries = [...prev.entries.slice(0, prev.index + 1), { project: activeProject, session: sessionName }].slice(-100);
-      return { entries, index: entries.length - 1 };
-    });
-  }, [activeProject, sessionName]);
   // Sidebar collapse: user's manual preference (persisted). Auto-collapsed when the window is too narrow; can still be manually expanded afterward.
   const mobile = useMobileLayout();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() =>
@@ -852,7 +644,6 @@ export function App() {
       try {
         setUiError("");
         await (await agentBridge()).archiveProject(project);
-        setNavigationHistory((prev) => removeLocations(prev, (entry) => entry.project === project));
         // The archived project's sessions are gone from the list: drop their subscriptions.
         releaseProject(project);
         // The archived project is the current one: clear the foreground and switch to the next available project (possibly none).
@@ -902,7 +693,7 @@ export function App() {
     async (project: string, name: string) => {
       try {
         setUiError("");
-        // Jump straight to the target session across projects, avoiding opening that project's old session midway and polluting the navigation history.
+        // Jump straight to the target session across projects, without opening that project's old session midway.
         setActiveProject(project);
         beginSessionLoad(project, name);
         const bridge = await agentBridge();
@@ -915,28 +706,6 @@ export function App() {
     },
     [openSession, beginSessionLoad],
   );
-
-  const navigateHistory = useCallback(async (offset: number) => {
-    const index = navigationHistory.index + offset;
-    const target = navigationHistory.entries[index];
-    if (!target || navigationBusy) return;
-    setNavigationBusy(true);
-    try {
-      const bridge = await agentBridge();
-      // Hand it to the backend to find: a lazy session with no messages sent lives only in memory and won't appear in the disk list.
-      // Only move the history cursor after a successful switch; on failure stay in the original session and allow retry.
-      await bridge.switchSession(target.project, target.session);
-      setNavigationHistory((prev) => ({ ...prev, index }));
-      setActiveProject(target.project);
-      await openSession(target.project, target.session);
-      await bridge.modelName(target.project).then(setModel).catch(() => setModel(""));
-      setUiError("");
-    } catch (error) {
-      setUiError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setNavigationBusy(false);
-    }
-  }, [navigationHistory, navigationBusy, openSession]);
 
   // Create a session under the given project (the "+" on a project row can act on any project, not just the foreground).
   const newSession = useCallback(
@@ -1047,7 +816,6 @@ export function App() {
         const bridge = await agentBridge();
         await bridge.deleteSession(project, name);
         notifySessionsChanged({ project });
-        setNavigationHistory((prev) => removeLocations(prev, (entry) => entry.project === project && entry.session === name));
         releaseSession(viewKey(project, name));
         // The deleted session's cached view would otherwise still resolve for a same-named session.
         setViews((prev) => {
@@ -1081,9 +849,6 @@ export function App() {
         // Both projects' lists changed.
         notifySessionsChanged({ project });
         notifySessionsChanged({ project: targetProject });
-        setNavigationHistory((prev) =>
-          removeLocations(prev, (entry) => entry.project === project && entry.session === name),
-        );
         releaseSession(viewKey(project, name));
         setViews((prev) => {
           const next = { ...prev };
@@ -1539,23 +1304,10 @@ export function App() {
     !view.busy;
 
   // Welcome content (empty-session main area): shared by the centered new-chat flow and "switching to a session with no messages".
+  // The wordmark reveal replays per session: keying by the view key remounts it when you switch
+  // into another empty session, while re-renders of the same session keep the finished state.
   const heroNode = (
-    <div className="chat-welcome flex flex-col items-center gap-4 px-4 py-6 text-center sm:py-10">
-      <img
-        src="/brand/reinsman-character.png"
-        alt="Reinsman Fenette from Code Geass, long orange hair, wearing an Ashford Academy uniform"
-        width={768}
-        height={1152}
-        className="h-[clamp(140px,32vh,280px)] w-auto max-w-full object-contain"
-        draggable={false}
-      />
-      <div className="space-y-2">
-        <h1 className="font-display text-title-sm text-ink">Reinsman</h1>
-        <p className="text-body-sm text-muted">
-          Start chatting with Reinsman. Type <kbd className="font-utility">@</kbd> to reference workspace files, or <kbd className="font-utility">/</kbd> to invoke a skill.
-        </p>
-      </div>
-    </div>
+    <BrandReveal key={activeProject && sessionName ? viewKey(activeProject, sessionName) : "main"} />
   );
 
   // Composer (with slash / mention popovers and the model selector). Shared by the
@@ -1710,216 +1462,105 @@ export function App() {
 
   return (
     <>
-      <DesktopChrome
-      title={libraryOpen ? "Library" : (activeProject && sessionName && sessionTitles[viewKey(activeProject, sessionName)]) || (sessionName ? "New session" : "Reinsman")}
-      projectName={
-        mode === "chat"
-          ? `Chat · ${activeSource === "cloud" ? "Cloud" : "Local"}`
-          : `${projects.find((entry) => entry.id === activeProject)?.name ?? ""}${activeSource === "cloud" ? " · Cloud" : ""}`
-      }
-      sidebarCollapsed={sidebarCollapsed}
-      canGoBack={navigationHistory.index > 0}
-      canGoForward={navigationHistory.index < navigationHistory.entries.length - 1}
-      navigationBusy={navigationBusy}
-      onBack={() => void navigateHistory(-1)}
-      onForward={() => void navigateHistory(1)}
-      onToggleSidebar={toggleSidebar}
-      onLibrary={() => setLibraryOpen((open) => !open)}
-      libraryActive={libraryOpen}
-      onHome={() => {
-        setLibraryOpen(false);
-        setSidebarCollapsed(false);
-        writeBool(SIDEBAR_STORAGE_KEY, false);
-      }}
-      onNewChat={() => { if (mobile) setSidebarCollapsed(true); activeProject ? void newSession(activeProject) : void addProject(); }}
-    >
-      {/* Left sidebar: NewChat / pinned / projects (multi-project + session navigation). */}
-      {mobile && !sidebarCollapsed && (
-        <button type="button" className="mobile-sidebar-backdrop" aria-label="Close sidebar" onClick={() => setSidebarCollapsed(true)} />
-      )}
-      {(!libraryOpen || mobile) && (
-      <SessionSidebar
-        onClose={closeSidebar}
-        collapsed={sidebarCollapsed}
-        chatProjectIds={availableSources.map((source) => tagProject(source, CHAT_PROJECT_ID))}
-        onCurrentTitleChange={updateCurrentTitle}
-        onOpenLibrary={() => setLibraryOpen(true)}
-        projects={projects}
-        projectsLoading={!projectsLoaded}
-        activeProject={activeProject}
-        current={sessionName}
-        onAddProject={() => void addProject()}
-        onEditProject={(entry) => setEditingProjectEntry(entry)}
-        onRenameProject={(id, name) => void renameProject(id, name)}
-        onArchiveProject={(id) => void archiveProject(id)}
-        onSelect={(project, name) => {
-          if (mobile) setSidebarCollapsed(true);
-          setLibraryOpen(false);
-          void switchSession(project, name);
-        }}
-        onNew={(project) => {
-          if (mobile) setSidebarCollapsed(true);
-          setLibraryOpen(false);
-          void newSession(project);
-        }}
-        onRename={(project, name, title) => void renameSession(project, name, title)}
-        onDelete={(project, name) => void deleteSession(project, name)}
-        onMove={(project, name, targetProject) => void moveSession(project, name, targetProject)}
-      />
-      )}
-      {/* Right main area: fixed-width centered (aligned with shiwen AiConversationSurface's max-w-190 = 760px).
-          Neither the chat area nor the input stretches with the window; long text wraps at a comfortable reading width. */}
-      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">
-      {libraryOpen && activeProject ? (
-        <LibraryPage
-          project={activeProject}
-          onClose={() => setLibraryOpen(false)}
-          onReference={(entry) => {
-            // A reference carries the artifact id, not bytes: re-sending an old file costs nothing
-            // and goes through the same attachment path as a fresh drop.
-            setAttachments((prev) => [...prev, {
-              path: entry.id,
-              name: entry.name,
-              kind: "media",
-              artifactId: entry.id,
-              mime: entry.mime,
-              bytes: entry.bytes,
-            }]);
-            setLibraryOpen(false);
-            requestAnimationFrame(() => editorRef.current?.focus());
-          }}
-        />
-      ) : (
-      <main ref={mainRef} aria-label="Conversation" className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-        {/* Full-width column: the scroll viewport must span the whole right area so the
-            wheel works over the side gutters too. The reading column itself stays 760px
-            (`max-w-190`) and centered via the per-child wrappers below. */}
-        <section className="flex w-full min-h-0 flex-1 flex-col">
-        {view.loading ? (
-          // History snapshot not yet arrived: render a skeleton first, giving the user immediate "loading message history" feedback.
-          <div className="mx-auto w-full max-w-190 min-h-0 flex-1 overflow-hidden">
-            <AiConversationSkeleton />
-          </div>
-        ) : isNewChat ? (
-          // Standalone new-chat (Codex-style empty session) flow: welcome content +
-          // centered input + Chat/Work and associated-project switching below. It
-          // automatically degrades to the normal session layout once the first message is sent.
-          <ScrollArea
-            className="min-h-0 flex-1"
-            // Radix's viewport has one `display: table` content wrapper (inline style). Turn it
-            // into a full-height row so the welcome column keeps centering vertically on md+.
-            viewportClassName="[&>div]:!flex [&>div]:!min-h-full [&>div]:!items-start md:[&>div]:!items-center"
-          >
-            <div className="mx-auto flex w-full max-w-190 flex-col items-center gap-2">
-              {heroNode}
-              {composerNode}
-              <NewChatControls
-                mode={mode}
-                projects={projects}
-                activeProject={activeProject}
-                onSelectMode={(next) => void switchNewChatMode(next)}
-                onSelectProject={(project) => void newSession(project)}
-                onAddProject={() => void addProject()}
-              />
-            </div>
-          </ScrollArea>
-        ) : (
-        <AssetUrlProvider project={activeProject}>
-        <AiConversationTranscript
-          messages={view.messages}
-          conversationKey={activeProject && sessionName ? viewKey(activeProject, sessionName) : "main"}
-          viewportRef={transcriptViewportRef}
-          extraContentKey={busy ? "busy" : ""}
-          emptyContent={heroNode}
-          editableMessageId={
-            !busy && activeProject && sessionName
-              ? ([...view.messages].reverse().find((message) => message.role === "user")?.id ?? null)
-              : null
-          }
-          onEditMessage={beginEdit}
-          editingMessageId={editing?.messageId ?? null}
-          renderEditContent={() => composerNode}
-          renderMessageAttachments={(message) => <UserMessageAttachments parts={message.parts} />}
-          renderMessageContent={(message) =>
-            message.role === "assistant" ? (
-              <AssistantMessage
-                content={message.content}
-                streaming={message.status === "streaming"}
-                segments={view.turnSegments[String(message.id)] ?? []}
-                durationMs={message.durationMs}
-                failed={message.status === "error"}
-                stopReason={message.stopReason}
-              />
-            ) : (
-              <InlineReferences content={message.content} references={message.references ?? []} />
-            )
-          }
-          contentClassName="mx-auto w-full max-w-190"
-        />
-        </AssetUrlProvider>
-        )}
-        {/* Bottom stack (subagents / status / task / pending / composer): stays pinned
-            under the scroll viewport, centered at the same 760px reading width. */}
-        <div className="mx-auto flex w-full max-w-190 shrink-0 flex-col">
-        {!isNewChat && activeProject && sessionName && (
-          // Subagents dispatched in this session (docs/subagent.md decision 10): shown inline
-          // in the session page (not as a separate sidebar panel). Click a row to expand the
-          // child transcript; a running child can be cancelled from its row.
-          <SubagentSection
-            key={`${activeProject}::${sessionName}`}
-            project={activeProject}
-            session={sessionName}
-          />
-        )}
-        {!isNewChat && (
+      <AppLayout
+        title={page === "library" ? "Library" : (activeProject && sessionName && sessionTitles[viewKey(activeProject, sessionName)]) || (sessionName ? "New session" : "Reinsman")}
+        projectName={
+          mode === "chat"
+            ? `Chat · ${activeSource === "cloud" ? "Cloud" : "Local"}`
+            : `${projects.find((entry) => entry.id === activeProject)?.name ?? ""}${activeSource === "cloud" ? " · Cloud" : ""}`
+        }
+        sidebarCollapsed={sidebarCollapsed}
+        onToggleSidebar={toggleSidebar}
+        onNewChat={() => { if (mobile) setSidebarCollapsed(true); activeProject ? void newSession(activeProject) : void addProject(); }}
+        sidebar={
           <>
-            {error && (
-              <p className="mx-3 mb-1 text-body-sm text-danger-ink" role="alert">
-                {error}
-              </p>
+            {/* Mobile: the sidebar is an overlay, so a scrim closes it. */}
+            {mobile && !sidebarCollapsed && (
+              <button type="button" className="mobile-sidebar-backdrop" aria-label="Close sidebar" onClick={() => setSidebarCollapsed(true)} />
             )}
-            {/* Task ledger: model-maintained task progress. **Not resident** — shown only
-                when the user opens it via the composer's task toggle (the toggle carries a
-                live progress badge so the "is it moving" signal stays visible). */}
-            {view.todo && activeProject && sessionName && taskPanelKey === viewKey(activeProject, sessionName) && (
-              <TaskCard
-                task={view.todo}
-                onClose={() => setTaskPanelKey(null)}
-              />
-            )}
-            {/* Single runtime status row: liveness / health / worked-for (status channel) +
-                compressing / context usage (render channel). One row, no duplication. */}
-            <StatusPill
-              status={status}
-              compressing={view.compressing}
-              contextUsage={view.contextUsage}
+            {/* Kept mounted on every page: the sidebar is the only navigation surface (it is
+                what swaps the content area), so unmounting it would strand the Library page on
+                desktop. */}
+            <Sidebar
+              onClose={closeSidebar}
+              collapsed={sidebarCollapsed}
+              chatProjectIds={availableSources.map((source) => tagProject(source, CHAT_PROJECT_ID))}
+              onCurrentTitleChange={updateCurrentTitle}
+              page={page}
+              onSelectPage={setPage}
+              projects={projects}
+              projectsLoading={!projectsLoaded}
+              activeProject={activeProject}
+              current={sessionName}
+              onAddProject={() => void addProject()}
+              onEditProject={(entry) => setEditingProjectEntry(entry)}
+              onRenameProject={(id, name) => void renameProject(id, name)}
+              onArchiveProject={(id) => void archiveProject(id)}
+              onSelect={(project, name) => {
+                if (mobile) setSidebarCollapsed(true);
+                setPage("chat");
+                void switchSession(project, name);
+              }}
+              onNew={(project) => {
+                if (mobile) setSidebarCollapsed(true);
+                setPage("chat");
+                void newSession(project);
+              }}
+              onRename={(project, name, title) => void renameSession(project, name, title)}
+              onDelete={(project, name) => void deleteSession(project, name)}
+              onMove={(project, name, targetProject) => void moveSession(project, name, targetProject)}
             />
-            {/* Pending queue: messages submitted early while running, sent automatically once the previous turn ends. */}
-            <PendingQueue
-              turns={view.pending}
-              onRemove={(id) => activeProject && sessionName && removePending(viewKey(activeProject, sessionName), id)}
-            />
-            {/* While editing the last user message, the composer is rendered inline at that
-                message's position (see the transcript above); hide the bottom one to avoid two
-                editors sharing the same state. */}
-            {!editing && composerNode}
           </>
-        )}
-        </div>
-        </section>
-        {/* Minimap: attached to the left edge of the chat area's outermost container (main), hover to preview past user turns.
-            Shown only when the left gutter fits it — hidden outright when the window cannot fit it, never overlapping the chat content. */}
-        {minimapFits && view.messages.some((message) => message.role === "user") && (
-          <AiConversationMinimap
-            messages={view.messages}
-            viewportRef={transcriptViewportRef}
-            className="left-3"
+        }
+      >
+        {page === "library" && activeProject ? (
+          <LibraryPage
+            project={activeProject}
+            onReference={(entry) => {
+              // A reference carries the artifact id, not bytes: re-sending an old file costs nothing
+              // and goes through the same attachment path as a fresh drop.
+              setAttachments((prev) => [...prev, {
+                path: entry.id,
+                name: entry.name,
+                kind: "media",
+                artifactId: entry.id,
+                mime: entry.mime,
+                bytes: entry.bytes,
+              }]);
+              setPage("chat");
+              requestAnimationFrame(() => editorRef.current?.focus());
+            }}
+          />
+        ) : (
+          <ChatPage
+            activeProject={activeProject}
+            sessionName={sessionName}
+            view={view}
+            busy={busy}
+            error={error}
+            isNewChat={isNewChat}
+            editing={editing !== null}
+            editingMessageId={editing?.messageId ?? null}
+            onEditMessage={beginEdit}
+            status={status}
+            taskPanelOpen={!!activeProject && !!sessionName && taskPanelKey === viewKey(activeProject, sessionName)}
+            onCloseTaskPanel={() => setTaskPanelKey(null)}
+            onRemovePending={(id) => {
+              if (activeProject && sessionName) removePending(viewKey(activeProject, sessionName), id);
+            }}
+            mode={mode}
+            projects={projects}
+            onSelectMode={(next) => void switchNewChatMode(next)}
+            onSelectProject={(project) => void newSession(project)}
+            onAddProject={() => void addProject()}
+            hero={heroNode}
+            composer={composerNode}
+            mainRef={mainRef}
+            transcriptViewportRef={transcriptViewportRef}
+            minimapFits={minimapFits}
           />
         )}
-      </main>
-      )}
-      </div>
-      </DesktopChrome>
+      </AppLayout>
       {editingProjectEntry && (
         <EditProjectDialog
           project={editingProjectEntry}

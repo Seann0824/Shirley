@@ -1,12 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
-import {
-  ArrowLeft, ArrowRight, Folder, House, LibraryBig,
-  Moon, PanelLeftClose, PanelLeftOpen, Settings2, SquarePen, Sun,
-} from "lucide-react";
+import { Folder, PanelLeftClose, PanelLeftOpen, SquarePen } from "lucide-react";
 import { cn } from "@/ui/utils";
 import { useMobileLayout } from "@/lib/use-mobile-layout";
-import { SettingsDialog, openSettings } from "@/components/settings/SettingsDialog";
-import { getThemeMode, resolveTheme, setThemeMode, THEME_CHANGE_EVENT, type ThemeMode } from "@/lib/theme";
+import { SettingsDialog } from "@/components/settings/SettingsDialog";
 
 const isDesktop = "__TAURI_INTERNALS__" in window;
 const isMacDesktop = isDesktop && /Mac/i.test(navigator.platform);
@@ -35,24 +31,12 @@ function IconButton({ label, children, active, className, ...props }: {
 }
 
 export function DesktopChrome({
-  title, projectName, sidebarCollapsed, canGoBack, canGoForward,
-  navigationBusy, onBack, onForward, onToggleSidebar, onHome, onLibrary, libraryActive,
-  onNewChat, children,
+  title, projectName, sidebarCollapsed, onToggleSidebar, onNewChat, children,
 }: {
   title: string;
   projectName?: string;
   sidebarCollapsed: boolean;
-  canGoBack: boolean;
-  canGoForward: boolean;
-  navigationBusy: boolean;
-  onBack: () => void;
-  onForward: () => void;
   onToggleSidebar: () => void;
-  onHome: () => void;
-  /** Open the media library (an inventory of everything handed over, not a session). */
-  onLibrary: () => void;
-  /** Whether the library page is the current destination (rail highlight). */
-  libraryActive: boolean;
   onNewChat: () => void;
   children: ReactNode;
 }) {
@@ -71,20 +55,6 @@ export function DesktopChrome({
       document.documentElement.style.removeProperty("--app-height");
     };
   }, [mobile]);
-  // Theme lives in the shared module so the Settings dialog and this chrome stay in sync.
-  const [mode, setMode] = useState<ThemeMode>(() => getThemeMode());
-  useEffect(() => {
-    const sync = () => setMode(getThemeMode());
-    window.addEventListener(THEME_CHANGE_EVENT, sync);
-    return () => window.removeEventListener(THEME_CHANGE_EVENT, sync);
-  }, []);
-  const dark = resolveTheme(mode) === "dark";
-  const toggleTheme = () => {
-    const next: ThemeMode = dark ? "light" : "dark";
-    setMode(next);
-    setThemeMode(next);
-  };
-
   useEffect(() => {
     document.title = `${title} — Reinsman`;
   }, [title]);
@@ -127,37 +97,29 @@ export function DesktopChrome({
         className="app-header flex h-12 shrink-0 items-center bg-frame pr-3 select-none"
         data-tauri-drag-region
       >
-        {/* The left area width aligns with "icon rail w-14 + session sidebar w-64" =
-            19.5rem, so the divider tick at its right end lines up on the same x as the
-            sidebar's right border below; the tick is only a short segment, not a
-            continuous line running down. When the sidebar is collapsed, the left area is
-            no longer fixed-width and the tick is not drawn (there is no sidebar border to
-            align to).
+        {/* The left area width aligns with the sidebar (w-64 = 16rem) and carries only the
+            sidebar toggle (plus New session while collapsed). No back/forward pair: the app has
+            no navigation history — the content area swaps pages in place, so a history cursor
+            would only ever point at the session the user just left. There is no divider tick at
+            the area's right end either (the frame/canvas color step is the only seam).
 
-            On a phone there is no icon rail and no fixed alignment to keep: the sidebar is
-            an overlay, so the toggle must stay reachable even when a full-surface page
-            (Library) is foreground — otherwise that page is a dead end. Every other header
-            action lives in the sidebar on mobile, which is why the row stays at one button. */}
+            On a phone the sidebar is an overlay (no fixed alignment to keep), so the toggle must
+            stay reachable even when a full-surface page is foreground — otherwise that page is a
+            dead end. Every other header action lives in the sidebar on mobile, which is why the
+            row stays at one button. */}
         <div
           className={cn(
             "app-header-navigation flex h-full shrink-0 items-center gap-1 overflow-hidden transition-[width] duration-200 ease-product",
-            !mobile && libraryActive && "hidden",
             mobile
               ? "w-auto"
               : [
                   isMacDesktop && !fullscreen ? "pl-[88px]" : "pl-3",
                   sidebarCollapsed
                     ? isMacDesktop && !fullscreen ? "w-[14.25rem]" : "w-[9.5rem]"
-                    : "w-[19.5rem]",
+                    : "w-64",
                 ],
           )}
         >
-          <IconButton className="hidden md:flex" label="Back" disabled={!canGoBack || navigationBusy} onClick={onBack}>
-            <ArrowLeft className="size-4" />
-          </IconButton>
-          <IconButton className="hidden md:flex" label="Forward" disabled={!canGoForward || navigationBusy} onClick={onForward}>
-            <ArrowRight className="size-4" />
-          </IconButton>
           <IconButton label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!sidebarCollapsed} aria-controls="session-sidebar" data-sidebar-toggle onClick={onToggleSidebar}>
             {sidebarCollapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
           </IconButton>
@@ -165,16 +127,6 @@ export function DesktopChrome({
           {sidebarCollapsed && !mobile && (
             <IconButton label="New session" onClick={onNewChat}><SquarePen className="size-4" /></IconButton>
           )}
-          {/* Divider tick: lines up on the same x as the session sidebar's right border
-              below, but is only a short segment, not running down. Fades out via opacity
-              when collapsed (rather than unmounting), synced with the left area's width
-              transition. */}
-          <div
-            className={cn(
-              "hidden md:block ml-auto h-5 shrink-0 bg-line transition-[width,opacity] duration-200 ease-product",
-              sidebarCollapsed ? "w-0 opacity-0" : "w-px",
-            )}
-          />
         </div>
         {/* Content-area top bar: just the session name (plus the project it belongs to). */}
         <div className="flex min-w-0 flex-1 items-center gap-2 self-stretch px-3" data-tauri-drag-region>
@@ -184,18 +136,13 @@ export function DesktopChrome({
         </div>
       </header>
       <div className="flex min-h-0 flex-1">
-        <nav aria-label="Main navigation" className="hidden md:flex w-14 shrink-0 flex-col items-center gap-2 bg-frame py-3">
-          <IconButton label="Home" active={!libraryActive} className="size-10" onClick={onHome}><House className="size-5" /></IconButton>
-          <IconButton label="Library" className="size-10" active={libraryActive} onClick={onLibrary}><LibraryBig className="size-5" /></IconButton>
-          <div className="flex-1" />
-          <IconButton label="Settings" className="size-10" onClick={() => openSettings("general")}><Settings2 className="size-5" /></IconButton>
-          <IconButton label={dark ? "Switch to light appearance" : "Switch to dark appearance"} className="size-10" onClick={toggleTheme}>{dark ? <Sun className="size-5" /> : <Moon className="size-5" />}</IconButton>
-          <img src="/brand/reinsman-logo.png" alt="Reinsman" className="mt-1 size-8 rounded-full object-cover" draggable={false} />
-        </nav>
-        {/* Content area = session sidebar + chat main area, embedded as a single rounded
-            panel in the frame (top bar + left icon rail); the top-left inner corner lets
-            the frame color show through, forming a transition between frame and content. */}
-        <div className="app-content relative flex min-h-0 min-w-0 flex-1 overflow-hidden md:rounded-tl-2xl bg-canvas">
+        {/* The frame is the title bar plus the sidebar (both `bg-frame`); the content area to
+            the sidebar's right is the only rounded panel (`rounded-tl-2xl` on the page column)
+            — so the top-left inner corner lets the frame color show through and the sidebar
+            needs no border line of its own. Global navigation (Library above "New session",
+            Settings + appearance in a compact bottom row) lives inside the sidebar; the page
+            column next to it is swapped by the layout container (AppLayout), not scrolled. */}
+        <div className="app-content relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
           {children}
         </div>
       </div>

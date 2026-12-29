@@ -19,7 +19,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/ui/collapsible";
 import { ContextMenu, ContextMenuItem, ContextMenuSeparator } from "@/ui/context-menu";
 import { ScrollArea } from "@/ui/scroll-area";
@@ -30,10 +30,43 @@ import { openSettings } from "@/components/settings/SettingsDialog";
 import { getThemeMode, resolveTheme, setThemeMode, THEME_CHANGE_EVENT, type ThemeMode } from "@/lib/theme";
 import { projectSource, type ProjectEntry, type SessionEntry } from "@/lib/bridge";
 import { SESSIONS_CHANGED_EVENT } from "@/lib/session-events";
+import type { AppPage } from "@/layout/AppLayout";
 
 /**
- * Appearance toggle for the mobile sidebar. Reads the same shared theme module the desktop
- * header uses, so switching here and switching there can never disagree.
+ * One compact icon button of the sidebar's bottom row (Settings / appearance). The other
+ * destinations are rows in the list itself: Library sits right above "New session".
+ */
+function NavButton({
+  label,
+  active,
+  onClick,
+  children,
+}: {
+  label: string;
+  active?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      aria-pressed={active}
+      onClick={onClick}
+      className={cn(
+        "flex size-8 shrink-0 items-center justify-center rounded-control transition-interactive focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
+        active ? "bg-selected text-ink" : "text-muted hover:bg-selected hover:text-ink",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+/**
+ * Appearance toggle. Reads the shared theme module the settings dialog writes, so switching
+ * here and switching there can never disagree.
  */
 function AppearanceButton() {
   const [mode, setMode] = useState<ThemeMode>(() => getThemeMode());
@@ -44,14 +77,12 @@ function AppearanceButton() {
   }, []);
   const dark = resolveTheme(mode) === "dark";
   return (
-    <button
-      type="button"
-      className="flex h-9 w-full items-center gap-2 rounded-control px-2 text-body-sm transition-interactive hover:bg-selected"
+    <NavButton
+      label={dark ? "Switch to light appearance" : "Switch to dark appearance"}
       onClick={() => setThemeMode(dark ? "light" : "dark")}
     >
-      {dark ? <Sun className="size-4 text-muted" /> : <Moon className="size-4 text-muted" />}
-      {dark ? "Light appearance" : "Dark appearance"}
-    </button>
+      {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
+    </NavButton>
   );
 }
 
@@ -59,16 +90,20 @@ function AppearanceButton() {
  * Left sidebar: multi-project + session navigation.
  *
  * Structure (top to bottom):
- * 1. **NewChat**: the only always-visible button — "new session" (acting on the current
- *    context: a project session or a Chat session).
- * 2. **Recent**: recently aggregated sessions across projects (including Chat sessions) —
- *    chat and project sessions share one column, with the owning project noted in small
- *    text inline (Chat sessions have no label).
+ * 1. **Library**: a row right above "New session" that opens the media library page.
+ * 2. **NewChat**: always-visible "new session" (acting on the current context: a project
+ *    session or a Chat session).
  * 3. **Pinned**: manually pinned sessions, aggregated across projects (local
  *    `localStorage` only; not synced / persisted). Pinned sessions are removed from the
- *    Projects and Recent lists so they appear exactly once.
+ *    Projects list so they appear exactly once.
  * 4. **Projects**: associated workspace directories — **each project is a collapsible
  *    group**, expanding to its sessions.
+ * 5. **Bottom row**: Settings / appearance — two compact icon buttons (not a full-width
+ *    navigation bar). There is no Home destination and no separate icon rail; this sidebar is
+ *    the only left column.
+ *
+ * There is no "Recent" aggregation: sessions live under their project (and Pinned), so the
+ * same session is never listed twice.
  *
  * **Interaction**: session rows surface common actions as inline icons (hidden by default,
  * shown on hover / focus); everything else still goes through the context menu:
@@ -90,8 +125,7 @@ function AppearanceButton() {
 const PINNED_STORAGE_KEY = "reinsman.desktop.pinned-sessions";
 /** Collapse state (stored per project id, local only). */
 const COLLAPSED_STORAGE_KEY = "reinsman.desktop.collapsed-projects";
-/** Collapse state of group headers (the "Recent" / "Projects" groups, local only). */
-const COLLAPSED_RECENT_KEY = "reinsman.desktop.collapsed-recent";
+/** Collapse state of the "Projects" group header (local only). */
 const COLLAPSED_PROJECTS_KEY = "reinsman.desktop.collapsed-projects-group";
 /**
  * Project session paging: show at most this many rows first, then load another page per
@@ -168,7 +202,7 @@ type ProjectGroup = {
   sessions: SessionEntry[];
 };
 
-export function SessionSidebar({
+export function Sidebar({
   projects,
   activeProject,
   current,
@@ -186,7 +220,8 @@ export function SessionSidebar({
   chatProjectIds = [],
   projectsLoading = false,
   onCurrentTitleChange,
-  onOpenLibrary,
+  page = "chat",
+  onSelectPage,
   className,
 }: {
   /** Active projects (non-archived), most recently opened first. */
@@ -219,8 +254,11 @@ export function SessionSidebar({
    *  while it is true, so an empty list is never mistaken for "you have no projects yet". */
   projectsLoading?: boolean;
   onCurrentTitleChange: (title: string) => void;
-  /** Open the media library (inventory of everything handed over, independent of any session). */
-  onOpenLibrary: () => void;
+  /** The page the content area is showing; the Library row is highlighted when it is "library". */
+  page?: AppPage;
+  /** Switch the content area to another page (global navigation — the sidebar is the only
+   *  navigation surface, so every destination lives here). */
+  onSelectPage: (page: AppPage) => void;
   className?: string;
 }) {
   const mobile = useMobileLayout();
@@ -244,7 +282,6 @@ export function SessionSidebar({
   // Collapsed project ids (all expanded by default).
   const [collapsedProjects, setCollapsedProjects] = useState<string[]>(() => readStringArray(COLLAPSED_STORAGE_KEY));
   // Collapse state of group headers (expanded by default).
-  const [recentCollapsed, setRecentCollapsed] = useState(() => readBool(COLLAPSED_RECENT_KEY));
   const [projectsCollapsed, setProjectsCollapsed] = useState(() => readBool(COLLAPSED_PROJECTS_KEY));
   // Rename target (project id or session name) and draft value.
   const [editingProject, setEditingProject] = useState<string | null>(null);
@@ -271,7 +308,7 @@ export function SessionSidebar({
     })();
   useEffect(() => onCurrentTitleChange(currentTitle), [currentTitle, onCurrentTitleChange]);
 
-  // Unified list: chat pseudo project + all projects (sessions all go into "Recent"; project groups also need their own lists).
+  // Unified list: chat pseudo project + all projects (session names are unique only within a project).
   // **Pinned projects are included even when they are no longer in the active project list** (archived /
   // deleted / a cloud source that is currently offline): a pinned row must stay resolvable, otherwise the
   // session disappears entirely (it is filtered out of the Projects group and never rendered in Pinned).
@@ -361,13 +398,6 @@ export function SessionSidebar({
     });
   };
 
-  const toggleRecentCollapsed = () => {
-    setRecentCollapsed((prev) => {
-      writeBool(COLLAPSED_RECENT_KEY, !prev);
-      return !prev;
-    });
-  };
-
   const toggleProjectsCollapsed = () => {
     setProjectsCollapsed((prev) => {
       writeBool(COLLAPSED_PROJECTS_KEY, !prev);
@@ -428,23 +458,9 @@ export function SessionSidebar({
         running: false,
       },
     }));
-  // "Recent": aggregated across projects (including Chat sessions), most recently
-  // modified first. Chat and project sessions share one column, with the owning project
-  // name noted inline in small text; Chat sessions (pseudo project) have no label.
   const projectNameById: Record<string, string> = Object.fromEntries(
     projects.map((entry) => [entry.id, entry.name]),
   );
-  const recent = [
-    ...chatProjectIds.flatMap((id) =>
-      (sessionsByProject[id] ?? []).map((entry) => ({ project: id, entry })),
-    ),
-    ...projects.flatMap((project) =>
-      (sessionsByProject[project.id] ?? []).map((entry) => ({ project: project.id, entry })),
-    ),
-  ]
-    .filter(({ project, entry }) => !pinned.includes(`${project}::${entry.name}`))
-    .sort((a, b) => b.entry.modified_ms - a.entry.modified_ms)
-    .slice(0, 30);
 
   // Candidates for "move to project": the Chat pseudo project + all projects (excluding the source project).
   const moveTargets = [
@@ -453,7 +469,7 @@ export function SessionSidebar({
   ];
 
   /** Session row context menu: pin / rename / move to project / delete (with confirmation). */
-  const sessionMenu = (entry: SessionEntry, group: "pinned" | "project" | "recent", project: string) => {
+  const sessionMenu = (entry: SessionEntry, group: "pinned" | "project", project: string) => {
     // Edit state / delete confirmation are located by `project::name` — session names are unique only within a project.
     const key = `${project}::${entry.name}`;
     const isPinned = group === "pinned" || pinned.includes(`${project}::${entry.name}`);
@@ -523,7 +539,7 @@ export function SessionSidebar({
 
   const renderRow = (
     entry: SessionEntry,
-    group: "pinned" | "project" | "recent",
+    group: "pinned" | "project",
     project: string,
     projectName?: string,
   ) => {
@@ -650,40 +666,34 @@ export function SessionSidebar({
       className={cn(
         // `visibility` is transitioned on purpose: it flips discretely, so the panel stays
         // painted until the width collapse finishes, and turns visible immediately on expand.
-        "session-sidebar flex h-full shrink-0 flex-col overflow-hidden transition-[width,opacity,visibility] duration-slow ease-product",
-        collapsed ? "pointer-events-none invisible w-0 opacity-0" : "w-64 border-r border-line opacity-100",
+        // The sidebar sits on the frame background and carries no border line: its edge against
+        // the chat surface is the main column's own `rounded-tl-2xl` corner plus the frame/canvas
+        // color step, so there is exactly one visual seam on the left of the window.
+        "session-sidebar flex h-full shrink-0 flex-col overflow-hidden bg-frame transition-[width,opacity,visibility] duration-slow ease-product",
+        collapsed ? "pointer-events-none invisible w-0 opacity-0" : "w-64 opacity-100",
         className,
       )}
     >
-      <div className="flex h-12 shrink-0 items-center justify-between px-4 text-body-sm font-semibold">
-        Reinsman
-        <button ref={closeRef} type="button" aria-label="Close sidebar" className="flex size-11 items-center justify-center rounded-control text-muted transition-interactive hover:bg-selected md:hidden" onClick={onClose}>
+      {/* No brand row on desktop: the sidebar is a plain column of destinations. Mobile keeps
+          a close button (the sidebar is an overlay there and needs its own dismiss control). */}
+      <div className="flex h-11 shrink-0 items-center justify-end px-2 md:hidden">
+        <button ref={closeRef} type="button" aria-label="Close sidebar" className="flex size-11 items-center justify-center rounded-control text-muted transition-interactive hover:bg-selected" onClick={onClose}>
           <X className="size-5" />
         </button>
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col">
-      <ScrollArea type="scroll" className="min-h-0 flex-1" viewportClassName="px-2 pb-3">
-        <button
-          type="button"
-          className="mb-4 flex h-9 w-full items-center gap-2 rounded-control px-2 text-body-sm hover:bg-selected"
-          onClick={() => {
-            // New Chat = Codex-style empty session: create a lazy empty session in the current context (project or Chat).
-            if (activeProject) onNew(activeProject);
-            else if (chatProjectIds.length) onNew(chatProjectIds[0]);
-            else onAddProject();
-          }}
-        >
-          <MessageSquarePlus className="size-4 text-muted" />New session
-        </button>
-        {/* Mobile only: the desktop entries live on the icon rail. On a phone the header
-            carries a single button (the sidebar toggle), so the rail's remaining actions —
-            Library / Settings / appearance — are reached from here instead. */}
-        <div className="mb-4 flex flex-col gap-0.5 md:hidden">
+      <ScrollArea type="scroll" className="min-h-0 flex-1" viewportClassName="px-2 pt-2 pb-3">
+        {/* Library sits above "New session" (it used to be a footer icon). */}
+        <div className="mb-4 flex flex-col gap-0.5">
           <button
             type="button"
-            className="flex h-9 w-full items-center gap-2 rounded-control px-2 text-body-sm transition-interactive hover:bg-selected"
+            aria-pressed={page === "library"}
+            className={cn(
+              "flex h-9 w-full items-center gap-2 rounded-control px-2 text-body-sm transition-interactive hover:bg-selected",
+              page === "library" && "bg-selected",
+            )}
             onClick={() => {
-              onOpenLibrary();
+              onSelectPage("library");
               onClose?.();
             }}
           >
@@ -691,15 +701,16 @@ export function SessionSidebar({
           </button>
           <button
             type="button"
-            className="flex h-9 w-full items-center gap-2 rounded-control px-2 text-body-sm transition-interactive hover:bg-selected"
+            className="flex h-9 w-full items-center gap-2 rounded-control px-2 text-body-sm hover:bg-selected"
             onClick={() => {
-              openSettings("general");
-              onClose?.();
+              // New Chat = Codex-style empty session: create a lazy empty session in the current context (project or Chat).
+              if (activeProject) onNew(activeProject);
+              else if (chatProjectIds.length) onNew(chatProjectIds[0]);
+              else onAddProject();
             }}
           >
-            <Settings2 className="size-4 text-muted" />Settings
+            <MessageSquarePlus className="size-4 text-muted" />New session
           </button>
-          <AppearanceButton />
         </div>
         {/* Pinned: manually pinned sessions, aggregated across projects (ChatGPT-Work-style
             "Pinned" block above Projects). Order follows pin insertion order. */}
@@ -720,7 +731,7 @@ export function SessionSidebar({
             </div>
           </section>
         )}
-        {/* Projects: associated directories (placed before "Recent"). **Group header collapsible**, and each project is collapsible too. */}
+        {/* Projects: associated directories. **Group header collapsible**, and each project is collapsible too. */}
         <section className="mb-3">
           <Collapsible open={!projectsCollapsed} onOpenChange={toggleProjectsCollapsed}>
             <ContextMenu
@@ -926,33 +937,6 @@ export function SessionSidebar({
           </Collapsible>
         </section>
 
-        {/* Recent: aggregated across projects (including Chat sessions), placed after "Projects". **Group header collapsible**.
-            Chat and project sessions share a column, with the owning project noted inline in small text (Chat sessions have no label). */}
-        {recent.length > 0 && (
-          <section className="mb-3">
-            <Collapsible open={!recentCollapsed} onOpenChange={toggleRecentCollapsed}>
-              <CollapsibleTrigger className="group flex h-8 w-full items-center gap-1 px-2 text-left">
-                <span className="min-w-0 truncate text-[0.875rem] font-medium text-muted transition-interactive group-hover:text-ink">
-                  Recent
-                </span>
-                <ChevronDown
-                  className={cn(
-                    "size-3.5 shrink-0 text-muted transition-transform duration-base ease-product",
-                    recentCollapsed && "-rotate-90",
-                  )}
-                />
-              </CollapsibleTrigger>
-              <CollapsibleContent className="overflow-hidden data-[state=closed]:animate-disclosure-close data-[state=open]:animate-disclosure-open">
-                <div role="listbox" aria-label="Recent sessions" className="flex flex-col gap-0.5">
-                  {recent.map(({ project, entry }) =>
-                    renderRow(entry, "recent", project, chatProjectIds.includes(project) ? undefined : projectNameById[project]),
-                  )}
-                </div>
-              </CollapsibleContent>
-            </Collapsible>
-          </section>
-        )}
-
       </ScrollArea>
       {/* First-load mask: the project list is still on its way (local read + a background
           cloud source). Covering the list keeps the placeholder honest -- before this the
@@ -967,6 +951,20 @@ export function SessionSidebar({
           <span className="text-caption text-muted">Loading projects…</span>
         </div>
       )}
+      </div>
+      {/* Bottom row: Settings and the appearance toggle — two compact icon buttons, not a
+          full-width navigation bar. (Home is gone; Library is a row above "New session".) */}
+      <div className="flex shrink-0 items-center gap-1 px-2 pb-2 pt-1">
+        <NavButton
+          label="Settings"
+          onClick={() => {
+            openSettings("general");
+            onClose?.();
+          }}
+        >
+          <Settings2 className="size-4" />
+        </NavButton>
+        <AppearanceButton />
       </div>
     </aside>
   );
