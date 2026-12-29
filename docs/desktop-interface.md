@@ -769,7 +769,9 @@ from the `runtimes` table), with on-disk data untouched, lazily loaded again nex
 
 1. `cargo run` (default) behaves exactly as today (the TUI is unaffected).
 2. `cargo desktop` (= `cargo run --features desktop -- --desktop`) opens a Tauri window, and can send
-   messages and see streaming replies and tool execution cards.
+   messages and see streaming replies and tool execution cards. It is the **only** command needed:
+   `crates/shirley/build.rs` runs `npm run build` for the `desktop` feature (watching the web sources
+   via `cargo:rerun-if-changed`), because `web/dist` is gitignored and Tauri embeds it at compile time.
 3. The frontend shows no shiwen-specific concepts (A2UI / entity / citation / space / share); the
    approval-path code is kept but the approval state is not rendered in phase one. `@` references
    are a general interaction after **rebinding to workspace files**, not a shiwen concept.
