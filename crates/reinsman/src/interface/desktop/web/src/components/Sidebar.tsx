@@ -1,5 +1,6 @@
 import {
   Archive,
+  Brain,
   ChevronDown,
   Folder,
   FolderInput,
@@ -247,6 +248,8 @@ export function Sidebar({
   onMove,
   collapsed = false,
   projectsLoading = false,
+  memoryActive = false,
+  onOpenMemory,
   onCurrentTitleChange,
   onSetCollapsed,
   className,
@@ -276,6 +279,10 @@ export function Sidebar({
   /** True until the first `listProjects` round-trip has answered. The list area is masked
    *  while it is true, so an empty list is never mistaken for "you have no projects yet". */
   projectsLoading?: boolean;
+  /** The memory page is the current content-area page (highlights the bottom entry). */
+  memoryActive?: boolean;
+  /** Switch the content area to the memory page. */
+  onOpenMemory: () => void;
   onCurrentTitleChange: (title: string) => void;
   /** Collapse / expand the sidebar — the toggle lives on the sidebar's own drag strip. */
   onSetCollapsed: (collapsed: boolean) => void;
@@ -957,6 +964,13 @@ export function Sidebar({
       {/* Bottom row: Settings — one compact icon button, not a full-width navigation
           bar. The app is dark-only, so there is no appearance toggle. */}
       <div className="flex shrink-0 items-center gap-1 px-2 pb-2 pt-1">
+        <NavButton
+          label="记忆"
+          active={memoryActive}
+          onClick={onOpenMemory}
+        >
+          <Brain className="size-4" />
+        </NavButton>
         <NavButton
           label="Settings"
           onClick={() => openSettings("general")}

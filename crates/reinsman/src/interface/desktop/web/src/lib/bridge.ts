@@ -61,6 +61,35 @@ export type SkillEntry = {
   description: string;
 };
 
+/** One saved memory entry (aligned with Rust's `MemoryEntryWire`, read-only P0). */
+export type MemoryEntry = {
+  /** Stable entry id (also the markdown file's stem). */
+  id: string;
+  /** Which curator section the entry lives in. */
+  entry_type: "preference" | "fact" | "event" | "procedure";
+  /** Personal memory or scoped to a project. */
+  domain: "personal" | "project";
+  subject: string;
+  /** ISO timestamp when the entry was written. */
+  created_at: string;
+  /** ISO timestamp when the fact became true (optional). */
+  valid_from: string | null;
+  /** Id of the entry this one replaces (version chain). */
+  supersedes: string | null;
+  status: "active" | "superseded" | "unconfirmed";
+  confidence: "high" | "medium" | "low";
+  /** When the entry applies (e.g. a project or topic). */
+  scope: string | null;
+  utility: number | null;
+  usage_count: number | null;
+  /** Provenance strings (session ids, file paths, URLs). */
+  source: string[];
+  /** Markdown body. */
+  body: string;
+  /** Path relative to the memory root that holds the entry. */
+  path: string;
+};
+
 /** A project = an associated workspace directory (aligned with Rust's `ProjectEntryWire`). */
 export type ProjectEntry = {
   /** Project id (canonical path string) — used for rename / archive / restore. */
@@ -245,6 +274,10 @@ export type AgentBridge = {
   searchFiles: (project: string, query: string) => Promise<FileEntry[]>;
   /** List the skills visible to a project's current session (for `/` candidates). */
   listSkills: (project: string) => Promise<SkillEntry[]>;
+  /** Read every saved memory entry (global + workspace roots, merged; read-only). */
+  listMemory: (project: string) => Promise<MemoryEntry[]>;
+  /** Read the always-on `core.md` layer, or null when no core file exists. */
+  memoryCore: (project: string) => Promise<string | null>;
   /** Activate a skill in a given session of a project (the `/<skill-name>` entry, same semantics as the TUI). */
   activateSkill: (project: string, session: string, name: string) => Promise<void>;
   /** List all sessions of a project (most recently modified first). */
@@ -425,6 +458,12 @@ async function createTauriBridge(): Promise<AgentBridge> {
     },
     async listSkills(project) {
       return invoke<SkillEntry[]>("agent_list_skills", { project });
+    },
+    async listMemory(project) {
+      return invoke<MemoryEntry[]>("agent_memory_list", { project });
+    },
+    async memoryCore(project) {
+      return invoke<string | null>("agent_memory_core", { project });
     },
     async activateSkill(project, session, name) {
       await invoke("agent_activate_skill", { project, session, name });
@@ -651,6 +690,49 @@ function createMockBridge(): AgentBridge {
     },
     async activateSkill() {
       // mock: activation has no side effect (the backend writes SkillRuntime).
+    },
+    async listMemory() {
+      // mock: a couple of entries so the memory page is debuggable in a plain browser.
+      return [
+        {
+          id: "mem-0001",
+          entry_type: "preference",
+          domain: "personal",
+          subject: "Deliver human-readable reports as HTML",
+          created_at: "2026-12-30T10:00:00Z",
+          valid_from: null,
+          supersedes: null,
+          status: "active",
+          confidence: "high",
+          scope: null,
+          utility: null,
+          usage_count: 12,
+          source: ["session:mock"],
+          body: "All human-readable text deliverables should be delivered as HTML, not Markdown.",
+          path: "preferences/mem-0001.md",
+        },
+        {
+          id: "mem-0002",
+          entry_type: "fact",
+          domain: "project",
+          subject: "Reinsman desktop is dark-only",
+          created_at: "2026-12-28T09:00:00Z",
+          valid_from: null,
+          supersedes: "mem-0001",
+          status: "superseded",
+          confidence: "medium",
+          scope: "reinsman",
+          utility: null,
+          usage_count: 1,
+          source: ["file:Agent.md"],
+          body: "The desktop interface ships a single dark theme.",
+          path: "facts/mem-0002.md",
+        },
+      ] satisfies MemoryEntry[];
+    },
+    async memoryCore() {
+      // mock: no core layer in a plain browser.
+      return null;
     },
     async listSessions(project) {
       return mockSessions(project).map(cloneRow);

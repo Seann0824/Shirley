@@ -25,8 +25,8 @@ use tokio::sync::Mutex;
 
 use super::wire::{AgentEventWire, SessionSnapshotWire, StateSnapshotWire, TaskViewWire};
 use crate::interface::runtime::{
-    FileEntryWire, HistoryMessageWire, ModelEntryWire, ProjectEntryWire, ProjectRuntimeManager,
-    SessionEntryWire, SkillEntryWire, SubagentSummaryWire, route_key,
+    FileEntryWire, HistoryMessageWire, MemoryEntryWire, ModelEntryWire, ProjectEntryWire,
+    ProjectRuntimeManager, SessionEntryWire, SkillEntryWire, SubagentSummaryWire, route_key,
 };
 use crate::project::ProjectRegistry;
 use reinsman_sdk::AgentEvent;
@@ -234,8 +234,8 @@ async fn agent_subscribe(
     // or duplicated across the snapshot / channel boundary.
     let (mut rx, snapshot) = state.manager.subscribe(&project, &session).await?;
 
-    let pumps = state.pumps.clone();
-    let manager = state.manager.clone();
+    let pumps = Arc::clone(&state.pumps);
+    let manager = Arc::clone(&state.manager);
     let pump_project = project.clone();
     let pump_session = session.clone();
     let pump_key = key.clone();
@@ -270,7 +270,7 @@ async fn agent_subscribe(
                                   guard
                                       .sessions
                                       .session(&pump_session)
-                                      .and_then(|session| session.todo_view())
+                                      .and_then(crate::interface::session::Session::todo_view)
                               }
                               Err(_) => None,
                           };
@@ -290,7 +290,7 @@ async fn agent_subscribe(
                       };
                       let _ = app.emit(EVENT_NAME, wire);
                   }
-                  Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                  Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                   Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
               }
@@ -482,6 +482,22 @@ async fn agent_list_skills(
 }
 
 #[tauri::command]
+async fn agent_memory_list(
+    state: State<'_, DesktopState>,
+    project: String,
+) -> Result<Vec<MemoryEntryWire>, String> {
+    state.manager.list_memory(&project).await
+}
+
+#[tauri::command]
+async fn agent_memory_core(
+    state: State<'_, DesktopState>,
+    project: String,
+) -> Result<Option<String>, String> {
+    state.manager.memory_core(&project).await
+}
+
+#[tauri::command]
 async fn agent_activate_skill(
     state: State<'_, DesktopState>,
     project: String,
@@ -626,7 +642,7 @@ pub fn run(factory: crate::bootstrap::AgentFactory) -> std::io::Result<()> {
     // latest session's full log, tool registration) is what used to sit in front of the window:
     // the app showed nothing until all of it finished. The runtime is now built on the first
     // command that needs it (`ensure_runtime`), so the window appears first.
-    let manager_for_init = manager.clone();
+    let manager_for_init = Arc::clone(&manager);
     tauri::async_runtime::block_on(
         async move { manager_for_init.register_default(working_dir).await },
     )
@@ -676,6 +692,8 @@ pub fn run(factory: crate::bootstrap::AgentFactory) -> std::io::Result<()> {
             agent_ingest_paths,
             agent_ingest_bytes,
             agent_list_skills,
+            agent_memory_list,
+            agent_memory_core,
             agent_activate_skill,
             agent_list_sessions,
             agent_current_session,

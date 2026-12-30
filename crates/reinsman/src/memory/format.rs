@@ -40,7 +40,7 @@ pub enum EntryType {
 }
 
 impl EntryType {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             EntryType::Preference => "preference",
             EntryType::Fact => "fact",
@@ -73,7 +73,7 @@ pub enum EntryStatus {
 }
 
 impl EntryStatus {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             EntryStatus::Active => "active",
             EntryStatus::Superseded => "superseded",
@@ -101,7 +101,7 @@ pub enum Confidence {
 }
 
 impl Confidence {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Confidence::High => "high",
             Confidence::Medium => "medium",
@@ -138,7 +138,7 @@ pub enum Domain {
 }
 
 impl Domain {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Domain::Personal => "personal",
             Domain::Project => "project",

@@ -10,6 +10,7 @@ import { Sidebar } from "@/components/Sidebar";
 import { notifySessionsChanged, PROJECTS_CHANGED_EVENT } from "@/lib/session-events";
 import { EditProjectDialog } from "@/components/ai/EditProjectDialog";
 import { ChatPage } from "@/pages/chat/ChatPage";
+import { MemoryPage } from "@/pages/memory/MemoryPage";
 import { BrandReveal } from "@/components/ai/BrandReveal";
 import { FileMentionPopover } from "@/lib/file-mentions/FileMentionPopover";
 import {
@@ -52,6 +53,16 @@ function indexOfMessage(messages: AiTranscriptMessage[], id: string | undefined)
   const index = messages.findIndex((message) => String(message.id) === String(id));
   return index < 0 ? messages.length : index;
 }
+
+/**
+ * The content-area page. There is no router: `App.tsx` owns the one switch, and the
+ * sidebar is the permanent navigation column. Choosing a session (or New session) always
+ * lands back on the chat page.
+ */
+type AppPage = "chat" | "memory";
+
+/** The pseudo-project id the runtime uses for sessions that are not bound to a workspace. */
+const CHAT_PROJECT_ID = "__chat__";
 
 /** Sidebar collapse preference (local UI state only; not synced / persisted). */
 const SIDEBAR_STORAGE_KEY = "reinsman.desktop.sidebar-collapsed";
@@ -100,6 +111,7 @@ export function App() {
   const [projects, setProjects] = useState<ProjectEntry[]>([]);
   // Project being edited in the "Edit project" dialog (rename + source folders); null = closed.
   const [editingProjectEntry, setEditingProjectEntry] = useState<ProjectEntry | null>(null);
+  const [page, setPage] = useState<AppPage>("chat");
   const [activeProject, setActiveProject] = useState<string | null>(null);
   const [sessionName, setSessionName] = useState<string | null>(null);
   // False until the first `listProjects` round-trip has answered: the sidebar shows a loading
@@ -1311,8 +1323,10 @@ export function App() {
 
   // One string for both title surfaces: the OS window title and the chat column's name bar.
   const sessionTitle =
-    (activeProject && sessionName && sessionTitles[viewKey(activeProject, sessionName)]) ||
-    (sessionName ? "New session" : "Reinsman");
+    page === "memory"
+      ? "记忆"
+      : (activeProject && sessionName && sessionTitles[viewKey(activeProject, sessionName)]) ||
+        (sessionName ? "New session" : "Reinsman");
 
   return (
     <>
@@ -1321,6 +1335,7 @@ export function App() {
         sidebarCollapsed={sidebarCollapsed}
         onToggleSidebar={toggleSidebar}
         onNewChat={() => {
+          setPage("chat");
           if (activeProject) {
             void newSession(activeProject);
           } else {
@@ -1340,14 +1355,29 @@ export function App() {
             onEditProject={(entry) => setEditingProjectEntry(entry)}
             onRenameProject={(id, name) => void renameProject(id, name)}
             onArchiveProject={(id) => void archiveProject(id)}
-            onSelect={(project, name) => void switchSession(project, name)}
-            onNew={(project) => void newSession(project)}
+            onSelect={(project, name) => {
+              setPage("chat");
+              void switchSession(project, name);
+            }}
+            onNew={(project) => {
+              setPage("chat");
+              void newSession(project);
+            }}
+            memoryActive={page === "memory"}
+            onOpenMemory={() => setPage("memory")}
             onRename={(project, name, title) => void renameSession(project, name, title)}
             onDelete={(project, name) => void deleteSession(project, name)}
             onMove={(project, name, targetProject) => void moveSession(project, name, targetProject)}
           />
         }
       >
+        {page === "memory" ? (
+          <MemoryPage
+            key={activeProject ?? CHAT_PROJECT_ID}
+            project={activeProject ?? CHAT_PROJECT_ID}
+            sidebarCollapsed={sidebarCollapsed}
+          />
+        ) : (
         <ChatPage
           activeProject={activeProject}
           sessionName={sessionName}
@@ -1375,6 +1405,7 @@ export function App() {
           transcriptViewportRef={transcriptViewportRef}
           minimapFits={minimapFits}
         />
+        )}
       </AppLayout>
       {editingProjectEntry && (
         <EditProjectDialog

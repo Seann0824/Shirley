@@ -946,6 +946,45 @@ impl ProjectRuntimeManager {
             .collect())
     }
 
+    /// All memory entries visible to a project (global root + workspace root, merged by id).
+    ///
+    /// Read-only browse surface for the desktop memory page: the whole set is returned in one
+    /// go (the full corpus is ~1000 small Markdown files, a single blocking walk), so the
+    /// frontend can filter / search locally without a server-side query command. Runs on the
+    /// blocking pool -- it does filesystem IO and must not stall the async runtime.
+    pub async fn list_memory(&self, project: &str) -> Result<Vec<MemoryEntryWire>, String> {
+        let runtime = self.ensure_runtime(project).await?;
+        let store = {
+            let guard = runtime.lock().await;
+            guard.factory.memory_store()
+        };
+        tokio::task::spawn_blocking(move || {
+            let roots = store.roots().to_vec();
+            let entries = store.list_entries()?;
+            Ok::<_, crate::memory::format::MemoryError>(
+                entries
+                    .into_iter()
+                    .map(|(path, entry)| MemoryEntryWire::from_entry(&roots, &path, &entry))
+                    .collect(),
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
+    }
+
+    /// The always-on `core.md` layer (what the model sees every round), merged across roots.
+    pub async fn memory_core(&self, project: &str) -> Result<Option<String>, String> {
+        let runtime = self.ensure_runtime(project).await?;
+        let store = {
+            let guard = runtime.lock().await;
+            guard.factory.memory_store()
+        };
+        tokio::task::spawn_blocking(move || store.read_core())
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     pub async fn activate_skill(
         &self,
         project: &str,
@@ -1259,6 +1298,59 @@ pub struct FileEntryWire {
 pub struct SkillEntryWire {
     pub name: String,
     pub description: String,
+}
+
+/// One memory entry for the desktop browser (aligned with `crate::memory::format::Entry`).
+///
+/// `path` is the file's path **relative to the memory root that holds it** (roots differ between
+/// global and workspace memory; the UI only shows it as provenance, never opens it).
+#[derive(Debug, Clone, Serialize)]
+pub struct MemoryEntryWire {
+    pub id: String,
+    pub entry_type: &'static str,
+    pub domain: &'static str,
+    pub subject: String,
+    pub created_at: String,
+    pub valid_from: Option<String>,
+    pub supersedes: Option<String>,
+    pub status: &'static str,
+    pub confidence: &'static str,
+    pub scope: Option<String>,
+    pub utility: Option<f64>,
+    pub usage_count: Option<u64>,
+    pub source: Vec<String>,
+    pub body: String,
+    pub path: String,
+}
+
+impl MemoryEntryWire {
+    fn from_entry(
+        roots: &[PathBuf],
+        path: &std::path::Path,
+        entry: &crate::memory::format::Entry,
+    ) -> Self {
+        let relative = roots
+            .iter()
+            .find_map(|root| path.strip_prefix(root).ok())
+            .unwrap_or(path);
+        Self {
+            id: entry.id.clone(),
+            entry_type: entry.entry_type.as_str(),
+            domain: entry.domain.as_str(),
+            subject: entry.subject.clone(),
+            created_at: entry.created_at.clone(),
+            valid_from: entry.valid_from.clone(),
+            supersedes: entry.supersedes.clone(),
+            status: entry.status.as_str(),
+            confidence: entry.confidence.as_str(),
+            scope: entry.scope.clone(),
+            utility: entry.utility,
+            usage_count: entry.usage_count,
+            source: entry.source.clone(),
+            body: entry.body.clone(),
+            path: relative.to_string_lossy().replace('\\', "/"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]

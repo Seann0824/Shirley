@@ -1,0 +1,524 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reinsman 桌面端 · 记忆管理与浏览 设计方案</title>
+<style>
+:root{
+  --canvas:#131312; --surface:#191918; --inset:#20201e; --frame:#1c1c1e; --overlay:#222220;
+  --ink:#f1f1ed; --muted:#aaa9a2; --accent:#cbd65c; --danger:#e07365;
+  --line:rgb(241 241 237/10%); --line-strong:rgb(241 241 237/18%);
+  --selected:rgb(241 241 237/9%); --quiet:rgb(241 241 237/5%);
+  --r:12px; --rs:8px;
+  --serif:"Songti SC","STSong","Noto Serif CJK SC",serif;
+  --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif;
+  --mono:"SFMono-Regular","Roboto Mono","Noto Sans Mono CJK SC",monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:var(--canvas);color:var(--ink);font-family:var(--sans);font-size:15px;line-height:1.7;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1080px;margin:0 auto;padding:48px 32px 96px}
+h1{font-family:var(--serif);font-size:34px;font-weight:600;letter-spacing:.01em;margin:0 0 8px}
+h2{font-family:var(--serif);font-size:23px;font-weight:600;margin:56px 0 14px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+h3{font-size:16px;font-weight:600;margin:28px 0 10px}
+p{margin:10px 0;color:var(--ink)}
+.sub{color:var(--muted);font-size:13px}
+code,.mono{font-family:var(--mono);font-size:12.5px}
+code{background:var(--quiet);padding:1px 5px;border-radius:4px;color:var(--ink)}
+table{width:100%;border-collapse:collapse;margin:14px 0;font-size:13.5px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:500;font-size:12px;letter-spacing:.04em;text-transform:uppercase}
+ul{margin:8px 0;padding-left:20px}
+li{margin:4px 0}
+.tag{display:inline-block;font-family:var(--mono);font-size:11px;padding:1px 7px;border-radius:999px;background:var(--quiet);color:var(--muted);vertical-align:middle}
+.tag.ok{background:rgb(203 214 92/14%);color:var(--accent)}
+.tag.warn{background:rgb(224 115 101/14%);color:var(--danger)}
+.card{background:var(--surface);border-radius:var(--r);padding:20px 22px;margin:14px 0}
+.card.inset{background:var(--inset)}
+.card h3{margin-top:0}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+@media(max-width:860px){.grid2,.grid3{grid-template-columns:1fr}}
+.k{color:var(--muted);font-size:12px}
+.big{font-size:26px;font-family:var(--serif);font-weight:600}
+a{color:var(--accent)}
+hr{border:0;border-top:1px solid var(--line);margin:28px 0}
+.toc{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 0}
+.toc a{font-size:12.5px;color:var(--muted);text-decoration:none;background:var(--quiet);padding:4px 10px;border-radius:999px}
+.toc a:hover{color:var(--ink);background:var(--selected)}
+.callout{background:rgb(203 214 92/8%);border-radius:var(--r);padding:14px 18px;margin:14px 0;color:var(--ink)}
+.callout strong{color:var(--accent)}
+
+/* ============ mockup ============ */
+.mock{background:var(--canvas);border-radius:16px;overflow:hidden;margin-top:16px;box-shadow:0 0 0 1px var(--line),0 24px 60px rgb(0 0 0/45%)}
+.mock-bar{display:flex;align-items:center;gap:8px;height:38px;padding:0 14px;background:var(--frame);color:var(--muted);font-size:11.5px}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--quiet)}
+.mock-body{display:flex;height:600px}
+.mside{width:206px;background:var(--sidebar,#20201e);display:flex;flex-direction:column;padding:12px 10px;flex-shrink:0}
+.mnav{display:flex;align-items:center;gap:9px;padding:7px 10px;border-radius:var(--rs);color:var(--muted);font-size:12.5px;cursor:pointer;transition:background .12s}
+.mnav:hover{background:var(--selected);color:var(--ink)}
+.mnav.on{background:var(--selected);color:var(--ink)}
+.mnav svg{width:15px;height:15px;flex-shrink:0;opacity:.85}
+.mnav .lbl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mnav .cnt{font-family:var(--mono);font-size:10.5px;color:var(--muted)}
+.mspacer{flex:1}
+.mmain{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--canvas)}
+.mhead{padding:16px 22px 12px;display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.mhead h4{margin:0;font-family:var(--serif);font-size:19px;font-weight:600}
+.mhead .cnt{font-family:var(--mono);font-size:11px;color:var(--muted)}
+.msearch{margin-left:auto;display:flex;align-items:center;gap:7px;background:var(--inset);border-radius:var(--rs);padding:6px 11px;min-width:230px}
+.msearch input{background:transparent;border:0;outline:0;color:var(--ink);font-family:var(--sans);font-size:12.5px;width:100%}
+.msearch input::placeholder{color:var(--muted)}
+.mfilter{display:flex;align-items:center;gap:6px;padding:0 22px 12px;flex-wrap:wrap}
+.chip{font-size:11.5px;padding:3px 11px;border-radius:999px;background:var(--quiet);color:var(--muted);cursor:pointer;user-select:none;transition:all .12s;white-space:nowrap}
+.chip:hover{background:var(--selected);color:var(--ink)}
+.chip.on{background:var(--ink);color:var(--canvas);font-weight:500}
+.chip .n{font-family:var(--mono);font-size:10px;opacity:.65;margin-left:3px}
+.mtoggle{display:flex;align-items:center;gap:6px;margin-left:auto;font-size:11.5px;color:var(--muted);cursor:pointer;user-select:none}
+.mtoggle .box{width:14px;height:14px;border-radius:4px;background:var(--quiet);display:grid;place-items:center;font-size:10px;color:var(--accent)}
+.mtoggle.on .box{background:rgb(203 214 92/14%)}
+.mpane{flex:1;min-height:0;display:flex;gap:0;overflow:hidden}
+.mlist{width:330px;flex-shrink:0;overflow-y:auto;padding:2px 10px 16px}
+.mrow{padding:9px 12px;border-radius:var(--rs);cursor:pointer;transition:background .1s}
+.mrow:hover{background:var(--quiet)}
+.mrow.on{background:var(--selected)}
+.mrow .top{display:flex;align-items:center;gap:7px;font-size:10.5px;color:var(--muted)}
+.mrow .type{font-family:var(--mono);font-size:10px;letter-spacing:.02em}
+.mrow .date{margin-left:auto;font-family:var(--mono);font-size:10px}
+.mrow .sum{font-size:12.8px;color:var(--ink);margin-top:3px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.5}
+.mrow.dim .sum,.mrow.dim .top{opacity:.45}
+.t-pref{color:#cbd65c}.t-fact{color:#8fb8d8}.t-event{color:#c9a6e0}.t-proc{color:#e0b48c}
+.mdetail{flex:1;min-width:0;overflow-y:auto;padding:8px 26px 30px 18px}
+.mdetail .dtype{font-family:var(--mono);font-size:11px;letter-spacing:.03em}
+.mdetail h5{font-family:var(--serif);font-size:17px;font-weight:600;margin:6px 0 4px;line-height:1.45}
+.mmeta{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:11.5px;color:var(--muted);margin:10px 0 16px}
+.mmeta b{color:var(--ink);font-weight:500}
+.mmeta .mk{font-family:var(--mono);font-size:10.5px}
+.mbody{font-size:13.5px;line-height:1.75;color:var(--ink)}
+.mbody p{margin:7px 0}
+.mbody li{margin:3px 0;font-size:13px;color:var(--ink)}
+.mbody ul{padding-left:18px;margin:6px 0}
+.msect{margin-top:18px;padding-top:14px;border-top:1px solid var(--line)}
+.msect .lbl{font-size:10.5px;font-family:var(--mono);color:var(--muted);letter-spacing:.05em;margin-bottom:6px}
+.msrc{font-family:var(--mono);font-size:11.5px;color:var(--muted);line-height:1.8}
+.mchain{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);flex-wrap:wrap}
+.mchain .node{background:var(--quiet);border-radius:6px;padding:3px 8px;font-family:var(--mono);font-size:11px;color:var(--ink);cursor:pointer}
+.mchain .node:hover{background:var(--selected)}
+.mchain .cur{background:rgb(203 214 92/14%);color:var(--accent);cursor:default}
+.mempty{color:var(--muted);font-size:12.5px;padding:40px 0;text-align:center}
+.mopt{background:linear-gradient(180deg,var(--surface),var(--canvas));border-radius:12px;padding:14px;margin-top:12px;box-shadow:0 0 0 1px var(--line)}
+.mopt svg{width:100%;height:auto;display:block}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>桌面端记忆管理与浏览 · 设计方案</h1>
+<div class="sub">Reinsman · 2026-12-30 · 状态：<span class="tag warn">待确认交互方式</span> ｜ 只出方案，尚未改代码</div>
+
+<div class="toc">
+  <a href="#tldr">结论摘要</a>
+  <a href="#evidence">现状与证据</a>
+  <a href="#options">交互方式（3 选 1）</a>
+  <a href="#design">界面设计</a>
+  <a href="#mockup">可点击 mockup</a>
+  <a href="#backend">后端接口</a>
+  <a href="#phases">分期</a>
+  <a href="#decisions">待确认决策点</a>
+</div>
+
+<h2 id="tldr">结论摘要</h2>
+<div class="callout">
+<strong>推荐方案 A：侧边栏底部新增「记忆」入口，打开全宽的记忆页（左列表 + 右详情）。</strong><br>
+P0 只读：浏览、按类型/状态筛选、搜索、看正文与溯源；P1 再加「删除 / 重建索引 / 固化 core」等写操作。
+</div>
+<ul>
+  <li>为什么需要一整页：「记忆」是 944 条、按内容长短不一的条目库，需要「列表 × 详情」双栏和足够宽度；设置对话框的内容列只有 <code>max-w-2xl</code>，塞不下。</li>
+  <li>为什么默认只读：记忆当前**只有后台 curator 一个写入者**（<code>docs/memory.md</code> 决策 3「记忆不经过 tool 写」），用户编辑写回 md 会与 curator 会话结束时的并发写入抢同一个根（虽有 <code>.write.lock</code>，但语义上谁赢是新的规则要定）。浏览/删除有明确用户意图、可加锁串行，风险低；「自由编辑」建议留到 P2 再议。</li>
+  <li>数据量不是问题：实测读完全部 944 个 md 只要 ~138ms，列表可以一次性全量拉取、前端过滤，不需要分页或后端索引服务。</li>
+</ul>
+
+<h2 id="evidence">现状与证据</h2>
+<p class="sub">一手证据：<code>~/.reinsman/memory/</code> 实盘数据 + 仓库源码（<code>crates/reinsman/src/memory/</code>、<code>crates/reinsman/src/interface/desktop/</code>）。</p>
+
+<h3>已经存了什么（实盘）</h3>
+<div class="grid3">
+  <div class="card inset"><div class="k">条目总数</div><div class="big">944</div><div class="sub">active 815 / superseded 129</div></div>
+  <div class="card inset"><div class="k">四类分布</div><div class="big" style="font-size:17px;line-height:1.9">事实 415 · 事件 297<br>偏好 135 · 流程 97</div></div>
+  <div class="card inset"><div class="k">规模</div><div class="big" style="font-size:17px;line-height:1.9">index.md 240KB（948 行）<br>core.md 4.2KB · 正文均 614 字符</div></div>
+</div>
+<p>每条记忆是一个带 frontmatter 的 Markdown 文件，落在 <code>episodic/ · preferences/ · procedures/ · facts/</code> 四个目录；元数据字段实测包括：<code>id / type / domain / subject / created_at / valid_from / supersedes / status / confidence / scope / utility / usage_count / source</code>。</p>
+<p>存储位置分两个根（<code>MemoryStore.roots()</code>）：全局 <code>~/.reinsman/memory/</code>（个人）与 <code>~/.reinsman/workspaces/&lt;workspace-id&gt;/memory/</code>（项目级）。当前 944 条全部 <code>domain: personal</code>，项目根为空。</p>
+
+<h3>现在模型每轮看到的是什么</h3>
+<ul>
+  <li><code>core.md</code>：常驻层，每轮注入。由程序从 active 条目按固定规则投影（上限 2000 字符），当前文件 4.2KB。</li>
+  <li>相关注入：按本轮用户输入做 BM25 + 向量 RRF 检索，最多 3 条，总渲染上限 2000 字符（<code>MemoryRuntime::render</code>）。</li>
+  <li>注入位置：每轮末尾（<code>MemoryContextProvider</code>，与 todo 同一个 <code>ContextProvider</code> seam）。</li>
+</ul>
+
+<h3>桌面端现状：一条记忆相关的命令都没有</h3>
+<ul>
+  <li><code>crates/reinsman/src/interface/desktop/shell.rs</code> 的 <code>generate_handler!</code>（656–691 行）里没有 memory 相关命令 → 需要新增。</li>
+  <li>前端 <code>web/src/</code> 无路由，<code>App.tsx</code> 只有一个 ChatPage 视图；侧边栏底部只有一行 Settings 按钮（<code>Sidebar.tsx</code> 的 <code>NavButton</code>）。</li>
+  <li>可复用的后端能力已经齐了：<code>MemoryStore::{list_entries, read_entry, delete_entry, read_core, lock_root}</code>、<code>curator::{rebuild_index, rebuild_core}</code>。<code>delete_entry</code> 目前是 <code>dead_code</code>（注释写着「留作 store 契约，尚未接上」）。</li>
+</ul>
+
+<h3>性能实测（2026-12-30，本机）</h3>
+<table>
+  <tr><th>操作</th><th>耗时</th><th>结论</th></tr>
+  <tr><td>遍历 memory 目录</td><td class="mono">1.3 ms</td><td rowspan="3">一次 <code>agent_memory_list</code> 全量返回（含正文）≈ 140ms，放 <code>spawn_blocking</code> 即可，不卡 UI；无需分页、无需服务端缓存</td></tr>
+  <tr><td>读完 944 个 md</td><td class="mono">137.8 ms</td></tr>
+  <tr><td>读 index.md（948 行）</td><td class="mono">0.7 ms</td></tr>
+</table>
+
+<h2 id="options">交互方式：3 个候选</h2>
+<div class="grid3">
+  <div class="card inset">
+    <h3>A · 侧边栏「记忆」入口 → 全宽页 <span class="tag ok">推荐</span></h3>
+    <div class="mopt"><svg viewBox="0 0 200 120" xmlns="http://www.w3.org/2000/svg">
+      <rect x="0.5" y="0.5" width="199" height="119" rx="6" fill="#131312" stroke="rgb(241 241 237/14%)"/>
+      <rect x="1" y="1" width="46" height="118" fill="#20201e"/>
+      <rect x="7" y="8" width="34" height="5" rx="2.5" fill="rgb(241 241 237/22%)"/>
+      <rect x="7" y="20" width="34" height="5" rx="2.5" fill="rgb(241 241 237/12%)"/>
+      <rect x="7" y="32" width="34" height="5" rx="2.5" fill="rgb(241 241 237/12%)"/>
+      <rect x="7" y="96" width="34" height="8" rx="3" fill="rgb(203 214 92/35%)"/>
+      <rect x="7" y="108" width="34" height="5" rx="2.5" fill="rgb(241 241 237/12%)"/>
+      <rect x="54" y="10" width="66" height="100" rx="4" fill="#191918"/>
+      <rect x="126" y="10" width="66" height="100" rx="4" fill="#191918"/>
+      <text x="60" y="24" font-size="6.5" fill="#aaa9a2">列表</text>
+      <text x="132" y="24" font-size="6.5" fill="#aaa9a2">详情</text>
+    </svg></div>
+    <p class="sub">侧边栏底部、Settings 上面加一个「记忆」按钮，点开把主区域切到记忆页。与聊天是并列的主视图。</p>
+    <p><b>优点：</b>空间充足、双栏可放 944 条、桌面端常规做法。<br><b>成本：</b><code>App.tsx</code> 要引入一个「当前视图」状态（现在只有 chat）。</p>
+  </div>
+  <div class="card inset">
+    <h3>B · 设置里新增「记忆」页</h3>
+    <div class="mopt"><svg viewBox="0 0 200 120" xmlns="http://www.w3.org/2000/svg">
+      <rect x="0.5" y="0.5" width="199" height="119" rx="6" fill="#131312" stroke="rgb(241 241 237/14%)"/>
+      <rect x="22" y="14" width="156" height="92" rx="6" fill="#191918" stroke="rgb(241 241 237/12%)"/>
+      <rect x="27" y="19" width="40" height="82" rx="3" fill="#20201e"/>
+      <rect x="32" y="25" width="30" height="5" rx="2.5" fill="rgb(241 241 237/22%)"/>
+      <rect x="32" y="35" width="30" height="5" rx="2.5" fill="rgb(241 241 237/12%)"/>
+      <rect x="32" y="45" width="30" height="5" rx="2.5" fill="rgb(241 241 237/12%)"/>
+      <rect x="74" y="22" width="96" height="76" rx="3" fill="#131312"/>
+      <text x="80" y="36" font-size="6.5" fill="#aaa9a2">记忆（max-w-2xl 列）</text>
+    </svg></div>
+    <p class="sub">复用现有设置对话框的导航栏，加一项 Memory。</p>
+    <p><b>优点：</b>改动最小、不引入新视图。<br><b>缺点：</b>设置对话框宽 72rem 但内容列只有 <code>max-w-2xl</code>（约 672px），再放双栏就太挤；且「看一眼记忆」不是「改设置」，语义不贴。</p>
+  </div>
+  <div class="card inset">
+    <h3>C · 聊天页右侧抽屉</h3>
+    <div class="mopt"><svg viewBox="0 0 200 120" xmlns="http://www.w3.org/2000/svg">
+      <rect x="0.5" y="0.5" width="199" height="119" rx="6" fill="#131312" stroke="rgb(241 241 237/14%)"/>
+      <rect x="1" y="1" width="42" height="118" fill="#20201e"/>
+      <rect x="50" y="10" width="88" height="100" rx="4" fill="#191918"/>
+      <rect x="142" y="10" width="52" height="100" rx="4" fill="#222220" stroke="rgb(241 241 237/14%)"/>
+      <text x="148" y="24" font-size="6.5" fill="#aaa9a2">抽屉</text>
+    </svg></div>
+    <p class="sub">从聊天页边缘滑出面板，不离开当前对话。</p>
+    <p><b>优点：</b>不打断聊天。<br><b>缺点：</b>宽度只有 ~400px，944 条 + 长正文看不了；需要额外遮罩/焦点管理；与「主数据浏览」的用途不匹配。</p>
+  </div>
+</div>
+
+<h3>对比</h3>
+<table>
+  <tr><th>维度</th><th>A 全宽页（推荐）</th><th>B 设置页</th><th>C 抽屉</th></tr>
+  <tr><td>能放下 944 条 + 正文双栏</td><td>是</td><td>窄（672px）</td><td>否</td></tr>
+  <tr><td>语义贴切（浏览主数据）</td><td>是</td><td>勉强</td><td>是</td></tr>
+  <tr><td>实现改动</td><td>中：App 加视图状态 + 新页面</td><td>小</td><td>中：抽屉 + 焦点管理</td></tr>
+  <tr><td>可扩展到「记忆」后续管理功能</td><td>是</td><td>否</td><td>否</td></tr>
+</table>
+<p class="sub">如果只想用最小改动先看到记忆，B 也可以做成过渡：P0 先 B，后面再挪到 A。但列表-详情布局在 B 里会一直别扭，建议直接 A。</p>
+
+<h2 id="design">界面设计（方案 A）</h2>
+
+<h3>页面结构</h3>
+<div class="card inset">
+<svg viewBox="0 0 900 300" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,PingFang SC,sans-serif">
+  <rect x="0" y="0" width="900" height="300" rx="10" fill="#131312"/>
+  <rect x="0" y="0" width="200" height="300" rx="10" fill="#20201e"/>
+  <text x="16" y="26" font-size="11" fill="#aaa9a2">New Chat</text>
+  <text x="16" y="50" font-size="11" fill="#aaa9a2">Projects</text>
+  <text x="16" y="74" font-size="11" fill="#aaa9a2">Sessions…</text>
+  <rect x="8" y="236" width="184" height="26" rx="8" fill="rgb(241 241 237/9%)"/>
+  <text x="16" y="253" font-size="11.5" fill="#f1f1ed">◇ 记忆</text>
+  <text x="16" y="278" font-size="11.5" fill="#aaa9a2">⚙ Settings</text>
+  <text x="224" y="34" font-size="19" fill="#f1f1ed" font-family="Songti SC,serif">记忆</text>
+  <text x="280" y="34" font-size="11" fill="#aaa9a2" font-family="SFMono-Regular,monospace">944 条 · 有效 815</text>
+  <rect x="640" y="16" width="240" height="26" rx="8" fill="#20201e"/>
+  <text x="652" y="33" font-size="11" fill="#aaa9a2">🔍 搜索摘要 / 正文 / 主题</text>
+  <rect x="224" y="54" width="44" height="20" rx="10" fill="#f1f1ed"/><text x="234" y="68" font-size="10.5" fill="#131312">全部</text>
+  <rect x="274" y="54" width="44" height="20" rx="10" fill="rgb(241 241 237/5%)"/><text x="284" y="68" font-size="10.5" fill="#aaa9a2">偏好</text>
+  <rect x="324" y="54" width="44" height="20" rx="10" fill="rgb(241 241 237/5%)"/><text x="334" y="68" font-size="10.5" fill="#aaa9a2">事实</text>
+  <rect x="374" y="54" width="44" height="20" rx="10" fill="rgb(241 241 237/5%)"/><text x="384" y="68" font-size="10.5" fill="#aaa9a2">事件</text>
+  <rect x="424" y="54" width="44" height="20" rx="10" fill="rgb(241 241 237/5%)"/><text x="434" y="68" font-size="10.5" fill="#aaa9a2">流程</text>
+  <text x="780" y="68" font-size="11" fill="#aaa9a2">☑ 含已替代</text>
+  <rect x="224" y="88" width="330" height="196" rx="10" fill="#191918"/>
+  <text x="244" y="112" font-size="12" fill="#f1f1ed">摘要一行…</text>
+  <text x="244" y="130" font-size="10" fill="#aaa9a2" font-family="SFMono-Regular,monospace">偏好 · 10-26 · 高</text>
+  <rect x="240" y="146" width="298" height="1" fill="rgb(241 241 237/10%)"/>
+  <text x="244" y="170" font-size="12" fill="#f1f1ed">摘要一行…</text>
+  <text x="244" y="188" font-size="10" fill="#aaa9a2" font-family="SFMono-Regular,monospace">事实 · 10-20 · 高</text>
+  <rect x="240" y="204" width="298" height="1" fill="rgb(241 241 237/10%)"/>
+  <text x="244" y="228" font-size="12" fill="#f1f1ed">摘要一行…</text>
+  <text x="570" y="112" font-size="15" fill="#f1f1ed" font-family="Songti SC,serif">条目标题（subject / 摘要）</text>
+  <text x="570" y="136" font-size="10.5" fill="#aaa9a2" font-family="SFMono-Regular,monospace">PRE FERENCE · 2026-10-26 · 高置信 · active</text>
+  <text x="570" y="162" font-size="11.5" fill="#f1f1ed">正文 markdown 渲染（小节 / 列表）</text>
+  <text x="570" y="184" font-size="11.5" fill="#f1f1ed">…</text>
+  <text x="570" y="218" font-size="10.5" fill="#aaa9a2" font-family="SFMono-Regular,monospace">来源：session: 20261026-183749.jsonl#turn:47</text>
+  <text x="570" y="242" font-size="10.5" fill="#aaa9a2" font-family="SFMono-Regular,monospace">版本链：旧版 ← 当前</text>
+  <text x="570" y="272" font-size="10.5" fill="#aaa9a2">操作：复制 / 删除（P1）</text>
+</svg>
+</div>
+<ul>
+  <li><b>列表项</b>：第一行是类型徽标 + 日期 + 置信度；第二行是摘要（正文首行，最多 2 行截断）。<code>superseded</code> 的条目在默认视图里不出现，勾选「含已替代」后以 45% 透明度出现。</li>
+  <li><b>筛选</b>：类型（全部 / 偏好 / 事实 / 事件 / 流程，带条数）+ 状态开关。用 chip 而不是下拉，一眼可见。</li>
+  <li><b>搜索</b>：一个输入框，前端即时过滤（匹配 id / subject / scope / 正文）。不需要后端 BM25 —— 那是给模型检索用的，界面要的是「按我输入的词直接筛」。</li>
+  <li><b>详情</b>：标题、元信息条（类型 · 日期 · 置信度 · 状态 · 域）、正文（markdown 渲染，复用 chat 的渲染器）、来源列表（session 文件 + turn）、版本链（<code>supersedes</code> 关系，可点跳转）、底部操作。</li>
+  <li><b>没有重复边框</b>：列表是 <code>surface</code> 底，详情是 <code>canvas</code> 底，靠色差分区；选中行用 <code>--color-selected</code>（9% ink）而不是描边。</li>
+</ul>
+
+<h3>时序：打开记忆页</h3>
+<div class="card inset">
+<svg viewBox="0 0 900 190" xmlns="http://www.w3.org/2000/svg" font-family="SFMono-Regular,monospace">
+  <text x="20" y="24" font-size="10.5" fill="#aaa9a2">前端 MemoryPage</text>
+  <text x="360" y="24" font-size="10.5" fill="#aaa9a2">tauri command</text>
+  <text x="640" y="24" font-size="10.5" fill="#aaa9a2">MemoryStore → 磁盘</text>
+  <line x1="150" y1="60" x2="350" y2="60" stroke="#cbd65c" stroke-width="1.5" marker-end="url(#a)"/>
+  <text x="160" y="52" font-size="10" fill="#cbd65c">invoke("agent_memory_list", {project})</text>
+  <line x1="470" y1="60" x2="630" y2="60" stroke="#cbd65c" stroke-width="1.5" marker-end="url(#a)"/>
+  <text x="478" y="52" font-size="10" fill="#cbd65c">spawn_blocking: list_entries()</text>
+  <line x1="630" y1="100" x2="470" y2="100" stroke="#aaa9a2" stroke-width="1.5" marker-end="url(#b)"/>
+  <text x="480" y="92" font-size="10" fill="#aaa9a2">944 条，~140ms</text>
+  <line x1="350" y1="100" x2="150" y2="100" stroke="#aaa9a2" stroke-width="1.5" marker-end="url(#b)"/>
+  <text x="180" y="92" font-size="10" fill="#aaa9a2">MemoryEntryWire[]</text>
+  <text x="150" y="150" font-size="11" fill="#f1f1ed" font-family="-apple-system,PingFang SC,sans-serif">前端一次拿到全量（含正文），之后筛选/搜索/切换都是本地计算，0 延迟</text>
+  <defs>
+    <marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6" fill="#cbd65c"/></marker>
+    <marker id="b" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6" fill="#aaa9a2"/></marker>
+  </defs>
+</svg>
+</div>
+
+<h2 id="mockup">可点击 mockup（真实数据，17 条样本）</h2>
+<p class="sub">数据取自 <code>~/.reinsman/memory/</code>（已避开私人敏感条目）。可以点列表行看详情、点 chip 筛选、用搜索框过滤、勾选「含已替代」。</p>
+
+<div class="mock">
+  <div class="mock-bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span style="margin-left:8px">Reinsman — 记忆</span></div>
+  <div class="mock-body">
+    <div class="mside">
+      <div class="mnav"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 5v14M5 12h14"/></svg><span class="lbl">New Chat</span></div>
+      <div class="mnav"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 6h18M3 12h18M3 18h12"/></svg><span class="lbl">Projects</span></div>
+      <div class="mspacer"></div>
+      <div class="mnav on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3c4.5 0 8 3 8 6.5 0 3-2.4 4.7-4.5 5.1V17a2 2 0 0 1-2 2h-3a2 2 0 0 1-2-2v-2.4C6.4 14.2 4 12.5 4 9.5 4 6 7.5 3 12 3Z"/></svg><span class="lbl">记忆</span><span class="cnt" id="sideCount">17</span></div>
+      <div class="mnav"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/></svg><span class="lbl">Settings</span></div>
+    </div>
+    <div class="mmain">
+      <div class="mhead">
+        <h4>记忆</h4>
+        <span class="cnt" id="headCount"></span>
+        <div class="msearch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" style="width:13px;height:13px;color:var(--muted)"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="q" placeholder="搜索摘要 / 正文 / 主题"></div>
+      </div>
+      <div class="mfilter" id="filters"></div>
+      <div class="mpane">
+        <div class="mlist" id="list"></div>
+        <div class="mdetail" id="detail"></div>
+      </div>
+    </div>
+  </div>
+</div>
+<p class="sub" style="margin-top:10px">说明：侧边栏图标为示意，实现时用 lucide-react 图标；颜色全部取自 <code>theme.css</code> 的 token。</p>
+
+<h2 id="backend">后端接口（新增）</h2>
+<p class="sub">按现有约定：<code>shell.rs</code> 的 <code>#[tauri::command] agent_*</code> 一行委托给 <code>interface/runtime/mod.rs</code> 的 <code>ProjectRuntimeManager</code> 方法，经 <code>ensure_runtime(project)</code> 拿 <code>factory.memory_store()</code>。</p>
+<table>
+  <tr><th>命令</th><th>签名（Rust → TS）</th><th>实现（P0）</th></tr>
+  <tr><td class="mono">agent_memory_list</td><td class="mono">{project} → MemoryEntryWire[]</td><td><code>spawn_blocking</code> 里 <code>store.list_entries()</code>（含双根），映射成 wire。一次返回全量（正文含在内）。</td></tr>
+  <tr><td class="mono">agent_memory_core</td><td class="mono">{project} → String</td><td><code>store.read_core()</code>，用于「常驻层长这样」的只读展示（可选页签）。</td></tr>
+  <tr><td class="mono">agent_memory_delete <span class="tag">P1</span></td><td class="mono">{project, id} → ()</td><td><code>lock_roots()</code> 锁住根 → <code>delete_entry(id)</code> → <code>rebuild_index</code> + <code>rebuild_core</code>（同一个锁内完成，不让 curator 插进来）。</td></tr>
+  <tr><td class="mono">agent_memory_rebuild <span class="tag">P1</span></td><td class="mono">{project} → ()</td><td>手动重算 index.md / core.md（<code>curator::rebuild_index / rebuild_core</code> 已是 pub）。</td></tr>
+</table>
+
+<h3>DTO</h3>
+<div class="card inset mono" style="font-size:12px;white-space:pre;overflow-x:auto">MemoryEntryWire {
+  id, type, domain, subject, created_at, valid_from, supersedes,
+  status, confidence, scope, utility, usage_count,
+  source: Vec&lt;String&gt;,   // "session: xxx.jsonl#turn:N"
+  body: String,           // markdown 正文
+  path: String            // 相对路径，用于展示
+}
+// 前端 types/wire.ts 同步加同名 interface</div>
+<p><b>前端过滤即可</b>：列表 + 搜索 + 筛选全在本地做（944 条内存对象 ~600KB，过滤一次 &lt;1ms）。不做后端搜索命令 —— 模型检索用的 BM25 是按相关性排的，界面要的是确定性筛选。</p>
+
+<h3>安全性 / 边界</h3>
+<ul>
+  <li>读取走 <code>spawn_blocking</code>，不阻塞 Tauri 的 async 主线程。</li>
+  <li>写操作（P1 删除）和 curator 共用 <code>MemoryStore::lock_roots()</code> 的 <code>.write.lock</code>，天然串行，不会和会话结束时的 curator 打架。</li>
+  <li>删除是硬删（<code>delete_entry</code> 删文件）；若要「可撤销」可放到 <code>~/.reinsman/trash</code>（已有同名的 trash 目录约定），待你定。</li>
+  <li>记忆属于应用层，<b>不碰 SDK</b> —— 与 <code>docs/memory.md</code>「应用层实现，零 SDK 变更」一致。</li>
+</ul>
+
+<h2 id="phases">分期</h2>
+<table>
+  <tr><th>期</th><th>内容</th><th>涉及改动</th></tr>
+  <tr><td><span class="tag ok">P0</span> 浏览</td><td>侧边栏「记忆」入口 + 记忆页（列表 / 筛选 / 搜索 / 详情 / 版本链）；<code>agent_memory_list</code>、<code>agent_memory_core</code></td><td>runtime 2 个方法、shell 2 个命令、web 新增 pages/memory + App 视图切换、Sidebar 1 个 NavButton</td></tr>
+  <tr><td><span class="tag">P1</span> 轻管理</td><td>删除条目（二次确认）、重建 index / core 按钮、复制记忆内容</td><td>runtime 2 个方法 + shell 2 个命令 + 详情底部操作区</td></tr>
+  <tr><td><span class="tag">P2</span> 编辑</td><td>编辑正文 / 改 status / 手动新增一条</td><td>需先定与 curator 的写入优先级规则，并补 <code>write_entry</code> 后的锁与索引重建</td></tr>
+</table>
+
+<h2 id="decisions">待确认决策点</h2>
+<p class="sub">按编号回复即可（例：1A 2是 3要）。</p>
+<table>
+  <tr><th>#</th><th>问题</th><th>我的建议</th></tr>
+  <tr><td>1</td><td><b>入口放哪</b>：A 侧边栏按钮 → 全宽页 / B 设置对话框里的 Memory 页 / C 聊天页抽屉</td><td><b>A</b>（见上文对比）</td></tr>
+  <tr><td>2</td><td><b>P0 是否只读</b>，还是 P0 就要能删除 / 编辑</td><td>P0 只读；删除放 P1；编辑（改正文）放 P2</td></tr>
+  <tr><td>3</td><td>是否要展示 <code>core.md</code> 常驻层（模型每轮看到的投影）作为一个页签？</td><td>建议要：一个只读的「常驻层」页签，能回答「模型到底一直记着什么」</td></tr>
+  <tr><td>4</td><td>列表默认是否隐藏 <code>superseded</code>（已替代）条目</td><td>默认隐藏，勾选后显示（并支持版本链跳转）</td></tr>
+  <tr><td>5</td><td>是否需要「按时间轴 / 按 subject 分组」的第二种视图</td><td>P0 不做，列表默认按时间倒序已够用</td></tr>
+  <tr><td>6</td><td>是否需要切换「全局（个人）/ 当前项目」记忆根</td><td>P0 合并展示即可（当前项目根为空）；等有项目记忆再说</td></tr>
+  <tr><td>7</td><td>删除是硬删还是进 <code>~/.reinsman/trash</code> 可恢复</td><td>P1 时定；倾向软删进 trash</td></tr>
+  <tr><td>8</td><td>详情里的 <code>source: session:xxx.jsonl#turn:N</code> 是否做成可点击跳转会话</td><td>P0 先只展示文本，跳转留 P2</td></tr>
+</table>
+
+<hr>
+<p class="sub">证据来源：<code>~/.reinsman/memory/</code> 实盘统计（944 条、类型/状态/置信度分布、core.md 4.2KB、index.md 240KB）；源码 <code>crates/reinsman/src/memory/{store,format,index,provider,curator}.rs</code>、<code>crates/reinsman/src/interface/desktop/shell.rs</code>、<code>web/src/components/settings/SettingsDialog.tsx</code>、<code>web/src/styles/theme.css</code>；<code>docs/memory.md</code>；性能实测为本机 python 脚本（2026-12-30）。</p>
+</div>
+
+<script>
+const DATA = [{"id": "pref-sdk-unified-tool-protocol-abstraction", "type": "preference", "domain": "personal", "subject": "sdk-design", "created_at": "2026-10-12", "valid_from": "", "supersedes": "", "status": "active", "confidence": "high", "scope": "工具调用协议 / SDK 适配层抽象设计", "utility": "0.5454545454545454", "usage_count": "49", "source": ["session: 20261012-180339.jsonl#turn:52"], "body": "Sean 要求工具调用协议差异在 SDK 内部抹平，对外只暴露统一抽象。\n\n- 用户侧（TUI / desktop / 前端）**不应感知** native（原生 function calling）与 content（文本 XML 协议）的差别——统一经 `AgentEvent`（`ContentDelta` / `ReasoningDelta` / `ToolStarted`…）与 `Message` 消费，无需区分工具调用是怎么来的。\n- 协议差异收敛在 SDK 适配层内部（`adapter/tool_calling.rs` + `invoke()` 包装 + `system_message()` 注入），`Message` 模型与 runtime 主循环不改。\n- 具体体现：desktop 前端 `agent_set_model` 只传**模型值**、不携带 `tool_mode`；协议选择全在 Rust 侧完成。\n- 这是 Sean 的一般取向：内部消化实现差异、对外只给稳定抽象。", "path": "preferences/pref-sdk-unified-tool-protocol-abstraction.md"}, {"id": "pref-sean-bot-config-zero-touch", "type": "preference", "domain": "personal", "subject": "product-design-zero-config", "created_at": "2026-11-29", "valid_from": "2026-11-29", "supersedes": "", "status": "active", "confidence": "high", "scope": "个人 Agent / bot 产品的配置与交互形态", "utility": "", "usage_count": "", "source": ["session: main.jsonl#turn:55"], "body": "Sean 认为 bot 形态下用户不该关注 AI 模型配置，搜索这类衍生能力的凭据应自动继承当前模型 provider，不该再手动填 token。\n\n- 2026-11-29 原话大意：bot 形态下「最佳的交互形态就是不关注」模型配置。\n- 他要求「配了模型就自动能搜」，不接受为了搜索再单独配一个 key；服务器上的 `DEEPSEEK_API_KEY` 不该是搜索能用的前提。\n- 配套取向：搜索必须是可插拔后端，不能和某一家 AI 平台绑死（同 pref-search-plugin-vendor-agnostic）。\n- 判据：用户只选模型 / 登录账号，其余能力配置应自解释、免配置。", "path": "preferences/pref-sean-bot-config-zero-touch.md"}, {"id": "pref-personal-agent-must-operate-software", "type": "preference", "domain": "personal", "subject": "personal-agent-capability", "created_at": "2026-10-22", "valid_from": "", "supersedes": "", "status": "active", "confidence": "high", "scope": "", "utility": "0.5833333333333334", "usage_count": "38", "source": ["session: shared-evidence:20261022-174409.jsonl#turn:11", "session: shared-evidence:20261022-174409.jsonl#turn:12"], "body": "Sean 认为 personal agent 如果不能替用户「操作软件」把事做完，就不合格。\n\n- 原话：「personal agent 如果不能帮用户操作软件是不是不合格」（「炒作」按「操作」理解，他已默认）。\n- 判据：不是会不会点 GUI，而是能否在**用户自己的环境里、用用户已有的软件**把真实任务做完；只会说「你可以这样操作」等于更好用的搜索引擎。\n- 隐含要求：结果必须可核对（文件变了 / 接口返回了 / 页面上确实有那条数据），否则「它说它做完了」等于没做。\n- 分层优先级（本次讨论中确认）：① 有 API/CLI 的必须直接能用（主力路径）；② 有网页版的用无头浏览器；③ 只有 GUI 的用 computer-use 兜底——第 3 层决定覆盖面与差异化，不是及格线。", "path": "preferences/pref-personal-agent-must-operate-software.md"}, {"id": "pref-shirley-max-steps-too-low-for-long-tasks", "type": "preference", "domain": "personal", "subject": "shirley-agent-sdk-runtime", "created_at": "2026-10-14", "valid_from": "", "supersedes": "", "status": "active", "confidence": "medium", "scope": "", "utility": "0.6875", "usage_count": "19", "source": ["session: 20261014-010939.jsonl#turn:3"], "body": "**Sean 倾向认为 Shirley SDK 的 `max_steps` 默认 64 对长任务偏低。**\n\n- 定位长任务（如 TS 后端→Rust 迁移）时，「读→改→编译→修」循环每轮吃多个 step，容易上百次模型往返；64 更像「防失控保险丝」被当成了「任务预算」，属用途错位。\n- 讨论中浮现的改进方向（均未落地）：① 提高默认值（~200）；② 到顶后自动续跑，而非逼用户手动 re-prompt；③ 用「无进展」检测（连续相同工具+参数）替代纯计数；④ 给 runtime 的 `reqwest::Client` 补墙钟超时。\n- 截至 2026-10-14 仅为评估讨论，未做任何代码改动。", "path": "preferences/pref-shirley-max-steps-too-low-for-long-tasks.md"}, {"id": "pref-list-row-actions-hover-no-layout", "type": "preference", "domain": "personal", "subject": "ui-list-row-actions", "created_at": "2026-10-11", "valid_from": "", "supersedes": "pref-ui-secondary-actions-in-context-menu", "status": "active", "confidence": "medium", "scope": "", "utility": "0.16666666666666666", "usage_count": "20", "source": ["session: 20261011-232848.jsonl#turn:80"], "body": "Sean 对列表行操作按钮的取向：默认隐藏、**仅 hover / 行内聚焦时出现**，且**不预留布局空间**——用 `display:none` → hover 时 `flex`（`hidden group-hover:flex group-focus-within:flex`），而不是 `opacity-0`（后者仍占位、会挤压/截断标题）。\n\n即便条目处于某状态（如已置顶），状态图标也仍是 hover-only，不在 idle 时常驻占位。\n\n此条**取代**旧的「次要 / 管理操作一律收进右键菜单、不要每个条目挂一排悬停按钮」——现在接受行内 hover 图标（如 pin / more），但仍要求它们默认不占版面；破坏性操作（重命名 / 删除 / 归档）继续走右键菜单并二次确认。", "path": "preferences/pref-list-row-actions-hover-no-layout.md"}, {"id": "fact-hna-666-bj-199-cities", "type": "fact", "domain": "personal", "subject": "hna-666plus-199", "created_at": "2026-10-12", "valid_from": "", "supersedes": "", "status": "active", "confidence": "medium", "scope": "北京出发 666PLUS 199 元基础票价分布（2026-10 放票前观测）", "utility": "0.375", "usage_count": "11", "source": ["session: 20261012-010630.jsonl#turn:15"], "body": "北京出发的 666PLUS 199 元基础票价按城市分布不均（2026-10 放票前观测，探 10-16/19/21/23 四天）。\n\n- 四天全有 199：大连、安庆、杭州、兰州。\n- 部分日期有 199：西安、重庆、长沙、昆明、贵阳、上海（10-19、10-21）；哈尔滨、霍林郭勒（10-21、10-23）；榆林、大理（仅 10-19）。\n- 始终无 199（基础价 1000~3700）：广州、海口、深圳、三亚、成都。\n- 始终 PRODUCT_UNAVAILABLE：海拉尔、鸡西、南昌、西双版纳，及 PKX 出发的首都航空（JD）线。\n- 199 不含税，税费约 100~140，合计约 299~339；属按日期浮动的限量舱，同线今天有明天未必有。", "path": "facts/fact-hna-666-bj-199-cities.md"}, {"id": "fact-mbx-mr-boxington-identity", "type": "fact", "domain": "personal", "subject": "rust-build-cache", "created_at": "2026-10-15", "valid_from": "", "supersedes": "", "status": "active", "confidence": "high", "scope": "", "utility": "0.5", "usage_count": "23", "source": ["session: 20261015-234921.jsonl#turn:9"], "body": "mbx（命令名 mbx）= GitHub 项目 jdx/mr-boxington——一个 Rust 构建缓存工具，作者 jdx（也是 mise / fnox 的作者）。\n\n- 仓库 github.com/jdx/mr-boxington，crates.io 包名 `mbx`，MIT，Rust 编写。\n- 2026-10 观测：约 510 stars，最新 crate 版本 1.24.0。\n- 定位「fix target/」：跨 worktree / checkout / 项目 / CI 复用编译产物，并自动清理 target 目录。", "path": "facts/fact-mbx-mr-boxington-identity.md"}, {"id": "fact-deepseek-harness-agent-app", "type": "fact", "domain": "personal", "subject": "deepseek-harness", "created_at": "2026-10-16", "valid_from": "", "supersedes": "", "status": "active", "confidence": "low", "scope": "证据仅为一张界面截图的描述，未独立核实产品细节", "utility": "", "usage_count": "", "source": ["session: 20261016-013755.jsonl#turn:1"], "body": "DeepSeek Harness 是 DeepSeek 的 agent 客户端（coding / 通用），采用「按 token 用量预付费、用完即停」的额度计费模型。\n\n- 界面结构：品牌 `deepseek HARNESS`，「新会话」+ 插件 / 自动化任务 + 工作区列表；设置项分「账号与余额 / 通用设置 / 模型 / 内置插件 / Agent 预设」。\n- 计费说明（其额度引导页文案）：执行任务时按**模型与工具使用消耗的 token 量**扣除额度；余额只在 Agent **实际执行任务时**消耗，余额不足任务可能中途被中断。\n- 2026-10-16 截图观测（易变，仅供参考）：账号 `harness@deepseek.com`，账户余额 ¥188.00，另有 6 元赠金有效期至 2026-10-23 00:19（北京时间）。", "path": "facts/fact-deepseek-harness-agent-app.md"}, {"id": "fact-capcut-draft-tooling-detail", "type": "fact", "domain": "personal", "subject": "capcut-draft-tooling", "created_at": "2026-11-08", "valid_from": "", "supersedes": "fact-capcut-draft-python-tooling", "status": "active", "confidence": "high", "scope": "", "utility": "", "usage_count": "", "source": ["session: 20261108-022734.jsonl#turn:25", "session: 20261108-022734.jsonl#turn:27"], "body": "CapCut / 剪映的草稿 JSON 已有两个同源开源 Python 工具可直接读写，不必自己逆向。\n\n- pyCapCut（`GuanYixuan/pyCapCut`，约 738★，2026-10-16 仍有提交）面向 CapCut 草稿；pyJianYingDraft 同源、约 4.8k★，面向剪映。\n- 能力清单（pyCapCut）：本地素材与时间控制、整体变速、关键帧（视频 / 贴纸 / 文本 / 音频）、蒙版 / 色度抠图 / 混合模式 / 背景填充、片段动画 / 特效 / 滤镜 / 转场、文本样式与文本动画、多轨道与轨道层级。已验证版本 **8.2.0** / **9.5.0.4050**。\n- 硬限制（README 明写）：CapCut 版**不支持自动导出**，须在 CapCut 里打开草稿后人工导出；未缓存的动画 / 特效 / 转场会在打开时尝试下载、可能超时表现为「xx加载失败」；未缓存字体需二次打开草稿才生效。", "path": "facts/fact-capcut-draft-tooling-detail.md"}, {"id": "proc-verify-remote-upload-lc-all-c-comm", "type": "procedure", "domain": "personal", "subject": "shell-file-comparison", "created_at": "2026-10-31", "valid_from": "", "supersedes": "", "status": "active", "confidence": "high", "scope": "macOS 本地 ↔ Linux 远端 的文件清单比对", "utility": "", "usage_count": "", "source": ["session: 20261031-141542.jsonl#turn:10", "session: 20261031-141542.jsonl#turn:12"], "body": "比对本地（macOS）与远端（Linux）上传后的文件清单时，两端都必须 `LC_ALL=C sort`，否则 `comm` 会因 locale 排序差异误报大量「缺失」。\n\n- 2026-10-31 实测：默认 `sort` 下 `comm -23` 列出 20+ 个 `_astro` 文件缺失，全部为误报；两端改 `LC_ALL=C sort` 后真缺失 0。\n- 兜底手段：在远端用 `test -f \"$D/$f\"` 逐文件核对。\n- 远端 `find -type f | wc -l` 比本地多，不代表上传失败——远端常留有历史残留文件。", "path": "procedures/proc-verify-remote-upload-lc-all-c-comm.md"}, {"id": "proc-arxiv-abstract-fetch", "type": "procedure", "domain": "personal", "subject": "arxiv-fetch", "created_at": "2026-10-15", "valid_from": "", "supersedes": "", "status": "active", "confidence": "high", "scope": "在 Sean 的 macOS 上抓取 arXiv 论文摘要", "utility": "0.9621212121212122", "usage_count": "148", "source": ["session: 20261015-233108.jsonl#turn:10", "session: 20261015-233108.jsonl#turn:11"], "body": "抓取 arXiv 论文摘要的可行做法（2026-10 实测）。\n\n- 可行：`curl -sL --max-time 12 -A \"Mozilla/5.0\" \"https://export.arxiv.org/abs/<id>\"` 管道给 python，正则 `<blockquote class=\"abstract[^>]*>(.*?)<\/blockquote>`（re.S）+ 去标签 + `html.unescape`。逐篇、短超时跑最稳。\n- 不可行：`https://arxiv.org/abs/<id>` + 简单 grep 匹配不到摘要块；`export.arxiv.org/api/query?id_list=<多个id>` 批量查询 12 篇会在 60s 超时，需拆成逐篇。", "path": "procedures/proc-arxiv-abstract-fetch.md"}, {"id": "proc-todo-one-in-progress-step", "type": "procedure", "domain": "personal", "subject": "agent-todo-tool", "created_at": "2026-11-17", "valid_from": "", "supersedes": "", "status": "active", "confidence": "high", "scope": "", "utility": "", "usage_count": "", "source": ["session: main.jsonl#turn:4", "session: main.jsonl#turn:9"], "body": "本运行时 `todo` 工具的调用约束：同一时刻最多一个 step 处于 `in_progress`，且新发现只能走 `add_findings` 字段。\n\n- 一次传入两个 `in_progress` 会让整次调用被拒（`[invalid arguments]: at most one step may be in_progress at a time`），任务账本不更新。\n- 字段名写 `findings` 会报 `unknown field findings`；合法字段只有 `goal`、`steps`、`add_findings`、`add_open_questions`、`clear`。\n- 做法：先完成当前步、再串行把下一步置为 `in_progress`；所有新发现（含被放弃的中间判断）统一进 `add_findings`。", "path": "procedures/proc-todo-one-in-progress-step.md"}, {"id": "event-longman-ldoce-downloaded-2026-10", "type": "event", "domain": "personal", "subject": "english-learning-resource", "created_at": "2026-10-17", "valid_from": "", "supersedes": "", "status": "active", "confidence": "high", "scope": "", "utility": "0.5454545454545454", "usage_count": "8", "source": ["session: 20261017-004834.jsonl#turn:1", "session: 20261017-004834.jsonl#turn:24"], "body": "Sean 要求从 GitHub 下载朗文(Longman)词典；最终成功下载并校验 `LDOCE-v2.15.zip`。\n\n- 需求变更：明确「只要朗文字典」，此前与朗文无关的大批量 mdx 下载（dl4.py 等，28 文件约 1.5GB）已全部停掉（0 残留进程）\n- 资源：朗文当代高级英语词典 英汉双解 5++ V2.15（LDOCE5++）\n- 路径：`/Users/sean/Desktop/repo/GoodPractice/dicts/longman/LDOCE-v2.15.zip`\n- 大小 1,540,384,295 字节（与远端一致）；sha256 `c31fa72ed84b1ba894125fda4ee2180974ae38197df570bfe891a90d00b26d07`\n- zip 内容（14 项）：`LDOCE5++ V 2-15.mdd`(1.30GB，发音/图片) + `LDOCE5++ V 2-15.mdx`(235MB，正文) + `LM5style.css` / `LM5Switch.js` 等欧路词典样式配置\n- 走 GitHub Release 直链下载，实测约 6MB/s，约 4 分钟完成；`unzip -t` 校验通过（exit=0）", "path": "episodic/event-longman-ldoce-downloaded-2026-10.md"}, {"id": "event-trip-beijing-chengdu-loop-2026-10", "type": "event", "domain": "personal", "subject": "travel-plan", "created_at": "2026-10-12", "valid_from": "2026-10-22", "supersedes": "event-trip-beijing-chengdu-loop", "status": "active", "confidence": "medium", "scope": "", "utility": "0.2857142857142857", "usage_count": "40", "source": ["session: 20261012-010630.jsonl#turn:3", "session: 20261012-010630.jsonl#turn:4", "session: 20261012-010630.jsonl#turn:5"], "body": "Sean 计划「北京出发、终点成都」的海航 666 随心飞环线（2026-10）。\n\n- Sean 2026-10-22 在北京；海航 666 **冬春票约 2026-10-24 后放票**，此前查无票/无 199 属未放票，不代表冬春没有。\n- 判据放宽为「只要在机票神操作里能搜到这条航线即可」，不要求官方 666PLUS 的 199。\n- 北京直飞可达 26 城（西安/重庆/昆明/大理/成都等）；榆林/海拉尔/鸡西/南昌/西双版纳及 PKX 首都航空(JD)线报 `PRODUCT_UNAVAILABLE`。\n- 地理最顺环线：**北京→西安→丽江→成都**（HU7137/HU7337 → 8L9836 → 8L9632/8L9809）；另有北京→重庆→丽江→成都、北京→昆明→成都。\n- 末段进成都（丽江/大理/昆明→TFU）均为祥鹏 8L，历史上无 199。", "path": "episodic/event-trip-beijing-chengdu-loop-2026-10.md"}, {"id": "event-sean-backpacker-english-vocab-2026-10-22", "type": "event", "domain": "personal", "subject": "english-vocabulary-backpacker", "created_at": "2026-10-22", "valid_from": "", "supersedes": "", "status": "active", "confidence": "medium", "scope": "", "utility": "0.2857142857142857", "usage_count": "4", "source": ["session: shared-evidence:20261022-174407.jsonl#turn:3", "session: shared-evidence:20261022-174407.jsonl#turn:4"], "body": "Sean 于 2026-10-22 向 agent 索要「背包客」相关的英语单词。\n\n- 首轮 agent 给了分场景词表（住宿 / 交通 / 徒步黑话 / 穷游 / 点单 / 边检）；Sean 追问「背包客单词」，实际是想先要「背包客」这个词本身的英文（backpacker / backpacking / budget traveller 等）加一份精简词表。\n- 交付内容含 60 词精简表与救命句 `Could you write down the address?`。\n- agent 提出可导出 Anki 可导入 CSV（英文,中文,例句）或按具体线路裁到 30 词，Sean 未回复选择。", "path": "episodic/event-sean-backpacker-english-vocab-2026-10-22.md"}, {"id": "fact-trip-plan-a-superseded-by-chengdu", "type": "fact", "domain": "personal", "subject": "travel-plan", "created_at": "2026-10-13", "valid_from": "", "supersedes": "event-trip-hu-hang-jing-2026-10-final", "status": "superseded", "confidence": "medium", "scope": "", "utility": "0.375", "usage_count": "6", "source": ["session: shared-evidence:20261013-143448.jsonl#turn:2", "session: shared-evidence:20261013-143448.jsonl#turn:3"], "body": "Sean 2026-10 离职后行程的终点已由北京改为成都——此前的「方案 A 沪杭京」（10/18 浦东 T2 落地、10/22 到北京收尾）不再是最终版。\n\n- 现行版本是一条连续行程：深圳 → 上海 → 杭州 → 北京 → 成都；上海之前两段走陆路（高铁），即不再是「飞抵浦东」。\n- 真正待出行的机票只剩两张：10/22 HU7378 杭州→北京（07:30→09:45）、10/27 HU7147 北京→成都（08:00→11:05）。\n- 5/18 HU7701 北京→深圳 已飞过期，是旧段、不计入待出行（另见 fact-trip-5-18-ticket-expired）。\n- 2026-10-13 对话中用户明确「已经变更成成都了」，并指出 5/18 的票已过时间。", "path": "facts/fact-trip-plan-a-superseded-by-chengdu.md"}, {"id": "event-trip-current-version-2026-10-17", "type": "event", "domain": "personal", "subject": "travel-plan", "created_at": "2026-10-17", "valid_from": "2026-10-17", "supersedes": "fact-trip-plan-a-superseded-by-chengdu", "status": "active", "confidence": "high", "scope": "2026-10 离职后行程（现行版本）", "utility": "0.16666666666666666", "usage_count": "1", "source": ["session: shared-evidence:20261017-215350.jsonl#turn:45", "session: shared-evidence:20261017-215350.jsonl#turn:49"], "body": "Sean 确认现行行程为「从深圳出发 → 上海 → 杭州 → 北京 → 成都」，10/13 的「深圳→上海走陆路」版本作废。\n\n- 2026-10-17 时 Sean 人在深圳，从深圳出发去上海。\n- 上海段仍按 10/18 09:00 浦东 T2 落地排；深圳→上海段此前无票，航班 / 随心飞名额待确认。\n- 后续：10/20 上午虹桥高铁去杭州（约 1h，二等座约 ¥73）→ 10/22 07:30 杭州萧山 T3 飞北京（HU7378）→ 10/27 08:00 北京首都 T2 飞成都天府 T2（HU7147）。\n- 终点为成都；5/18 北京→深圳 票已飞过期，不计入待出行。", "path": "episodic/event-trip-current-version-2026-10-17.md"}];
+const TYPE_LABEL = {preference:'偏好', fact:'事实', event:'事件', procedure:'流程'};
+const TYPE_CLS = {preference:'t-pref', fact:'t-fact', event:'t-event', procedure:'t-proc'};
+const STATUS_LABEL = {active:'有效', superseded:'已替代', unconfirmed:'待确认'};
+const CONF_LABEL = {high:'高', medium:'中', low:'低'};
+
+let state = {type:'all', q:'', showSuperseded:false, sel:null};
+
+function esc(s){return (s||'').replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function fmtDate(e){return e.valid_from || e.created_at || ''}
+function matches(e){
+  if(state.type!=='all' && e.type!==state.type) return false;
+  if(!state.showSuperseded && e.status==='superseded') return false;
+  const q = state.q.trim().toLowerCase();
+  if(q){
+    const hay = [e.id,e.subject,e.scope,e.body,e.type].join(' ').toLowerCase();
+    if(!hay.includes(q)) return false;
+  }
+  return true;
+}
+
+function renderFilters(){
+  const counts = {all:0};
+  for(const t of Object.keys(TYPE_LABEL)) counts[t]=0;
+  for(const e of DATA){
+    if(!state.showSuperseded && e.status==='superseded' && state.type!=='all') { /* keep simple: count with current toggle */ }
+    if(!state.showSuperseded && e.status==='superseded') continue;
+    counts.all++; if(counts[e.type]!==undefined) counts[e.type]++;
+  }
+  const chips = [['all','全部']].concat(Object.entries(TYPE_LABEL));
+  let html = chips.map(([k,label])=>{
+    const on = state.type===k ? ' on' : '';
+    return `<span class="chip${on}" data-type="${k}">${label}<span class="n">${counts[k]}</span></span>`;
+  }).join('');
+  html += `<span class="mtoggle${state.showSuperseded?' on':''}" id="toggleSup"><span class="box">${state.showSuperseded?'✓':''}</span>含已替代</span>`;
+  document.getElementById('filters').innerHTML = html;
+  document.querySelectorAll('.chip').forEach(el=>el.onclick=()=>{state.type=el.dataset.type; render();});
+  document.getElementById('toggleSup').onclick=()=>{state.showSuperseded=!state.showSuperseded; render();};
+}
+
+function renderList(shown){
+  const list = document.getElementById('list');
+  if(!shown.length){ list.innerHTML = '<div class="mempty">没有匹配的记忆</div>'; return; }
+  list.innerHTML = shown.map(e=>{
+    const dim = e.status==='superseded' ? ' dim' : '';
+    const on = state.sel===e.id ? ' on' : '';
+    return `<div class="mrow${dim}${on}" data-id="${esc(e.id)}">
+      <div class="top"><span class="type ${TYPE_CLS[e.type]||''}">${TYPE_LABEL[e.type]||e.type}</span><span>${CONF_LABEL[e.confidence]||''}置信</span><span class="date">${esc(fmtDate(e))}</span></div>
+      <div class="sum">${esc(firstLine(e.body))}</div>
+    </div>`;
+  }).join('');
+  list.querySelectorAll('.mrow').forEach(el=>el.onclick=()=>{state.sel=el.dataset.id; render();});
+}
+function firstLine(body){ return (body||'').split('\n').find(l=>l.trim())||''; }
+
+function renderBody(body){
+  const lines = (body||'').split('\n');
+  let html='', inList=false;
+  for(const raw of lines){
+    const l = raw.trim();
+    if(!l){ if(inList){html+='</ul>'; inList=false;} continue; }
+    if(l.startsWith('- ') || l.startsWith('* ')){
+      if(!inList){html+='<ul>'; inList=true;}
+      html += '<li>'+mdInline(l.slice(2))+'</li>'; continue;
+    }
+    if(inList && /^\s/.test(raw)){ html += '<li>'+mdInline(l)+'</li>'; continue; }
+    if(inList){html+='</ul>'; inList=false;}
+    html += '<p>'+mdInline(l)+'</p>';
+  }
+  if(inList) html+='</ul>';
+  return html;
+}
+function mdInline(s){
+  return esc(s)
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1');
+}
+
+function renderDetail(shown){
+  const box = document.getElementById('detail');
+  let e = shown.find(x=>x.id===state.sel) || shown[0];
+  if(!e){ box.innerHTML='<div class="mempty">左侧选择一条记忆</div>'; return; }
+  state.sel = e.id;
+  const successor = DATA.find(x=>x.supersedes===e.id);
+  const prev = DATA.find(x=>x.id===e.supersedes);
+
+  let chain = '';
+  if(prev || successor){
+    const parts=[];
+    if(prev) parts.push(`<span class="node" data-jump="${esc(prev.id)}">${esc(prev.id)}</span>`);
+    parts.push(`<span class="node cur">${esc(e.id)}</span>`);
+    if(successor) parts.push(`<span class="node" data-jump="${esc(successor.id)}">${esc(successor.id)}</span>`);
+    chain = `<div class="msect"><div class="lbl">版本链</div><div class="mchain">${parts.join(' ← ')}</div></div>`;
+  }
+  const sources = (e.source||[]).map(s=>esc(s)).join('<br>') || '（无来源记录）';
+
+  box.innerHTML = `
+    <div class="dtype ${TYPE_CLS[e.type]||''}">${(TYPE_LABEL[e.type]||e.type).toUpperCase()} · ${STATUS_LABEL[e.status]||e.status}</div>
+    <h5>${esc(e.subject || e.id)}</h5>
+    <div class="mmeta">
+      <span><b>${CONF_LABEL[e.confidence]||'—'}</b> 置信</span>
+      <span><b>${esc(fmtDate(e))}</b> 日期</span>
+      ${e.scope?`<span>范围 <b>${esc(e.scope)}</b></span>`:''}
+      ${e.usage_count?`<span>命中 <b>${esc(String(e.usage_count))}</b> 次</span>`:''}
+      <span class="mk">${esc(e.id)}</span>
+    </div>
+    <div class="mbody">${renderBody(e.body)}</div>
+    <div class="msect"><div class="lbl">来源（溯源）</div><div class="msrc">${sources}</div></div>
+    ${chain}
+    <div class="msect"><div class="lbl">文件</div><div class="msrc">~/.reinsman/memory/${esc(e.path)}</div></div>
+    <div class="msect"><div class="lbl">操作</div><div class="msrc">复制正文本 · 删除（P1）</div></div>
+  `;
+  box.querySelectorAll('[data-jump]').forEach(el=>el.onclick=()=>{
+    const id = el.dataset.jump;
+    if(!state.showSuperseded) state.showSuperseded = true;
+    state.sel = id; render();
+  });
+}
+
+function render(){
+  renderFilters();
+  const shown = DATA.filter(matches);
+  shown.sort((a,b)=> (fmtDate(b)).localeCompare(fmtDate(a)));
+  renderList(shown);
+  renderDetail(shown);
+  document.getElementById('headCount').textContent =
+    `${DATA.length} 条样本 · 当前显示 ${shown.length}` + (state.showSuperseded ? ' · 含已替代' : ' · 仅有效');
+  document.getElementById('sideCount').textContent = DATA.length;
+}
+document.getElementById('q').addEventListener('input', e=>{state.q=e.target.value; render();});
+render();
+</script>
+</body>
+</html>
