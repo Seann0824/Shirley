@@ -6,9 +6,10 @@ import { cn } from "./utils";
  * reveal the full text (marquee).
  *
  * Why not the native `title`: the native tooltip has ~1s of delay, uncontrollable styling,
- * and competes for attention with the context menu. Scrolling in place is zero-delay and
- * adds no extra UI. It scrolls only when there is real overflow — static when there is
- * none, avoiding pointless jitter. Degrades to no scrolling under `prefers-reduced-motion`.
+ * and competes for attention with the context menu — so no `title` is set at all. Scrolling
+ * in place is zero-delay and adds no extra UI. It scrolls only when there is real overflow —
+ * static when there is none, avoiding pointless jitter. Degrades to no scrolling under
+ * `prefers-reduced-motion`.
  */
 export function HoverScrollLabel({
   text,
@@ -41,7 +42,6 @@ export function HoverScrollLabel({
     <span
       ref={containerRef}
       className={cn("block min-w-0 overflow-hidden", className)}
-      title={text}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >

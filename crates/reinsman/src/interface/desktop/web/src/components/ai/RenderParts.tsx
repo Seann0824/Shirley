@@ -161,7 +161,7 @@ const AssetTextContext = createContext<AssetTextResolver | null>(null);
  * while `srcDoc` + `sandbox` puts it on an opaque one. Only `artifact` sources qualify -- a remote
  * `url` is not ours to execute.
  */
-function useAssetText(source: AssetSourceWire | null | undefined): string | null {
+export function useAssetText(source: AssetSourceWire | null | undefined): string | null {
   const resolve = useContext(AssetTextContext);
   const id = source?.kind === "artifact" ? source.id : null;
   const [resolved, setResolved] = useState<{ id: string; text: string | null } | null>(null);
@@ -444,7 +444,7 @@ FILE_RENDERERS.push(
   },
 );
 
-function formatBytes(bytes: number): string {
+export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;

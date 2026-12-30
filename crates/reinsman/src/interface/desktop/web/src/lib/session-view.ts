@@ -4,12 +4,6 @@ import type { AiSegment } from "@/types/ai";
 import type { TaskViewWire, UsageWire } from "@/types/wire";
 
 /**
- * UI mode: Chat (no associated project) / Work (switchable associated project). **Derived
- * from the foreground project**; not persisted separately.
- */
-export type AppMode = "chat" | "work";
-
-/**
  * A "pending" message: submitted early by the user while a turn is running, queued to
  * send automatically once the previous turn ends.
  *

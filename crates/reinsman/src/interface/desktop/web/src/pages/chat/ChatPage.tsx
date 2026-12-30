@@ -11,7 +11,7 @@ import { SubagentSection } from "@/components/ai/SubagentSection";
 import { UserMessageAttachments } from "@/components/ai/ChatAttachments";
 import { PendingQueue, StatusPill } from "@/components/ai/RuntimeStatus";
 import { InlineReferences } from "@/lib/file-mentions/FileChips";
-import { viewKey, type AppMode, type SessionView } from "@/lib/session-view";
+import { viewKey, type SessionView } from "@/lib/session-view";
 import type { ProjectEntry } from "@/lib/bridge";
 import type { StateSnapshotWire } from "@/types/wire";
 
@@ -43,9 +43,7 @@ export function ChatPage({
   taskPanelOpen,
   onCloseTaskPanel,
   onRemovePending,
-  mode,
   projects,
-  onSelectMode,
   onSelectProject,
   onAddProject,
   hero,
@@ -73,9 +71,7 @@ export function ChatPage({
   taskPanelOpen: boolean;
   onCloseTaskPanel: () => void;
   onRemovePending: (id: string) => void;
-  mode: AppMode;
   projects: ProjectEntry[];
-  onSelectMode: (mode: AppMode) => void;
   onSelectProject: (project: string) => void;
   onAddProject: () => void;
   hero: ReactNode;
@@ -94,26 +90,33 @@ export function ChatPage({
     );
   } else if (isNewChat) {
     // Standalone new-chat (Codex-style empty session) flow: welcome content +
-    // centered input + Chat/Work and associated-project switching below. It
-    // automatically degrades to the normal session layout once the first message is sent.
+    // the linked-project selector above the input. It automatically degrades to the
+    // normal session layout once the first message is sent.
     body = (
       <ScrollArea
         className="min-h-0 flex-1"
         // Radix's viewport has one `display: table` content wrapper (inline style). Turn it
-        // into a full-height row so the welcome column keeps centering vertically on md+.
-        viewportClassName="[&>div]:!flex [&>div]:!min-h-full [&>div]:!items-center"
+        // into a full-height row that **stretches** its child, so the column below owns the
+        // viewport height and distributes it itself (see the grid below).
+        viewportClassName="[&>div]:!flex [&>div]:!min-h-full [&>div]:!items-stretch"
       >
-        <div className="mx-auto flex w-full max-w-190 flex-col items-center gap-2">
-          {hero}
+        {/* The composer — not the whole stack — is the vertical anchor: its midpoint sits on
+            the viewport midpoint, so the welcome hero and the project selector keep their
+            spacing above it and simply ride up with it (they shift up by half their own
+            height instead of the stack being centered as a block). Row 1 is `1fr` with its
+            content bottom-aligned: on a short window that row grows with the content (the
+            stack scrolls) instead of pushing the composer off-centre out of reach. */}
+        <div className="mx-auto grid w-full max-w-190 grid-rows-[1fr_auto_1fr] justify-items-center gap-2">
+          <div className="flex w-full flex-col items-center gap-2 self-end">
+            {hero}
+            <NewChatControls
+              projects={projects}
+              activeProject={activeProject}
+              onSelectProject={onSelectProject}
+              onAddProject={onAddProject}
+            />
+          </div>
           {composer}
-          <NewChatControls
-            mode={mode}
-            projects={projects}
-            activeProject={activeProject}
-            onSelectMode={onSelectMode}
-            onSelectProject={onSelectProject}
-            onAddProject={onAddProject}
-          />
         </div>
       </ScrollArea>
     );

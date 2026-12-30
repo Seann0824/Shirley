@@ -28,7 +28,7 @@ import {
 } from "@/lib/bridge";
 import type { AgentEventWire, SessionSnapshot, StateSnapshotWire } from "@/types/wire";
 import type { AiSegment, AiToolExecution } from "@/types/ai";
-import { emptyView, viewKey, type AppMode, type PendingTurn, type SessionView } from "@/lib/session-view";
+import { emptyView, viewKey, type PendingTurn, type SessionView } from "@/lib/session-view";
 import { Input } from "@/ui/input";
 
 let messageSeq = 0;
@@ -82,16 +82,6 @@ const CHAT_MAX_WIDTH_PX = 760;
 const MINIMAP_LEFT_PX = 12;
 /** Minimap width: 40px (`w-10`). */
 const MINIMAP_WIDTH_PX = 40;
-
-/**
- * Pseudo project id for Chat mode (aligned with Rust `shell.rs::CHAT_PROJECT_ID`).
- *
- * Chat mode is **not associated with any user project**, but reuses the same
- * project-scoped commands: the backend routes this id to the runtime under
- * `<config_dir>/reinsman/chat`, so the frontend needs no separate contract for Chat —
- * session / model / file / skill commands just pass `project = __chat__` as usual.
- */
-const CHAT_PROJECT_ID = "__chat__";
 
 /**
  * Does this reference contribute media to the turn (rather than a workspace path)?
@@ -171,13 +161,6 @@ export function App() {
   // Hidden `<input type="file">` for picking image files (the paste path is not enough:
   // users also want to choose an image from disk).
   const imageInputRef = useRef<HTMLInputElement>(null);
-  // UI mode is derived from "whether the foreground is attached to a project": pseudo
-  // project `__chat__` => Chat (no associated project), otherwise => Work. There is no
-  // separate mode state — switching projects / switching to Chat switches the mode,
-  // avoiding two sources of truth.
-  const isChatProject = (id: string | null): boolean => id === CHAT_PROJECT_ID;
-  const mode: AppMode = isChatProject(activeProject) ? "chat" : "work";
-
   // Persisted setter (the sidebar toggle and the drag-to-collapse handle both go through it).
   const setSidebarCollapsedPersisted = useCallback((next: boolean) => {
     setSidebarCollapsed(next);
@@ -687,26 +670,6 @@ export function App() {
       }
     },
     [openSession, beginSessionLoad],
-  );
-
-  // Switching Chat / Work within the new-chat flow: create a lazy empty session in the
-  // target context (the Chat pseudo project or the first project), thereby switching the
-  // mode along with it. When Work and there is no project, trigger "new project" instead.
-  const switchNewChatMode = useCallback(
-    async (next: AppMode) => {
-      if (next === mode) return;
-      if (next === "chat") {
-        await newSession(CHAT_PROJECT_ID);
-        return;
-      }
-      const first = projects[0]?.id;
-      if (!first) {
-        await addProject();
-        return;
-      }
-      await newSession(first);
-    },
-    [mode, projects, newSession, addProject],
   );
 
   const renameSession = useCallback(
@@ -1368,7 +1331,6 @@ export function App() {
           <Sidebar
             collapsed={sidebarCollapsed}
             onSetCollapsed={setSidebarCollapsedPersisted}
-            chatProjectIds={[CHAT_PROJECT_ID]}
             onCurrentTitleChange={updateCurrentTitle}
             projects={projects}
             projectsLoading={!projectsLoaded}
@@ -1404,9 +1366,7 @@ export function App() {
           onRemovePending={(id) => {
             if (activeProject && sessionName) removePending(viewKey(activeProject, sessionName), id);
           }}
-          mode={mode}
           projects={projects}
-          onSelectMode={(next) => void switchNewChatMode(next)}
           onSelectProject={(project) => void newSession(project)}
           onAddProject={() => void addProject()}
           hero={heroNode}

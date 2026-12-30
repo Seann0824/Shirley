@@ -232,8 +232,6 @@ type ProjectGroup = {
   sessions: SessionEntry[];
 };
 
-const EMPTY_PROJECT_IDS: string[] = [];
-
 export function Sidebar({
   projects,
   activeProject,
@@ -248,7 +246,6 @@ export function Sidebar({
   onDelete,
   onMove,
   collapsed = false,
-  chatProjectIds = EMPTY_PROJECT_IDS,
   projectsLoading = false,
   onCurrentTitleChange,
   onSetCollapsed,
@@ -276,8 +273,6 @@ export function Sidebar({
   onMove: (project: string, name: string, targetProject: string) => void;
   /** Collapsed: hidden entirely (width zero), expanded via the top toolbar. */
   collapsed?: boolean;
-  /** Pseudo project id hosting the "no associated project" Chat sessions (`__chat__`). */
-  chatProjectIds?: string[];
   /** True until the first `listProjects` round-trip has answered. The list area is masked
    *  while it is true, so an empty list is never mistaken for "you have no projects yet". */
   projectsLoading?: boolean;
@@ -361,7 +356,7 @@ export function Sidebar({
   // deleted): a pinned row must stay resolvable, otherwise the
   // session disappears entirely (it is filtered out of the Projects group and never rendered in Pinned).
   const pinnedProjectIds = pinned.map((key) => splitPinKey(key)?.project ?? "");
-  const projectIdsKey = [...new Set([...chatProjectIds, ...projects.map((entry) => entry.id), ...pinnedProjectIds])]
+  const projectIdsKey = [...new Set([...projects.map((entry) => entry.id), ...pinnedProjectIds])]
     .filter((id): id is string => Boolean(id))
     .join("\n");
   useEffect(() => {
@@ -508,11 +503,8 @@ export function Sidebar({
     projects.map((entry) => [entry.id, entry.name]),
   );
 
-  // Candidates for "move to project": the Chat pseudo project + all projects (excluding the source project).
-  const moveTargets = [
-    ...chatProjectIds.map((id) => ({ id, name: "Chat" })),
-    ...projects.map((entry) => ({ id: entry.id, name: entry.name })),
-  ];
+  // Candidates for "move to project": all projects (excluding the source project).
+  const moveTargets = projects.map((entry) => ({ id: entry.id, name: entry.name }));
 
   /** Session row context menu: pin / rename / move to project / delete (with confirmation). */
   const sessionMenu = (entry: SessionEntry, group: "pinned" | "project", project: string) => {
@@ -659,7 +651,10 @@ export function Sidebar({
                 <Button variant="ghost" size="xs"  type="button"
                   role="option"
                   aria-selected={active}
-                  className="h-auto min-h-0 justify-start whitespace-normal active:scale-100 flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                  // `px-0` keeps the title on the row's `pl-rail-indent` column (no extra button inset), and
+                  // `hover:bg-transparent` keeps the hover background on the row only — the title is
+                  // plain text, it must not paint its own box inside the row's box.
+                  className="h-auto min-h-0 justify-start whitespace-normal active:scale-100 flex min-w-0 flex-1 items-center gap-1.5 px-0 text-left hover:bg-transparent"
                   onClick={() => {
                     if (!active) onSelect(project, entry.name);
                   }}>
@@ -727,9 +722,8 @@ export function Sidebar({
           <Button variant="ghost" size="xs"  type="button"
             className="h-auto min-h-0 justify-start whitespace-normal active:scale-100 flex h-9 w-full items-center gap-2 rounded-control px-2 text-body-sm hover:bg-selected"
             onClick={() => {
-              // New Chat = Codex-style empty session: create a lazy empty session in the current context (project or Chat).
+              // New Chat = Codex-style empty session: create a lazy empty session in the current project.
               if (activeProject) onNew(activeProject);
-              else if (chatProjectIds.length) onNew(chatProjectIds[0]);
               else onAddProject();
             }}>
             <SquarePen className="size-4 text-muted" />New session
@@ -744,12 +738,7 @@ export function Sidebar({
             </div>
             <div role="listbox" aria-label="Pinned sessions" className="flex flex-col gap-0.5">
               {pinnedEntries.map(({ project, entry }) =>
-                renderRow(
-                  entry,
-                  "pinned",
-                  project,
-                  chatProjectIds.includes(project) ? undefined : projectNameById[project],
-                ),
+                renderRow(entry, "pinned", project, projectNameById[project]),
               )}
             </div>
           </section>
@@ -925,7 +914,7 @@ export function Sidebar({
                               {visibleProjectSessions.map((session) => renderRow(session, "project", entry.id))}
                               {visibleProjectSessions.length < projectSessions.length && (
                                 <Button variant="ghost" size="xs" type="button"
-                                  className="flex h-8 animate-row-in items-center rounded-control pr-2 pl-rail-indent text-left text-body-sm text-muted transition-interactive hover:bg-quiet hover:text-ink"
+                                  className="flex h-8 animate-row-in items-center justify-center rounded-control px-2 text-body-sm text-muted transition-interactive hover:bg-quiet hover:text-ink"
                                   onClick={() =>
                                     setSessionLimits((prev) => ({
                                       ...prev,

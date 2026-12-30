@@ -4,6 +4,7 @@ import { AiMarkdown } from "@/components/ai/AiMarkdown";
 import { AiAssistantMarkdown } from "@/components/ai/AiAssistantMarkdown";
 import { AiToolActivityDisclosure } from "@/components/ai/AiToolActivityDisclosure";
 import { ToolArtifacts } from "@/components/ai/ToolArtifacts";
+import { TurnArtifacts } from "@/components/ai/TurnArtifacts";
 import { TextDisclosure } from "@/components/ai/TextDisclosure";
 import { ScrollArea } from "@/ui/scroll-area";
 import type { AiSegment } from "@/types/ai";
@@ -77,6 +78,8 @@ export function AssistantMessage({
           <AiAssistantMarkdown content={result.text} streaming={false} />
         </div>
       )}
+      {/* Appended, never reflowing: the turn's deliverables listed once the turn is over. */}
+      <TurnArtifacts segments={segments} streaming={streaming} />
     </div>
   );
 }
