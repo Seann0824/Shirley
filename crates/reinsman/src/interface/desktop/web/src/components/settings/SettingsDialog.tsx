@@ -97,7 +97,7 @@ export function SettingsDialog() {
       aria-labelledby={titleId}
       onClose={() => setQuery("")}
       onClick={(event) => { if (event.target === dialog.current) close(); }}
-      className="m-auto h-[min(56rem,92dvh)] w-[min(72rem,calc(100vw-1.5rem))] overflow-hidden rounded-sheet border border-line bg-canvas p-0 text-ink shadow-sheet backdrop:bg-black/40"
+      className="m-auto h-[min(56rem,92dvh)] w-[min(72rem,calc(100vw-1.5rem))] overflow-hidden rounded-sheet border border-line bg-canvas p-0 text-ink shadow-sheet backdrop:bg-scrim"
     >
       <div className="flex h-full min-h-0">
         {/* Left rail: search + grouped navigation. */}

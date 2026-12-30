@@ -11,7 +11,8 @@ type AiChatComposerProps = Omit<ComponentPropsWithoutRef<"form">, "children" | "
   id: string;
   label: string;
   value: string;
-  placeholder: string;
+  /** Optional: the product ships no in-box copy (the empty-chat screen carries the greeting). */
+  placeholder?: string;
   busy: boolean;
   disabled?: boolean;
   hasAttachments?: boolean;
@@ -51,7 +52,7 @@ export function AiChatComposer({
   id,
   label,
   value,
-  placeholder,
+  placeholder = "",
   busy,
   disabled,
   hasAttachments = false,

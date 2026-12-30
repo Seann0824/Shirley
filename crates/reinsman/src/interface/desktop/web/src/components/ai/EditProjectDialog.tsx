@@ -107,7 +107,7 @@ export function EditProjectDialog({
         event.preventDefault();
         onCancel();
       }}
-      className="m-auto w-[min(30rem,calc(100vw-1.5rem))] overflow-hidden rounded-sheet border border-line bg-canvas p-0 text-ink shadow-sheet backdrop:bg-black/40"
+      className="m-auto w-[min(30rem,calc(100vw-1.5rem))] overflow-hidden rounded-sheet border border-line bg-canvas p-0 text-ink shadow-sheet backdrop:bg-scrim"
     >
       <div className="flex flex-col">
         <div className="flex items-center justify-between px-5 pt-4 pb-2">

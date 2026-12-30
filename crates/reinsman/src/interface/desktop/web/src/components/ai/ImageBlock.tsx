@@ -32,14 +32,14 @@ export function ImageLightbox({ src, alt, caption, onClose }: {
         if (event.key === "Escape") event.stopPropagation();
       }}
       onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}
-      className="fixed inset-0 m-0 flex h-dvh max-h-none w-screen max-w-none flex-col items-center justify-center gap-3 border-0 bg-black/90 p-6 text-white backdrop:bg-black/40"
+      className="fixed inset-0 m-0 flex h-dvh max-h-none w-screen max-w-none flex-col items-center justify-center gap-3 border-0 bg-scrim-max p-6 text-ink backdrop:bg-scrim"
     >
       <button
         type="button"
         autoFocus
         aria-label="Close preview"
         onClick={onClose}
-        className="absolute top-4 right-4 z-10 rounded-control bg-black/50 p-2 text-white hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-white"
+        className="absolute top-4 right-4 z-10 rounded-control bg-scrim-strong p-2 text-ink hover:bg-ink/20 focus-visible:outline-2 focus-visible:outline-ink"
       >
         <X className="size-5" />
       </button>

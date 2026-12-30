@@ -1,15 +1,25 @@
 # Design tokens
 
-The desktop frontend (`crates/reinsman/src/interface/desktop/web`) declares its tokens in one
-`@theme` block — `src/styles/tokens.css`. This document is the contract for those tokens: what
-the scale is, which alias a component is allowed to name, and how the rule is enforced so it
-cannot silently drift back.
+The desktop frontend (`crates/reinsman/src/interface/desktop/web`) declares every design token
+in **one file — `src/styles/theme.css`** (Tailwind v4 `@theme`). It is the single source of
+truth for the whole system: role colors, line tints, radius, padding, typography (family /
+size / tracking / leading), shadows, motion (duration / easing / keyframes), plus the pieces
+generated *from* those tokens (the `duration-*` / `transition-interactive` utilities, the dark
+variant binding, the base layer and the global reduced-motion switch). `src/styles/index.css`
+holds only the component / markdown layer and must not spell a raw color or a one-off size.
+
+This document is the contract for those tokens: what the scale is, which alias a component is
+allowed to name, and how the rule is enforced so it cannot silently drift back.
 
 **Scope of this document: two families are closed — radius and padding.** Radius was the first,
 padding the second; both went end-to-end (inventory, scale, aliases, gate, migration). Color /
 typography / shadow / motion, and the rest of spacing (gap, margin, width/height) follow the same
 method, one family at a time (see "The next families" at the end) — nothing in those is decided
-here.
+here. What the color family *does* already guarantee is narrower and mechanical: every color the
+app paints is a `--color-*` token in `theme.css`. No component carries a hex, an `rgb()`, or a
+Tailwind palette class (`bg-black/40`, `bg-white`, `text-white`); when a new surface appeared
+(the flight map, modal scrims, the white iframe "paper", the scrollbar thumb) the value was
+promoted into the theme rather than left at the call site.
 
 ---
 
@@ -64,7 +74,7 @@ not a radius problem.
 they carry no number and survive `--radius-*: initial`. They stay as-is:
 
 * `rounded-full` — 9 uses, all *non-interactive* shapes: the switch track + its knob, the
-  scrollbar thumb, badges, the skeleton shimmer bar, the flight-map legend dots, the sidebar
+  scrollbar thumb, badges, the skeleton shimmer bar, the sidebar
   drag handle, the error-card icon disc, the minimap dot. A pill is a *shape*, not a corner
   size; folding it into the ramp would be a category error.
 * `rounded-none` — 3 uses, all resets (the transcript viewport, the disclosure trigger, the
@@ -93,7 +103,7 @@ our own, so a semantic token alone never gave us one vocabulary — the audit fo
 running side by side: our aliases (94 uses), Tailwind's steps (13), arbitrary values (6), plus
 two bare `border-radius` literals in `index.css`.
 
-`tokens.css` therefore opens the radius block with:
+`theme.css` therefore opens the radius block with:
 
 ```css
 --radius-*: initial;
@@ -113,7 +123,7 @@ which is why the gate below treats its absence as an error, not a warning.
 
 1. A component names a semantic alias, or `rounded-full` / `rounded-none`, and nothing else.
    No arbitrary `rounded-[7px]`, no Tailwind default step, no bare `rounded`.
-2. The numeric scale is used **only** inside `tokens.css`. `rounded-scale-3` in a component is a
+2. The numeric scale is used **only** inside `theme.css`. `rounded-scale-3` in a component is a
    violation even though it compiles: the alias layer is the whole point.
 3. Hand-written CSS (`border-radius:`) goes through `var(--radius-<alias>)`. The only accepted
    literals are `0`, `inherit`, and the `full` shape (`9999px` / `calc(infinity * 1px)`) — the
@@ -129,7 +139,7 @@ which is why the gate below treats its absence as an error, not a warning.
 ### When to add something
 
 * **Need a new corner size?** First check whether an existing alias fits; if it does not, add a
-  *scale* step and an alias in `tokens.css`, and record why here. Do not reach for arbitrary
+  *scale* step and an alias in `theme.css`, and record why here. Do not reach for arbitrary
   values, and do not add a second alias for an existing step without a distinct intent.
 * **Need a new intent on an existing step?** Add the alias (`--radius-x: var(--radius-scale-N)`),
   document it in the table above, and use it everywhere that intent appears.
@@ -138,7 +148,7 @@ which is why the gate below treats its absence as an error, not a warning.
 
 ## 4. What changed in this pass
 
-`tokens.css`:
+`theme.css`:
 
 | Before | After |
 | --- | --- |
@@ -159,8 +169,6 @@ Component migration (15 files; the whole `rounded` surface of `src/`):
 | `rounded-[4px]`, `rounded-[3px]` ×3 | `rounded-micro` | `Sidebar.tsx` tag, `FileChips.tsx` ×2 |
 | bare `rounded` ×2 | `rounded-micro` | `SkillSlashPopover.tsx`, `FileMentionPopover.tsx` |
 | `rounded-md` (6px) ×2 | `rounded-control` (8px) | `AiConversationTranscript.tsx`, `MessageCopyButton.tsx` |
-| `rounded-lg` (8px) ×5 | `rounded-card` (12px) | `FlightMap.tsx` ×3 status boxes, `FlightMapRenderer.tsx` ×2 |
-| `rounded-xl` (12px) / `rounded-xl` | `rounded-card` / `rounded-sheet` | `FlightMap.tsx` figure / expanded dialog |
 | `rounded-2xl` (16px) | `rounded-card` (12px) | `AiConversationSkeleton.tsx` user bubble skeleton |
 | `className="rounded-full"` on a `Button` ×2 | removed → `rounded-control` | `AiChatComposer.tsx` send + stop |
 | `border-radius: 0.3rem` | `var(--radius-micro)` | `styles/index.css` inline-code |
@@ -200,7 +208,7 @@ drives padding and nothing else. Probed in the real build: `--padding-<name>` em
 | kept on purpose (micro) | `0.5`(2px) · `1.5`(6px) — hairlines and dense chrome, ~30 usages |
 | **folded away** | `2.5`(10px) · `3.5`(14px) — the only two off-grid steps that had spread (15 usages) |
 
-Aliases, all in `src/styles/tokens.css`:
+Aliases, all in `src/styles/theme.css`:
 
 | Alias | Value | Intent |
 | --- | --- | --- |
@@ -288,7 +296,7 @@ would see) enforces:
 | R1 | arbitrary `rounded-[…]`, Tailwind default steps, bare `rounded` |
 | R2 | an unknown radius name (typo, or a step that was never declared) |
 | R3 | `rounded-scale-*` used in a component instead of an alias |
-| R4 | `--radius-*: initial` missing from `tokens.css` |
+| R4 | `--radius-*: initial` missing from `theme.css` |
 | R5 | a literal `border-radius:` in hand-written CSS |
 | R6 | a padding class that is neither a scale step nor a `--padding-*` alias — `2.5` / `3.5` fail with the fold target named |
 | R7 | an arbitrary padding value (`p-[13px]`) |
@@ -312,11 +320,40 @@ scale, alias the intents, close the gate, document it here:
 
 | Family | Known state going in |
 | --- | --- |
-| **Color** | 30+ tokens plus a shadcn alias layer; ~15 hard-coded color literals in components. Decide whether the shadcn aliases stay as a compatibility layer. |
+| **Color** | **Literals are gone (§7a).** What remains open is the *scale* pass: 30+ tokens plus a shadcn alias layer, and a decision on whether those aliases stay as a compatibility layer. |
 | **Typography** | 11 font-size steps, 6 tracking, 3 leading, 3 families; arbitrary sizes (`text-[0.875rem]` ×3) are the drift. |
 | **Spacing (rest)** | **Padding is closed (§5).** Gap / margin / width & height are still Tailwind's default ramp with no project tokens (`gap-*` 155, `m-*` 110, `size-*` 142 usages); arbitrary layout values remain (`max-w-[92%]` ×3, `max-w-[220px]`, `max-w-[80rem]`). |
 | **Shadow** | 6 tokens already; needs the "elevation has intent" pass. |
 | **Motion** | 5 durations / 3 easing tokens, but `duration-150` appears 13 times untokenized, plus `duration-150 ease-product` inside shared classes (`FIELD_SHELL`, `button.tsx`). |
+
+---
+
+## 7a. Color: the literals pass (done)
+
+The narrow half of the color family is closed: **no component paints a color that is not a
+`--color-*` token in `theme.css`.** A `grep` for `#[0-9a-fA-F]{3,8}`, `rgb(`, and the Tailwind
+palette classes (`bg-black`, `bg-white`, `text-white`, …) over `web/src` returns nothing; the
+scan gate (`npm run lint:tokens`) covers radius/padding in components, and the color side is
+currently held by review plus this note.
+
+What the pass did, in the order the drift showed up:
+
+| Where the value lived | What it became |
+| --- | --- |
+| `styles/tokens.css` + `styles/index.css` base layer / motion utilities | **`styles/theme.css`** — one file: `@theme`, the dark variant binding, the `duration-*` / `transition-interactive` utilities, the base layer, the global reduced-motion switch and the keyframes. `index.css` keeps only the component / markdown layer. |
+| `FlightMap.tsx` — 12 hex + 4 rgba, and a light/dark branch that duplicated every one of them | `--color-map-land` / `-land-emphasis` / `-border` / `-arc`, read once through `getComputedStyle`; the light branch deleted (the app is dark-only). **The component was then deleted, and the four `--color-map-*` tokens with it** — no consumer left. |
+| `bg-black/40` · `/50` · `/70` · `/90` modal backdrops | `--color-scrim` (40%) / `--color-scrim-strong` (70%) / `--color-scrim-max` (90%). |
+| `bg-white` on iframe / HTML artifact previews | `--color-paper` — the artifact renders its own white document; this is content, not a theme surface. |
+| `bg-white` switch knob, `text-white` / `bg-white/20` / `outline-white` on image chrome | `bg-ink` / `text-ink` / `bg-ink/20` / `outline-ink` — the foreground role, not a second white. |
+| `bg-ink/20 hover:bg-ink/35` (`ScrollArea`) vs `color-mix(… ink 22% …)` (`index.css` fallback) | `--color-scrollbar-thumb` / `--color-scrollbar-thumb-hover` — the two implementations had already drifted (20 vs 22%); one token now feeds both. |
+| streamdown's `bg-red-50` / `bg-red-100` / `text-red-600` · `700` · `800` (third-party error UI, pulled in by `@source`) | Re-pointed at `--color-danger-soft` / `--color-danger` / `--color-danger-ink` in a bridge block in `theme.css`, so the compiled CSS resolves those classes to our values instead of Tailwind's palette. |
+
+Two deliberate non-tokens, both commented at the site so a later `grep` does not "fix" them:
+
+* `mask-image: linear-gradient(…#000 …)` in `index.css` — `#000` is an **alpha mask channel**
+  (only its opacity is read), not a palette color.
+* `bg-black/10` — streamdown's image-hover overlay; an alpha tint inside a dependency we do not
+  fork. The only palette class left reachable from the app.
 
 ## 8. Known limits / open
 
@@ -326,8 +363,9 @@ scale, alias the intents, close the gate, document it here:
   tried and removed: it duplicated `control`'s step with no distinct intent. Decorative circles
   stay `rounded-full` and carry no token — if they ever need theming, that is a separate
   decision from corner size.
-* `docs/` covers two families — radius (§1–§4) and padding (§5); the others are listed above as
-  work not yet done.
+* `docs/` covers radius (§1–§4), padding (§5) and the color *literals* pass (§7a); the color
+  scale, typography, the rest of spacing, shadow and motion are listed above as work not yet
+  done.
 * Padding cannot use the `--…-*: initial` reset (§5), so Tailwind's numeric steps are still
   reachable from any component. The scale is therefore enforced by the gate (R6) rather than by
   the type system of the theme block — a step we never want (`2.5`, `3.5`) has to be refused, not
@@ -335,8 +373,8 @@ scale, alias the intents, close the gate, document it here:
 * `--padding-traffic-inset` (88px) and `--padding-rail-indent` (26px) are geometry, not rhythm:
   they follow the macOS window buttons and the sidebar icon rail. If either chrome changes, the
   token value changes and nothing else does — which is the point of naming them.
-* The gate reads the padding *class* surface only. Padding computed in JS (`FlightMap.tsx` passes
-  `padding: [6, 10]` to the layout algorithm) is not a UI token and is deliberately out of scope.
+* The gate reads the padding *class* surface only. Padding computed in JS for a chart layout is not a
+  UI token and is deliberately out of scope.
 * The gate reads `.ts/.tsx/.css` only. If a radius ever moves into a `.json` theme or a Rust-side
   HTML string, the gate will not see it.
 

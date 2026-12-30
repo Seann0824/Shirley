@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tokio::sync::Mutex;
 
@@ -40,6 +40,13 @@ const EVENT_NAME: &str = "agent://event";
 
 /// Content-free runtime-status channel (separate from `agent://event`, see `docs/agent-status.md`).
 const STATUS_EVENT_NAME: &str = "status://event";
+
+/// Label of the single window declared in `tauri.conf.json` (`app.windows[0].label`).
+const MAIN_WINDOW: &str = "main";
+
+/// The app canvas color (`--color-canvas` in `web/src/styles/tokens.css`). The native window
+/// and the webview are painted with it so that resizing the window never reveals a white edge.
+const CANVAS_COLOR: tauri::window::Color = tauri::window::Color(0x13, 0x13, 0x12, 0xff);
 
 /// Chat mode workspace root: `~/.reinsman/chat`.
 fn chat_root() -> PathBuf {
@@ -632,6 +639,16 @@ pub fn run(factory: crate::bootstrap::AgentFactory) -> std::io::Result<()> {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            // `tauri.conf.json`'s `backgroundColor` only reaches the *window* layer, so the
+            // *webview* layer is set here. On macOS this drops `drawsBackground` on the
+            // WKWebView, which is what stops the white flash while the window is resized
+            // quickly (the webview used to show its own white surface before the page repainted).
+            if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+                let _ = window.set_background_color(Some(CANVAS_COLOR));
+            }
+            Ok(())
+        })
         .register_uri_scheme_protocol(ASSET_SCHEME, |ctx, request| {
             asset_response(ctx.app_handle(), request.uri().path())
         })

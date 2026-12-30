@@ -87,7 +87,7 @@ const ScrollAreaScrollbar = forwardRef<
       data-scroll-area-scrollbar={orientation}
       {...props}
     >
-      <ScrollAreaPrimitive.Thumb className="relative flex-1 rounded-full bg-ink/20 transition-colors hover:bg-ink/35 before:absolute before:top-1/2 before:left-1/2 before:size-full before:min-h-11 before:min-w-11 before:-translate-x-1/2 before:-translate-y-1/2" />
+      <ScrollAreaPrimitive.Thumb className="relative flex-1 rounded-full bg-scrollbar-thumb transition-colors hover:bg-scrollbar-thumb-hover before:absolute before:top-1/2 before:left-1/2 before:size-full before:min-h-11 before:min-w-11 before:-translate-x-1/2 before:-translate-y-1/2" />
     </ScrollAreaPrimitive.Scrollbar>
   );
 });

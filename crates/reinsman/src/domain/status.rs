@@ -181,6 +181,10 @@ impl StateKeeper {
         s.liveness = Liveness::Idle;
         s.activity = None;
         s.current_tool = None;
+        // The turn clock stops with the turn: `seconds_since_turn_start` is null once idle, so a
+        // finished turn cannot keep counting up while the pill is still shown for another reason
+        // (e.g. context usage).
+        s.turn_started_at = None;
     }
 
     /// Reduce one SDK event into the state.
@@ -247,6 +251,7 @@ impl StateKeeper {
         s.liveness = Liveness::Idle;
         s.activity = None;
         s.current_tool = None;
+        s.turn_started_at = None;
         s.health = Health::Failed {
             kind: None,
             message: message.to_owned(),
@@ -397,6 +402,8 @@ fn finish(s: &mut Inner, stop: &StopReason) {
     s.liveness = Liveness::Idle;
     s.activity = None;
     s.current_tool = None;
+    // Stop the turn clock (see `end_turn`).
+    s.turn_started_at = None;
     s.health = match stop {
         StopReason::Completed | StopReason::Cancelled => Health::Healthy,
         StopReason::MaxStepsReached => Health::Failed {

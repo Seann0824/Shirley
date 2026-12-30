@@ -1,3 +1,19 @@
+/*
+ * Reinsman desktop 设计系统 —— 唯一的 token 来源（single source of truth）。
+ *
+ * 桌面端是**深色唯一主题**（`<html data-theme="dark">`，见 web/index.html）。
+ * 这里的 `@theme` 是全部设计 token：角色色 / 描边 / 圆角 / 间距 / 字体 / 字号 /
+ * 投影 / 动效（时长·缓动·关键帧）。组件只允许命名 token（`bg-surface` /
+ * `rounded-card` / `shadow-overlay` / `duration-quick` …），不得再写裸色值或魔法数字。
+ * 圆角与间距两族的契约（scale + alias 两层）见 docs/design-tokens.md。
+ *
+ * 结构（参照 Organic 设计系统的 theme.css）：
+ *   @theme   token 定义（Tailwind v4 从这里生成工具类）
+ *   变体 / 工具类 / base 层 / 关键帧   token 的派生用法
+ *   index.css 只保留组件与 markdown 层，不再有自己的色值。
+ */
+@import "tailwindcss";
+
 @theme {
   --font-display: "Songti SC", "STSong", "Noto Serif CJK SC", serif;
   --font-sans:
@@ -64,6 +80,20 @@
   --color-subtle-alt: var(--color-inset);
   --color-shimmer: #292927;
   --color-shimmer-light: #31312e;
+
+  /* 遮罩（对话框 backdrop / 图片与 HTML 产物的全屏查看器）。
+     三档：常规对话框 40%，产物灯箱 70%，全屏图片 90%。 */
+  --color-scrim: rgb(0 0 0 / 40%);
+  --color-scrim-strong: rgb(0 0 0 / 70%);
+  --color-scrim-max: rgb(0 0 0 / 90%);
+
+  /* 内容纸面：iframe / HTML 产物预览渲染的是它自己的白色文档，不是主题表面。 */
+  --color-paper: #ffffff;
+
+  /* 滚动条滑块 —— 一处取值，两种实现共用：Radix ScrollArea（bg-scrollbar-thumb）
+     和 index.css 里的 CSS fallback（.reinsman-scrollbar）。 */
+  --color-scrollbar-thumb: rgb(241 241 237 / 22%);
+  --color-scrollbar-thumb-hover: rgb(241 241 237 / 35%);
 
   --color-background: var(--color-canvas);
   --color-foreground: var(--color-ink);
@@ -139,9 +169,9 @@
      timing stays consistent across the app and can be retuned in one place.
      Durations are plain properties (Tailwind 4 has no `--duration-*` namespace --
      `duration-<number>` takes a raw number), so `duration-<role>` utilities are
-     registered in index.css. Easings use the `--ease-*` namespace and therefore
+     registered below in this file. Easings use the `--ease-*` namespace and therefore
      work as classes out of the box (`ease-product` / `ease-standard` / `ease-exit`).
-     Reduced motion is handled once, globally, in index.css. */
+     Reduced motion is handled once, globally, at the bottom of this file. */
   --duration-instant: 90ms; /* press / caret: must read as immediate */
   --duration-quick: 140ms; /* hover, focus, color + opacity on small surfaces */
   --duration-base: 180ms; /* default: row state, disclosure, icon reveal */
@@ -327,3 +357,124 @@
   }
 }
 
+/* Third-party palette bridge: streamdown (the markdown renderer we scan via @source and do
+   not fork) hard-codes Tailwind's red scale in its error UI (`bg-red-50` / `bg-red-100` /
+   `text-red-600` · `text-red-700` · `text-red-800`). Re-pointing exactly those names at the
+   danger tokens keeps the theme as the only source of color — the compiled CSS resolves the
+   third-party classes to our values instead of Tailwind's default palette. (`bg-black/10`,
+   its image-hover overlay, is an alpha tint on a third-party element; it is the one class
+   left as-is.) */
+@theme {
+  --color-red-50: var(--color-danger-soft);
+  --color-red-100: var(--color-danger-soft);
+  --color-red-600: var(--color-danger);
+  --color-red-700: var(--color-danger);
+  --color-red-800: var(--color-danger-ink);
+}
+
+/* Dark variant. The app is dark-only: `<html>` carries a static `data-theme="dark"` (see
+   index.html) and the `@theme` above is a single dark palette. Tailwind 4's default `dark:`
+   variant keys off `prefers-color-scheme`, so shiki's dark-mode utilities emitted by
+   streamdown (`dark:text-[var(--shiki-dark)]`, `dark:bg-[var(--shiki-dark-bg)]`) would
+   never activate; binding `dark:` to the attribute keeps them on unconditionally. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* ------------------------------------------------------------------ */
+/* Motion utilities, generated from the duration / easing tokens above.
+   Tailwind 4 has no `--duration-*` theme namespace (`duration-<number>` takes a raw
+   number), so the named roles are registered here. Component code names a role
+   (`duration-quick`), never a millisecond value; the numbers live in one place.
+   Easings already work as classes through the `--ease-*` namespace
+   (`ease-product` / `ease-standard` / `ease-exit`). */
+@utility duration-instant {
+  transition-duration: var(--duration-instant);
+}
+@utility duration-quick {
+  transition-duration: var(--duration-quick);
+}
+@utility duration-base {
+  transition-duration: var(--duration-base);
+}
+@utility duration-slow {
+  transition-duration: var(--duration-slow);
+}
+@utility duration-slower {
+  transition-duration: var(--duration-slower);
+}
+
+/* The "interactive surface" recipe: hover / selected / focus shifts plus the reveal of
+   row-level affordances. One class instead of spelling out `transition-property` and a
+   duration at each call site. `translate` / `scale` are listed because Tailwind 4 emits
+   those as independent properties, not as `transform`. */
+@utility transition-interactive {
+  transition-property: color, background-color, border-color, box-shadow, opacity, transform, translate, scale;
+  transition-duration: var(--duration-quick);
+  transition-timing-function: var(--ease-standard);
+}
+
+/* ------------------------------------------------------------------ */
+/* Base layer: the document shell. Everything here resolves a token from the `@theme`
+   above; no component layer should need to repeat any of it. */
+@layer base {
+  :root {
+    color: var(--color-ink);
+    background: var(--color-canvas);
+    /* Dark-only app: native form controls / scrollbars render dark too. */
+    color-scheme: dark;
+    font-family: var(--font-sans);
+    font-synthesis: none;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+    min-height: 100%;
+  }
+  body {
+    margin: 0;
+    min-width: 320px;
+    background: var(--color-canvas);
+    color: var(--color-ink);
+  }
+  body,
+  button,
+  input,
+  textarea {
+    font-family: var(--font-sans);
+  }
+  button,
+  a {
+    -webkit-tap-highlight-color: transparent;
+  }
+  /* Tailwind 4's preflight leaves `button` on the arrow cursor, so every control in the
+     app lost the hand. Restore it once here instead of repeating `cursor-pointer` on
+     each call site; disabled affordances (which are not clickable) are excluded. */
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  [role="menuitem"]:not([data-disabled]),
+  [role="option"]:not([aria-disabled="true"]),
+  [role="tab"]:not([aria-disabled="true"]),
+  [role="switch"]:not([aria-disabled="true"]),
+  summary {
+    cursor: pointer;
+  }
+}
+
+/* Reduced motion: the global switch for the motion scale above. The brand reveal
+   staggers with inline animation-delay + backwards fill; without dropping the delay
+   too, reduced motion would hide the wordmark until the last letter's delay elapsed. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+  .animate-brand-letter,
+  .animate-brand-rein,
+  .animate-brand-fade {
+    animation-delay: 0ms !important;
+  }
+}

@@ -14,7 +14,6 @@ import { mermaid } from "@streamdown/mermaid";
 import { cjk } from "@streamdown/cjk";
 import "katex/dist/katex.min.css";
 import { cn } from "@/ui/utils";
-import { FlightMapRenderer } from "@/components/ai/FlightMapRenderer";
 import { ImageBlock } from "@/components/ai/ImageBlock";
 
 const BASE_REMARK_PLUGINS = Object.values(defaultRemarkPlugins);
@@ -66,14 +65,11 @@ export function aiMarkdownExternalLinkProps(className: string | undefined) {
 // touch the Message / event protocol — a fenced block is still just a code block
 // in the body markdown flowing through the existing text pipeline.
 //
-// `flightmap` stays a custom fenced-block renderer (a ```flightmap block is
-// handed to FlightMap to draw a static map) and shares the same renderer slot.
 const MARKDOWN_PLUGINS: StreamdownProps["plugins"] = {
   code,
   math,
   mermaid,
   cjk,
-  renderers: [{ language: "flightmap", component: FlightMapRenderer }],
 };
 
 const BASE_COMPONENTS: Components = {

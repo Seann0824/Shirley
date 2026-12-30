@@ -1,5 +1,8 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<!-- The inline background repeats `--color-canvas` (#131312): it paints before any stylesheet
+       is parsed, so the first frame of the window is never white. Keep it in sync with
+       `src/styles/theme.css` and the native `backgroundColor` in `tauri.conf.json`. -->
+  <html lang="en" data-theme="dark" style="background: #131312">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />

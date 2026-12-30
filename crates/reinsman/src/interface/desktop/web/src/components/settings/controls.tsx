@@ -31,7 +31,7 @@ export function Switch({
     >
       <span
         className={cn(
-          "pointer-events-none block size-4 rounded-full bg-white shadow-sm transition-transform duration-150 ease-product",
+          "pointer-events-none block size-4 rounded-full bg-ink shadow-sm transition-transform duration-150 ease-product",
           checked ? "translate-x-5" : "translate-x-1",
         )}
       />

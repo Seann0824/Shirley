@@ -384,19 +384,19 @@ impl Tool for McpTool {
 
 ## 7. UI region plug-in (`ui` kind) -- two routes, do route A's registration point first
 
-**Background** (verified): `AiMarkdown.tsx` uses streamdown's `renderers` to register
-`{ language: "flightmap", component: FlightMapRenderer }` -- **the renderer is compiled into the web
-app**.
+**Background** (verified): `AiMarkdown.tsx` passes streamdown's `renderers` slot, and a renderer
+registered there -- **is compiled into the web app**. (The original example, a `flightmap` renderer
+for `FlightMap`, has since been removed; the slot is empty today.)
 
 ### 7.1 Route A: host-native renderer (trusted; no plug-in-ization before P4)
 
-The current flightmap state. **A plugin can only declare "I produce language X"; the renderer itself
+The rule this route enforces. **A plugin can only declare "I produce language X"; the renderer itself
 must be built in**. So route A's "plug-in-ization" = the plugin declares the fence language in the
 manifest, and it renders only when the host has the corresponding renderer **already built in**.
 
 ```json
 // ui declaration (deferred)
-{ "ui": [{ "kind": "fence", "language": "flightmap" }] }
+{ "ui": [{ "kind": "fence", "language": "my-fence" }] }
 ```
 
 **Do not do** "the plugin uploads renderer code into the main bundle" -- that requires recompiling,
@@ -425,20 +425,20 @@ postMessage and send rendering events back.
 
 | slot | Example | Route |
 | --- | --- | --- |
-| `message.fence:<lang>` | a flightmap code block | A (current) / B (target) |
+| `message.fence:<lang>` | a fenced code block in a custom language | A (current) / B (target) |
 | `composer.trailing` | the action on the right of the composer (the same slot as the model selector) | A |
 | `sidebar.panel` | an extra panel in the left column | A / B |
 | `tool.card:<name>` | a tool-specific result card | A / B |
 
-**Do `message.fence` first** -- there is a flightmap precedent, and the payoff is the most direct.
+**Do `message.fence` first** -- the (removed) flightmap renderer was the precedent, and the payoff is the most direct.
 
 ### 7.4 TUI capability declaration
 
-The TUI's `markdown.rs` **does not recognize** flightmap (a known gap). So when a plugin declares a UI
+The TUI's `markdown.rs` **does not recognize** custom fence languages (a known gap). So when a plugin declares a UI
 capability it **must carry an interface tag**:
 
 ```json
-{ "ui": [{ "kind": "fence", "language": "flightmap", "interfaces": ["desktop"] }] }
+{ "ui": [{ "kind": "fence", "language": "my-fence", "interfaces": ["desktop"] }] }
 ```
 
 On the TUI side, a fence whose `interfaces` does not include `tui` -> degrade to a code block. **This

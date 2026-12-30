@@ -298,19 +298,20 @@ on par with `SessionManager`.
 This is the part that most needs to be thought through first, because it decides the security model.
 **Split into two layers**:
 
-**Route A: host-native renderer (trusted, compile-time) -- the current state of flightmap**
+**Route A: host-native renderer (trusted, compile-time)**
 
-Status quo: `AiMarkdown.tsx` registers `{ language: "flightmap", component: FlightMapRenderer }` via
-streamdown's `renderers`. The renderer is **compiled into the web app** and lazy-loaded. **This is
-trusted code**; it can touch the React tree and call `invoke()`.
+Status quo: `AiMarkdown.tsx` passes streamdown's `renderers` slot. A renderer registered there is
+**compiled into the web app** and lazy-loaded. **This is trusted code**; it can touch the React
+tree and call `invoke()`. (The one renderer that ever used the slot -- `FlightMap` for a `flightmap`
+fence -- has since been removed, so the slot is empty today; this section describes the route it
+demonstrated.)
 
-- Use: **platform-exclusive** capability (flight is on this route). The rendering contract (the
-  `flightmap` language) + the data source (the flight skill) + the renderer together constitute
-  "platform-exclusive".
-- Plugin implication: a plugin can **declare** "I produce language `flightmap`", but **the renderer
+- Use: **platform-exclusive** capability. The rendering contract (the fenced language) + the data
+  source (a skill) + the renderer together constitute "platform-exclusive".
+- Plugin implication: a plugin can **declare** "I produce language `X`", but **the renderer
   itself still has to go into the main bundle** (compile-time). So route A's plugin extension point is
   "**registering the trigger condition of an already-built-in renderer**", not "uploading code". This
-  also explains why flight is exclusive -- the renderer is inside the host.
+  also explains why a host-native renderer is exclusive -- the code is inside the host.
 
 **Route B: isolated mounting (untrusted, runtime) -- MCP Apps / iframe**
 
@@ -330,19 +331,18 @@ Split the UI into **named slots**, and a plugin declares which slot it contribut
 
 | slot | Example | Rendering route |
 | --- | --- | --- |
-| `message.fence:<lang>` | a flightmap code block | A (trusted) or B (isolated) |
+| `message.fence:<lang>` | a fenced code block in a custom language | A (trusted) or B (isolated) |
 | `composer.trailing` | the action on the right of the send box (the same slot as the model selector) | A |
 | `sidebar.panel` | an extra panel in the left column | A / B |
 | `tool.card:<name>` | a dedicated result card for a tool | A / B |
 
-**Do `message.fence` first** -- it already has the flightmap precedent and gives the most direct
+**Do `message.fence` first** -- the (now removed) flightmap renderer already proved the route and it gives the most direct
 benefit (letting third parties define fence languages too).
 
 **7.2 Relationship to the TUI**
 
-The TUI's `markdown.rs` **does not recognize** flightmap (a known gap: `SkillContextProvider` is
-unaware of the interface, so in the TUI the model is advised to output `flightmap` but it degrades to
-raw JSON). UI pluggability is **naturally a desktop-only capability**; the TUI side can only degrade
+The TUI's `markdown.rs` **does not recognize** custom fence languages (a known gap: a renderer
+contract is desktop-only, so in the TUI such a block degrades to raw text). UI pluggability is **naturally a desktop-only capability**; the TUI side can only degrade
 to "an unknown fence is displayed as a code block". **This must be distinguished in the plugin
 declaration as an interface capability** -- otherwise it is again the old problem of "the skill
 contract being decoupled from the client's rendering capability".
@@ -372,9 +372,9 @@ contract being decoupled from the client's rendering capability".
 "flight is platform-exclusive" does not mean the code is secret, but that **it depends on a renderer
 inside the host**:
 
-- The **contract** of the `flight-map` skill is "output a `flightmap` fence" -- only a **client that
-  recognizes that fence** can render a map.
-- The renderer (`FlightMapRenderer`) is **compiled into Reinsman** (route A).
+- A flight skill's **contract** is "output a fence only a specific client recognizes" -- the map
+  renderer that understood it was compiled into Reinsman (route A) and has since been removed.
+- Data fetching is in the `flight-cli` / `hnair-cli` skills (scripts + sandbox).
 - Data fetching is in the `flight-cli` / `hnair-cli` skills (scripts + sandbox).
 
 So a "flight plugin" = 1 UI contract + 1 built-in renderer + N data-fetching skills. Another client

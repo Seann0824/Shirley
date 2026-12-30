@@ -12,7 +12,7 @@
  * a real accessible name (`aria-label` on the h1; the per-letter spans are aria-hidden so
  * screen readers do not spell the word out letter by letter).
  *
- * Timing lives in `tokens.css` (`--animate-brand-*`, `@keyframes brand-*`); the stagger is the
+ * Timing lives in `theme.css` (`--animate-brand-*`, `@keyframes brand-*`); the stagger is the
  * only thing set inline. The global prefers-reduced-motion rule in `index.css` collapses the
  * durations and the delays, which lands every element directly on its final state.
  */
@@ -70,8 +70,7 @@ export function BrandReveal() {
         className="brand-welcome-hint mt-4 max-w-sm animate-brand-fade text-body-sm text-muted"
         style={{ animationDelay: `${HINT_DELAY_MS}ms` }}
       >
-        Start chatting with Reinsman. Type <kbd className="font-utility">@</kbd> to reference
-        workspace files, or <kbd className="font-utility">/</kbd> to invoke a skill.
+        What are we working on today?
       </p>
     </div>
   );

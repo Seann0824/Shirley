@@ -71,7 +71,7 @@ export const MentionEditor = forwardRef<
     label: string;
     value: string;
     references: FileReference[];
-    placeholder: string;
+    placeholder?: string;
     disabled?: boolean;
     autoFocus?: boolean;
     className?: string;
@@ -83,7 +83,7 @@ export const MentionEditor = forwardRef<
     onAttachFiles: (files: File[]) => void;
   }
 >(function MentionEditor(
-  { id, label, value, references, placeholder, disabled, autoFocus, className, search, slash, onChange, onSubmit, onAttachFiles },
+  { id, label, value, references, placeholder = "", disabled, autoFocus, className, search, slash, onChange, onSubmit, onAttachFiles },
   ref,
 ) {
   const rootRef = useRef<HTMLDivElement>(null);

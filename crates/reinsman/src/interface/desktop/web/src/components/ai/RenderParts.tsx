@@ -327,7 +327,7 @@ function HtmlFile({ source, name, mime, bytes }: FileRendererProps) {
   if (!html) {
     return <GenericFile url={null} name={name} mime={mime} bytes={bytes} note="预览加载中或不可用" />;
   }
-  const frameClass = "w-full border-0 bg-white";
+  const frameClass = "w-full border-0 bg-paper";
   return (
     <>
       <div className="overflow-hidden rounded-control border border-line">
@@ -349,7 +349,7 @@ function HtmlFile({ source, name, mime, bytes }: FileRendererProps) {
           role="dialog"
           aria-modal="true"
           onClick={() => setOpen(false)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-scrim-strong p-6"
         >
           <iframe
             srcDoc={html}
@@ -388,7 +388,7 @@ function PdfFile({ url, name, mime, bytes }: FileRendererProps) {
         title="Open"
         className="block w-full overflow-hidden rounded-control border border-line"
       >
-        <iframe src={url} title={name} className="pointer-events-none h-60 w-full bg-white" />
+        <iframe src={url} title={name} className="pointer-events-none h-60 w-full bg-paper" />
       </button>
       <p className="mt-1 text-caption text-muted">
         {[name, mime, bytes === null ? null : formatBytes(bytes)].filter(Boolean).join(" · ")}
@@ -398,12 +398,12 @@ function PdfFile({ url, name, mime, bytes }: FileRendererProps) {
           role="dialog"
           aria-modal="true"
           onClick={() => setOpen(false)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-scrim-strong p-6"
         >
           <iframe
             src={url}
             title={name}
-            className="h-full w-full rounded-control bg-white shadow-2xl"
+            className="h-full w-full rounded-control bg-paper shadow-2xl"
           />
         </div>
       ) : null}

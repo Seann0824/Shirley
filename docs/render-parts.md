@@ -21,7 +21,7 @@
 | 2 | `apply_event` 对工具完成是 no-op | `interface/session/mod.rs:337-339` | 工具输出只活在**前端实时内存**里，切会话 / 重启即丢 |
 | 3 | 还原对话时跳过 tool 消息 | `items_from_messages` 的 `Message::Tool { .. } => {}`（`session/mod.rs:429`） | 同上，从日志重建的视图天然缺工具结果 |
 | 4 | 投影只取文本 | `content.as_text()` 只拼 `ContentPart::Text`（`sdk/src/message/mod.rs:118`） | 粘贴的图**已经持久化进 JSONL**，但还原时被静默丢弃：存了渲不出，渲得出存不下 |
-| 5 | 富渲染是硬编码闭集 | `AiToolActivityDisclosure.tsx` 的 `TOOL_LABELS`、`lib/structuredReport.ts`（正则扒 XML）、`FlightMap.tsx` / `BrowserView.tsx` | 新增媒介 = 改核心组件 + 改名字映射，等于没有口子 |
+| 5 | 富渲染是硬编码闭集 | `AiToolActivityDisclosure.tsx` 的 `TOOL_LABELS`、`lib/structuredReport.ts`（正则扒 XML）、`BrowserView.tsx` | 新增媒介 = 改核心组件 + 改名字映射，等于没有口子 |
 | 6 | 没有资产通道 | `tauri.conf.json` `csp: null`、无 `assetProtocol`；`shell.rs:696` 无读字节命令 | 即使 payload 说"这是图"，webview 也拿不到字节；唯一出路是 `data:` URL 把 base64 灌进 IPC 与日志 |
 | 7 | 非 web 界面没有降级契约 | 现状是靠 `AgentEventWire::Notice` 发一句"图片已降级" | TUI / 桌面端 / 日志 / 模型请求各自都要"认识新媒介"，否则就是空白 |
 

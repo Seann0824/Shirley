@@ -268,7 +268,7 @@ interleaved with body / thinking in event order.
 4.3.1's `@source` fix only solved "utility classes were not compiled into the output" -- streamdown's
 default styling itself still has a "marketing page" feel (`text-3xl` headings, `bg-muted` inline
 code, `my-4`/`space-y-4` large spacing), and it depends on a set of **shadcn-style tokens** that
-Reinsman's `tokens.css` does not fully provide. So "desktop markdown is less elegant than the TUI" is
+Reinsman's token file does not fully provide. So "desktop markdown is less elegant than the TUI" is
 a **two-layer problem**, and 4.3.1 only fixed the first layer. This subsection fixes the second
 layer: **no longer chasing pixel-for-pixel parity with shiwen, but directly benchmarking the TUI's
 (`crates/reinsman/src/interface/tui/markdown.rs`) typography and color scheme.**
@@ -276,9 +276,9 @@ layer: **no longer chasing pixel-for-pixel parity with shiwen, but directly benc
 Three concrete bugs (all fixed):
 
 1. **`--color-sidebar` undefined**. streamdown paints the code block / table outer container as
-   `bg-sidebar` + `border-sidebar`, and Reinsman's `tokens.css` has no such item -> these classes
+   `bg-sidebar` + `border-sidebar`, and Reinsman's token file has no such item -> these classes
    resolve to nothing, and the container has **no background, no border**. Fix: add
-   `--color-sidebar` to `tokens.css` (light `#f1f1ee` / dark `#20201e`, same family as inset).
+   `--color-sidebar` to `theme.css` (light `#f1f1ee` / dark `#20201e`, same family as inset).
 2. **`bg-muted` semantic conflict**. Reinsman treats `--color-muted` as a **text gray** (`#676763`),
    while streamdown uses `bg-muted` as a **light background** (inline code, table header) -> it
    becomes "dark gray background + dark text", with terrible contrast. Fix: in `index.css` change the
@@ -364,58 +364,6 @@ resumes streaming display; a start time already recorded in this process is reta
 Do not write UI unit tests. Static verification only runs the frontend typecheck and production
 build, which cannot replace the manual acceptance above.
 
-### 4.3.5 Chat flight-route map (code implemented, UI awaiting user acceptance)
-
-`AiMarkdown` registers a `flightmap` renderer; `FlightMapRenderer` loads the map and ECharts via
-lazy import, and isolates load/render failures with a local error boundary. `FlightMap` must first
-`echarts.use()` to install Geo, Tooltip, Lines, Scatter, EffectScatter, and Canvas, then register the
-base map and create the chart. Importing the extensions alone does not complete the registration;
-missing Canvas throws on initialization; without a local fallback this would white-screen the React
-chat interface.
-
-The map supports expanding to a large view, wheel/button zoom, drag to pan, reset, and clicking a
-place and a leg to see details. Geo uses `preserveAspect: "contain"` to keep the base map's aspect
-ratio; in ECharts 6, setting only `aspectScale` and then also specifying all four margins stretches
-the map by the container's width and height separately. Both the inline map and the expanded large
-view must fit proportionally. `flightMapLabels` measures text in screen pixels and re-avoids after
-zoom, pan, and size changes; it hides labels that do not fit at a small range, and progressively
-shows airport codes and notes as it zooms in. Hiding a label does not delete the place or leg; the
-full information is still in the detail area.
-
-`flightMapData` parses `path`, `closed`, and `routes`, connects them in explicit order, and shows
-arrows and leg numbers. The same airport is defined only once, and `path` may revisit it; round-trip /
-repeated legs are assigned different curvatures by direction, avoiding full overlap. Different legs
-may still cross on the plane, so zero crossings cannot be guaranteed for an arbitrary route map. Only
-messages with the old `origin + points` still render as radiating from the origin, and no itinerary
-is guessed from the title; a correct leg-by-leg map requires regenerating the message with `path` or
-`routes`. The output contract is in
-[flight-map skill](../.agents/skills/flight-map/SKILL.md).
-
-Manual acceptance (not executed, does not mean the UI passes):
-
-1. Run `cargo desktop` and open the session that previously caused a white screen; expect the map and
-   other messages to be viewable, and to be able to continue typing.
-2. Generate a map with multiple adjacent airports, zoom out until the labels are crowded, then zoom
-   in level by level; expect labels with no room to hide and reappear when there is room, and notes
-   to show at a higher zoom level.
-3. Click "Expand large view", use the wheel, the +/- buttons, and drag, then click reset; expect to
-   zoom/pan, and after reset all legs are visible. Both Esc and the close button should return to the
-   chat.
-4. Use `path: ["A", "B", "C"]` and `closed: true` (A/B/C must be defined places); expect A->B->C->A,
-   with numbering consistent with the arrow direction.
-5. Use `path: ["A", "B", "A", "B"]`; expect three legs to arc separately, and clicking the numbered
-   list to highlight the corresponding leg.
-6. Click a map marker, a leg, and the list below; expect the detail area to show the corresponding
-   code, note, direction, and leg order. Labels hidden at a small range are still viewable from the
-   list.
-7. Enter invalid JSON or a nonexistent airport reference; expect only the map card to show a parse
-   error, and the rest of the chat to remain operable.
-8. Change the window size and the light/dark theme; expect the map to re-fit, the text to re-avoid,
-   and switching theme to preserve the current zoom and pan position.
-9. Switch between a narrow window, a wide window, and the expanded large view, and zoom/reset;
-   expect the base map north-up and the outline proportions consistent, possibly with whitespace,
-   but not squashed or stretched by the container's width and height.
-
 ### 4.4 What to keep (the "chat interaction and UI" the user really likes)
 
 - `AiChatComposer`: auto-growing textarea, Enter to send / Shift+Enter for a newline, send / stop
@@ -426,7 +374,7 @@ Manual acceptance (not executed, does not mean the UI passes):
 - The visuals of the tool execution card / activity collapsible.
 - Fixed chat width (`max-w-190`, see 4.3.2).
 - Consecutive tool calls collected into a collapsible (see 4.3.2).
-- `tokens.css`'s warm-gray design language.
+- the token file's warm-gray design language.
 
 ### 4.5 Multi-project (multi-workspace) UX (**landed**)
 
@@ -585,7 +533,7 @@ layout, no PWA install path, no touch-specific CSS. Deleted: `lib/use-mobile-lay
 `mobile-web-app-capable`, the `manifest` link, `theme-color`, `apple-touch-icon`), the two mobile
 `@media` blocks in `styles/index.css` (`max-width: 767px` overlay sidebar + safe-area padding, and
 `(hover: none) and (pointer: coarse)` permanent disclosure of hover-only rows), and the
-`--animate-sheet-in` token with its `sheet-in` keyframes in `styles/tokens.css` (only the phone
+`--animate-sheet-in` token with its `sheet-in` keyframes in `styles/theme.css` (only the phone
 drawer used it; `--animate-overlay-in` stays for dialogs and other overlay surfaces). The JS branches went
 with them: `App.tsx` lost every `mobile` check (`sidebarCollapsed` reads the stored preference only,
 the toggle always persists, the `main.inert` drawer focus trap and the "collapse when the phone
@@ -778,7 +726,7 @@ from the `runtimes` table), with on-disk data untouched, lazily loaded again nex
 **M1 · minimal migration: render static fake data** (done)
 - [x] Extract `Bootstrap` + `Mode` dispatch in `main.rs` (TUI behavior unchanged)
 - [x] Create `crates/reinsman/src/interface/desktop/` (Tauri 2 shell) + `crates/reinsman/src/interface/desktop/web/` (React+TS+Vite+Tailwind 4)
-- [x] copy the components from 4.1 and `tokens.css`, removing the shiwen import (`@shiwen/ui` -> local)
+- [x] copy the components from 4.1 and the token file, removing the shiwen import (`@shiwen/ui` -> local)
 - [x] Delete the custom logic from 4.2 (keep the approval-path code, do not render it in phase one)
 - [x] Frontend `npm run dev` renders a fake conversation with a mock bridge (not depending on the Tauri shell)
 
@@ -825,10 +773,28 @@ from the `runtimes` table), with on-disk data untouched, lazily loaded again nex
   explicit acceptance (already asked).~~ -> **Confirmed allowed**: the user accepts introducing the
   Node/npm/Vite build chain.
 - **`streamdown` size**: the bundle size and offline availability need to be evaluated.
-- **CJK fonts**: `tokens.css` depends on system fonts such as Songti / PingFang, which need a
+- **CJK fonts**: `theme.css` depends on system fonts such as Songti / PingFang, which need a
   cross-platform fallback.
 - ~~**Session consistency between the window and the TUI**: the two interfaces share the session
   catalog, so it needs to be confirmed whether "only one interface at a time" or coexistence is
   allowed.~~ -> **Decided: coexistence is allowed, no lock.** The two interfaces each scan the same
   `~/.reinsman/workspaces/<workspace-id>/sessions`, and when the same session is written by both sides at the same time,
   overwriting each other is **known and acceptable** behavior (no lock, no coordination).
+
+### 4.7 Window background color (**landed**)
+
+The app canvas is `--color-canvas: #131312` (`web/src/styles/theme.css`). The native window
+must be painted with that same color, otherwise resizing the window reveals a white edge and
+fast drag-resize flashes white. Three places are kept in sync (all `#131312`):
+
+- `crates/reinsman/tauri.conf.json` -> `app.windows[].backgroundColor` — reaches only the
+  **window** layer (`tauri-runtime-wry` passes `config.background_color` to the window builder;
+  `WebviewBuilder::from_config` does not read it, so the webview keeps its default white).
+- `crates/reinsman/src/interface/desktop/shell.rs` -> `CANVAS_COLOR` + `set_background_color`
+  in `.setup` — this is what reaches the **webview** layer. On macOS wry sets
+  `drawsBackground=false` on the WKWebView and `underPageBackgroundColor` (macOS 12+), which is
+  the part that actually kills the white flash during resize.
+- `web/index.html` -> inline `style="background: #131312"` on `<html>` — paints the first frame
+  before any stylesheet is parsed.
+
+Changing the canvas token therefore means updating all three.

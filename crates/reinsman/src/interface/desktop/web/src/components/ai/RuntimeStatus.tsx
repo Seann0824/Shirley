@@ -1,4 +1,4 @@
-import { Clock, LoaderCircle, X } from "lucide-react";
+import { Clock, X } from "lucide-react";
 import { cn } from "@/ui/utils";
 import { stripTokens } from "@/lib/file-mentions/editor-dom";
 import type { PendingTurn } from "@/lib/session-view";
@@ -59,17 +59,16 @@ export function StatusPill({
                   : status.activity === "model_call"
                     ? "thinking"
                     : "working";
-  const spinning = compressing || (status ? !stalled && status.liveness !== "idle" : false);
   return (
-    <div className={cn("mx-3 mb-1 flex items-center gap-2 text-caption", tone)} role="status" aria-live="polite">
-      {spinning && (
-        <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
-      )}
+    <div className={cn("mx-6 mb-1 flex items-center gap-2 text-caption", tone)} role="status" aria-live="polite">
       {label && <span>{label}</span>}
       {percent !== null && (
         <span className="font-utility">Context {percent}%</span>
       )}
-      {seconds !== null && !stalled && (
+      {/* The elapsed counter belongs to a live turn: the backend clears the turn clock on
+          finish / error, and this guard keeps it from surviving on a stale snapshot. A
+          just-started turn has nothing to report yet, so 0s is skipped rather than shown. */}
+      {seconds !== null && seconds > 0 && !stalled && !idle && (
         <span className="font-utility">· worked for {seconds}s</span>
       )}
     </div>

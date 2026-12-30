@@ -1253,7 +1253,6 @@ export function App() {
         id="reinsman-composer"
         label="Send message"
         value={stripTokens(input)}
-        placeholder="Message Reinsman… (@ to reference files, / to invoke a skill)"
         busy={busy}
         hasAttachments={attachments.length > 0}
         uploading={uploadCount > 0}
@@ -1309,7 +1308,6 @@ export function App() {
             label="Send message"
             value={input}
             references={references}
-            placeholder="Message Reinsman… (@ to reference files, / to invoke a skill)"
             autoFocus
             search={mentionSearch}
             slash={slashSearch}

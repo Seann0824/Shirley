@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>设计系统与组件规范审计 · Reinsman 桌面端前端</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:#0b0d10;color:#e7e9ee;font:15px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB",sans-serif}
+.wrap{max-width:1080px;margin:0 auto;padding:48px 24px 96px}
+h1{font-size:30px;line-height:1.25;margin:0 0 8px;letter-spacing:-.02em}
+h2{font-size:19px;margin:44px 0 12px;letter-spacing:-.01em;border-bottom:1px solid #1c2027;padding-bottom:8px}
+h3{font-size:15px;margin:26px 0 8px;color:#c9cedb}
+.sub{color:#8b93a3;margin:0 0 28px;font-size:14px}
+p{color:#c3c8d4;margin:10px 0}
+code{font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:#151920;border:1px solid #212632;border-radius:4px;padding:1px 5px;color:#b9c2d6}
+code.m{background:#12161c;color:#8ea2c4;border-color:#1b2129}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:24px 0 8px}
+.kpi{background:#11141a;border:1px solid #1e232c;border-radius:10px;padding:14px 16px}
+.kpi .n{font-size:26px;font-weight:600;letter-spacing:-.02em;line-height:1.1}
+.kpi .l{font-size:12px;color:#858d9c;margin-top:6px}
+.kpi.ok .n{color:#5fd39a}.kpi.warn .n{color:#e0b25c}.kpi.bad .n{color:#e8736a}
+table{width:100%;border-collapse:collapse;margin:12px 0;font-size:13.5px}
+th{text-align:left;color:#8b93a3;font-weight:500;font-size:12px;text-transform:uppercase;letter-spacing:.04em;padding:8px 10px;border-bottom:1px solid #222731}
+td{padding:8px 10px;border-bottom:1px solid #171b22;vertical-align:top;color:#c3c8d4}
+tr:hover td{background:#0f1319}
+.tbl.compact td,.tbl.compact th{padding:5px 8px;font-size:12.5px}
+details{border:1px solid #1e232c;border-radius:8px;margin:10px 0;background:#0f1218;overflow:hidden}
+summary{cursor:pointer;padding:11px 14px;font-size:13.5px;color:#d5dae6}
+summary:hover{background:#12161d}
+details > .tbl{margin:0;border-top:1px solid #1e232c}
+.hint{color:#7e8695;font-weight:400;font-size:12.5px;margin-left:8px}
+.sev{font-size:11px;font-weight:600;padding:2px 7px;border-radius:99px;text-transform:uppercase;letter-spacing:.05em}
+.sev.high{background:#3a1512;color:#e8736a}.sev.mid{background:#3a2c12;color:#e0b25c}.sev.low{background:#20262f;color:#9aa3b3}
+.tag{display:inline-block;font-size:11.5px;background:#171b24;border:1px solid #232935;color:#97a1b4;border-radius:4px;padding:1px 6px;margin:1px 3px 1px 0;white-space:nowrap}
+.verdict{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:16px 0}
+@media(max-width:720px){.verdict{grid-template-columns:1fr}}
+.card{background:#11141a;border:1px solid #1e232c;border-radius:10px;padding:16px 18px}
+.card h4{margin:0 0 10px;font-size:13px;letter-spacing:.03em;text-transform:uppercase;color:#8b93a3}
+.card ul{margin:0;padding-left:18px;color:#c3c8d4;font-size:13.5px;line-height:1.75}
+.card.yes{border-color:#1d3a2c}.card.no{border-color:#3a2019}
+blockquote{margin:16px 0;padding:12px 16px;background:#11141a;border-left:3px solid #e0b25c;border-radius:0 8px 8px 0;color:#c9cedb;font-size:14px}
+.foot{margin-top:56px;color:#69707e;font-size:12.5px;border-top:1px solid #1c2027;padding-top:16px}
+</style></head><body><div class="wrap">
+
+<h1>设计系统与组件规范审计</h1>
+<p class="sub">Reinsman 桌面端前端 · <code>crates/reinsman/src/interface/desktop/web/src</code> · 审计日 2026-12-30 · 扫描 50 个 tsx/ts 文件、126 个 token、13 个 ui 文件</p>
+
+<div class="kpis">
+  <div class="kpi ok"><div class="n">0</div><div class="l">硬编码色值（hex / rgb / color-mix / 调色板类）</div></div>
+  <div class="kpi bad"><div class="n">61</div><div class="l">手写原生控件（button/input/textarea/dialog）</div></div>
+  <div class="kpi warn"><div class="n">40</div><div class="l">绕过 token 的魔法值（动效/阴影/字号）</div></div>
+  <div class="kpi warn"><div class="n">34</div><div class="l">从未被组件引用的 token（其中 24 个搁浅）</div></div>
+  <div class="kpi bad"><div class="n">1</div><div class="l">失效的自动门禁（lint:tokens 崩溃）</div></div>
+</div>
+
+<h2>一、直接回答：SettingsModal 到底用没用设计系统</h2>
+<p><b>一半用了。</b>颜色、圆角、阴影、间距这些 <em>token 层</em> 它在用（<code>rounded-sheet</code> <code>shadow-sheet</code> <code>bg-scrim</code> <code>px-sheet</code> <code>border-line</code> <code>text-body-sm</code> …），容器和按钮也确实拿了共享组件（<code>Button</code> / <code>ScrollArea</code> / <code>Select</code> / <code>cn</code>）。
+但 <b>控件层几乎全是手写的</b>：弹窗壳体、搜索框、侧栏导航项、11 个表单输入、4 个复选框、textarea、折叠区、删除确认，全部没用（或者没有）设计系统组件。原因是 <code>ui/</code> 里根本没有 dialog / input / switch / checkbox 这几个原语，而设置页是照着参考设计一次性写出来的，没有回头把缺的原语补进设计系统。</p>
+
+<div class="verdict">
+  <div class="card yes"><h4>确实用了设计系统</h4><ul>
+    <li><code>Button</code>（<code>icon-sm/ghost</code>、<code>sm/primary</code>、<code>sm/danger</code>）</li>
+    <li><code>ScrollArea</code>（三处滚动区，遵守了「不许原生滚动条」）</li>
+    <li><code>Select</code>（协议 / 工具调用 / reasoning effort / 默认模型）</li>
+    <li><code>cn</code>（<code>@/ui/utils</code>）</li>
+    <li>token 类名：<code>rounded-sheet</code> <code>shadow-sheet</code> <code>backdrop:bg-scrim</code> <code>border-line</code> <code>bg-canvas</code> <code>bg-surface</code> <code>bg-selected</code> <code>hover:bg-quiet</code> <code>px-sheet</code> <code>pb-sheet</code> <code>px-row-x</code> <code>py-row-y</code> <code>px-field</code> <code>text-body-sm</code> <code>text-caption</code> <code>text-label</code> <code>text-title-sm</code> <code>rounded-control</code> <code>rounded-card</code></li>
+    <li>色值、调色板类：<b>0 处</b>（上一轮清理的成果守住了）</li>
+  </ul></div>
+  <div class="card no"><h4>没有用设计系统 / 规范</h4><ul>
+    <li><b>弹窗壳体手写</b>：<code>SettingsDialog.tsx:95</code> 原生 <code>&lt;dialog&gt;</code> + 第 100 行一长串 class；<code>EditProjectDialog.tsx:110</code> 几乎逐字复制了同一串 → 缺 <code>ui/dialog</code></li>
+    <li><b>搜索框手写</b>：<code>SettingsDialog.tsx:109-117</code> 裸 <code>&lt;input&gt;</code> + 自拼外壳（第三套输入框样式）</li>
+    <li><b>输入框样式抄了第二套</b>：<code>ProviderSettingsPanel.tsx:10</code> 的 <code>const field</code> 与设计系统的 <code>ui/field.ts FIELD_SHELL</code> 并存且<b>配方不同</b>（<code>rounded-control/border-line/bg-canvas</code>、无 hover、无 shadow、用 <code>focus:</code> 而非 <code>focus-within:</code>），而 <code>FIELD_SHELL</code> 只被 <code>AiChatComposer</code> 用</li>
+    <li><b>11 个裸 <code>&lt;input&gt;</code></b>（<code>ProviderSettingsPanel</code>:153–180）+ 1 个（<code>SettingsDialog:111</code>）</li>
+    <li><b>4 个完全没有样式的原生 checkbox</b>（<code>ProviderSettingsPanel:158/167/174/180</code>）—— 深色主题里直接露出浏览器默认控件</li>
+    <li><b>裸 <code>&lt;textarea&gt;</code></b>（<code>ProviderSettingsPanel:162</code>），而 <code>ui/textarea.tsx</code> 存在且 <code>AiChatComposer</code> 在用</li>
+    <li><b>原生 <code>&lt;details&gt;</code> 折叠区</b>（<code>ProviderSettingsPanel:160/171</code>），而 <code>ui/collapsible</code> 存在且 Sidebar / SubagentSection / TaskCard / TextDisclosure 都在用</li>
+    <li><b>Switch 不是设计系统组件</b>：<code>role="switch"</code> 的开关写在 <code>components/settings/controls.tsx:6</code>（特性目录），不在 <code>ui/</code>；还用了 <code>duration-150</code>×2 与 <code>shadow-sm</code></li>
+    <li><b>删除用 <code>window.confirm</code></b>（<code>ProviderSettingsPanel:84</code>），没走自绘对话框</li>
+    <li><b>侧栏导航项是裸 <code>&lt;button&gt;</code></b>（<code>SettingsDialog:131</code>）手拼选中态</li>
+    <li><b>动效/阴影绕开 token</b>：<code>animate-spin</code>（182 行）、<code>duration-150</code>、<code>shadow-sm</code>；系统里的 <code>animate-dialog-in/out</code>、<code>animate-spin-soft</code> 从未被任何组件引用</li>
+  </ul></div>
+</div>
+
+<blockquote><b>根因</b>：设置页是先按参考设计写出来、再往里填 token 的；缺的原语没有回流到 <code>ui/</code>。于是「用 token」这件事做到了，「用组件」这件事没做到——两套输入框样式、三个手写 dialog、一个游离在特性目录里的 Switch 就是结果。</blockquote>
+
+<h2>二、设计系统缺的原语（结构性缺口）</h2>
+<p>这些是设置页不得不手写的直接原因，也是整个项目里 55 处裸控件的来源。</p>
+<table class="tbl"><thead><tr><th>缺失原语</th><th>现状</th><th>被手写替代的地方</th></tr></thead><tbody>
+<tr><code>ui/dialog</code><td>无。3 处原生 &lt;code&gt;&amp;lt;dialog&amp;gt;&lt;/code&gt;，各自手写壳体</td><code>SettingsDialog:95</code>、<code>EditProjectDialog:103</code>、<code>ImageBlock:27</code>；前三者有 2 处壳体 class 几乎逐字重复</tr>
+<tr><code>ui/input</code><td>无。&lt;code&gt;ui/field.ts&lt;/code&gt; 只导出 &lt;code&gt;FIELD_SHELL&lt;/code&gt; 字符串，且只被 composer 用</td><code>ProviderSettingsPanel</code> 11 处、<code>SettingsDialog</code> 1 处、<code>EditProjectDialog</code> 1 处、<code>Sidebar</code> 2 处、<code>App.tsx</code> 2 处、<code>FileMentionPopover</code> 1 处</tr>
+<tr><code>ui/switch</code><td>无。开关写在 &lt;code&gt;components/settings/controls.tsx&lt;/code&gt;</td><td>设置页的 Switch（&lt;code&gt;role=switch&lt;/code&gt;）本应是通用原语</td></tr>
+<tr><code>ui/checkbox</code><td>无。4 处原生 checkbox 零样式</td><code>ProviderSettingsPanel:158/167/174/180</code>——深色主题下是浏览器默认外观</tr>
+<tr><code>ui/tabs</code> / <code>ui/tooltip</code><td>无</td><td>暂无大规模手写，但设置页的分组导航就是 tabs 形态</td></tr>
+</tbody></table>
+
+<h2>三、全项目违规清单（102 处）</h2>
+<p class="sub" style="margin-top:0">口径：已剔除注释、剔除 <code>ui/</code> 库内部合法用法（<code>select.tsx:160/207</code>、<code>context-menu.tsx:53</code> 的 <code>&lt;button&gt;</code> 是组件定义本身；<code>textarea.tsx:9</code> 是 Textarea 的定义）。</p>
+<table class="tbl"><thead><tr><th>严重度</th><th>规则</th><th>命中</th><th>该用什么</th></tr></thead><tbody>
+<tr><span class="sev mid">mid</span><code>raw-button</code><td>40</td><td>原生 &amp;lt;button&amp;gt; —— 应用 Button/buttonVariants（或补齐缺失原语）</td></tr>
+<tr><span class="sev high">high</span><code>raw-input</code><td>17</td><td>原生 &amp;lt;input&amp;gt; —— 没有 ui/input，抄了第二套输入框样式</td></tr>
+<tr><span class="sev mid">mid</span><code>raw-textarea</code><td>1</td><td>原生 &amp;lt;textarea&amp;gt; —— ui/textarea.tsx 存在</td></tr>
+<tr><span class="sev high">high</span><code>raw-dialog</code><td>3</td><td>原生 &amp;lt;dialog&amp;gt; —— 没有 ui/dialog，modal 壳体被复制</td></tr>
+<tr><span class="sev mid">mid</span><code>duration150</code><td>9</td><td>duration-150 —— 不在 duration 量表上（90/140/180/240/320ms）</td></tr>
+<tr><span class="sev mid">mid</span><code>tw-animate</code><td>13</td><td>animate-spin —— 系统有 animate-spin-soft</td></tr>
+<tr><span class="sev mid">mid</span><code>tw-shadow</code><td>9</td><td>Tailwind 默认阴影 —— 系统有 shadow-card/nav/overlay/detail/snapshot</td></tr>
+<tr><span class="sev mid">mid</span><code>tw-typesize</code><td>6</td><td>Tailwind 默认字号 —— 系统有 text-* 别名（0.5rem–2.375rem）</td></tr>
+<tr><span class="sev high">high</span><code>arb-text</code><td>3</td><td>text-[0.875rem] —— 魔法字号，且 14px 不在字阶上</td></tr>
+<tr><span class="sev low">low</span><code>confirm</code><td>1</td><td>window.confirm —— 系统内有自绘 dialog 语境，未统一</td></tr>
+</tbody></table>
+<p>按族展开到行号：</p>
+<details><summary><b>raw-button</b> · 40 处 <span class="hint">原生 &lt;button&gt; —— 应用 Button/buttonVariants（或补齐缺失原语）</span></summary><table class="tbl compact"><thead><tr><th>位置</th><th>命中</th></tr></thead><tbody>
+<tr><code>components/ShellControls.tsx:12</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/Sidebar.tsx:43</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/Sidebar.tsx:541</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/Sidebar.tsx:553</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/Sidebar.tsx:596</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/Sidebar.tsx:661</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/Sidebar.tsx:718</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/Sidebar.tsx:837</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/Sidebar.tsx:865</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/ai/AiConversationMinimap.tsx:191</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/ai/AiConversationTranscript.tsx:114</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/ai/ChatAttachments.tsx:105</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/ai/ComposerAddMenu.tsx:115</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/ai/EditProjectDialog.tsx:106</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/ai/EditProjectDialog.tsx:142</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/ai/EditProjectDialog.tsx:158</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/ai/EditProjectDialog.tsx:171</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/ai/ImageBlock.tsx:37</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/ai/ImageBlock.tsx:74</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/ai/MessageCopyButton.tsx:48</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/ai/ModelSelector.tsx:119</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/ai/ModelSelector.tsx:146</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/ai/NewChatControls.tsx:55</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/ai/NewChatControls.tsx:75</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/ai/NewChatControls.tsx:101</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/ai/NewChatControls.tsx:117</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/ai/RenderParts.tsx:291</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/ai/RenderParts.tsx:333</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/ai/RuntimeStatus.tsx:79</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/ai/SubagentSection.tsx:89</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/ai/SubagentSection.tsx:113</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/settings/ProviderSettingsPanel.tsx:130</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/settings/ProviderSettingsPanel.tsx:163</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/settings/SettingsDialog.tsx:124</code><code class='m'>&lt;button</code></tr>
+<tr><code>components/settings/controls.tsx:18</code><code class='m'>&lt;button</code></tr>
+<tr><code>lib/file-mentions/FileChips.tsx:71</code><code class='m'>&lt;button</code></tr>
+<tr><code>lib/file-mentions/FileMentionPopover.tsx:95</code><code class='m'>&lt;button</code></tr>
+<tr><code>lib/file-mentions/FileMentionPopover.tsx:114</code><code class='m'>&lt;button</code></tr>
+<tr><code>lib/slash/SkillSlashPopover.tsx:62</code><code class='m'>&lt;button</code></tr>
+<tr><code>lib/slash/SkillSlashPopover.tsx:80</code><code class='m'>&lt;button</code></tr>
+</tbody></table></details>
+<details><summary><b>raw-input</b> · 17 处 <span class="hint">原生 &lt;input&gt; —— 没有 ui/input，抄了第二套输入框样式</span></summary><table class="tbl compact"><thead><tr><th>位置</th><th>命中</th></tr></thead><tbody>
+<tr><code>App.tsx:1272</code><code class='m'>&lt;input</code></tr>
+<tr><code>components/Sidebar.tsx:580</code><code class='m'>&lt;input</code></tr>
+<tr><code>components/Sidebar.tsx:797</code><code class='m'>&lt;input</code></tr>
+<tr><code>components/ai/EditProjectDialog.tsx:120</code><code class='m'>&lt;input</code></tr>
+<tr><code>components/settings/ProviderSettingsPanel.tsx:146</code><code class='m'>&lt;input</code></tr>
+<tr><code>components/settings/ProviderSettingsPanel.tsx:149</code><code class='m'>&lt;input</code></tr>
+<tr><code>components/settings/ProviderSettingsPanel.tsx:150</code><code class='m'>&lt;input</code></tr>
+<tr><code>components/settings/ProviderSettingsPanel.tsx:151</code><code class='m'>&lt;input</code></tr>
+<tr><code>components/settings/ProviderSettingsPanel.tsx:154</code><code class='m'>&lt;input</code></tr>
+<tr><code>components/settings/ProviderSettingsPanel.tsx:160</code><code class='m'>&lt;input</code></tr>
+<tr><code>components/settings/ProviderSettingsPanel.tsx:163</code><code class='m'>&lt;input</code></tr>
+<tr><code>components/settings/ProviderSettingsPanel.tsx:163</code><code class='m'>&lt;input</code></tr>
+<tr><code>components/settings/ProviderSettingsPanel.tsx:165</code><code class='m'>&lt;input</code></tr>
+<tr><code>components/settings/ProviderSettingsPanel.tsx:167</code><code class='m'>&lt;input</code></tr>
+<tr><code>components/settings/ProviderSettingsPanel.tsx:173</code><code class='m'>&lt;input</code></tr>
+<tr><code>components/settings/SettingsDialog.tsx:104</code><code class='m'>&lt;input</code></tr>
+<tr><code>lib/file-mentions/FileMentionPopover.tsx:62</code><code class='m'>&lt;input</code></tr>
+</tbody></table></details>
+<details><summary><b>raw-textarea</b> · 1 处 <span class="hint">原生 &lt;textarea&gt; —— ui/textarea.tsx 存在</span></summary><table class="tbl compact"><thead><tr><th>位置</th><th>命中</th></tr></thead><tbody>
+<tr><code>components/settings/ProviderSettingsPanel.tsx:155</code><code class='m'>&lt;textarea</code></tr>
+</tbody></table></details>
+<details><summary><b>raw-dialog</b> · 3 处 <span class="hint">原生 &lt;dialog&gt; —— 没有 ui/dialog，modal 壳体被复制</span></summary><table class="tbl compact"><thead><tr><th>位置</th><th>命中</th></tr></thead><tbody>
+<tr><code>components/ai/EditProjectDialog.tsx:92</code><code class='m'>&lt;dialog</code></tr>
+<tr><code>components/ai/ImageBlock.tsx:27</code><code class='m'>&lt;dialog</code></tr>
+<tr><code>components/settings/SettingsDialog.tsx:88</code><code class='m'>&lt;dialog</code></tr>
+</tbody></table></details>
+<details><summary><b>duration150</b> · 9 处 <span class="hint">duration-150 —— 不在 duration 量表上（90/140/180/240/320ms）</span></summary><table class="tbl compact"><thead><tr><th>位置</th><th>命中</th></tr></thead><tbody>
+<tr><code>components/ai/AggregatedToolErrorCard.tsx:62</code><code class='m'>duration-150</code></tr>
+<tr><code>components/ai/AiConversationMinimap.tsx:206</code><code class='m'>duration-150</code></tr>
+<tr><code>components/ai/TaskCard.tsx:47</code><code class='m'>duration-150</code></tr>
+<tr><code>components/ai/TextDisclosure.tsx:54</code><code class='m'>duration-150</code></tr>
+<tr><code>components/settings/controls.tsx:26</code><code class='m'>duration-150</code></tr>
+<tr><code>components/settings/controls.tsx:34</code><code class='m'>duration-150</code></tr>
+<tr><code>ui/button.tsx:7</code><code class='m'>duration-150</code></tr>
+<tr><code>ui/field.ts:3</code><code class='m'>duration-150</code></tr>
+<tr><code>ui/textarea.tsx:12</code><code class='m'>duration-150</code></tr>
+</tbody></table></details>
+<details><summary><b>tw-animate</b> · 13 处 <span class="hint">animate-spin —— 系统有 animate-spin-soft</span></summary><table class="tbl compact"><thead><tr><th>位置</th><th>命中</th></tr></thead><tbody>
+<tr><code>components/AssistantMessage.tsx:58</code><code class='m'>animate-spin</code></tr>
+<tr><code>components/Sidebar.tsx:615</code><code class='m'>animate-spin</code></tr>
+<tr><code>components/Sidebar.tsx:901</code><code class='m'>animate-spin</code></tr>
+<tr><code>components/ai/AiToolActivityDisclosure.tsx:35</code><code class='m'>animate-spin</code></tr>
+<tr><code>components/ai/AiToolActivityDisclosure.tsx:72</code><code class='m'>animate-spin</code></tr>
+<tr><code>components/ai/ChatAttachments.tsx:118</code><code class='m'>animate-spin</code></tr>
+<tr><code>components/ai/EditProjectDialog.tsx:177</code><code class='m'>animate-spin</code></tr>
+<tr><code>components/ai/EditProjectDialog.tsx:195</code><code class='m'>animate-spin</code></tr>
+<tr><code>components/ai/SubagentSection.tsx:95</code><code class='m'>animate-spin</code></tr>
+<tr><code>components/ai/TaskCard.tsx:93</code><code class='m'>animate-spin</code></tr>
+<tr><code>components/ai/ToolProgressIndicator.tsx:23</code><code class='m'>animate-spin</code></tr>
+<tr><code>components/settings/ProviderSettingsPanel.tsx:175</code><code class='m'>animate-spin</code></tr>
+<tr><code>lib/file-mentions/FileMentionPopover.tsx:85</code><code class='m'>animate-spin</code></tr>
+</tbody></table></details>
+<details><summary><b>tw-shadow</b> · 9 处 <span class="hint">Tailwind 默认阴影 —— 系统有 shadow-card/nav/overlay/detail/snapshot</span></summary><table class="tbl compact"><thead><tr><th>位置</th><th>命中</th></tr></thead><tbody>
+<tr><code>components/ai/ChatAttachments.tsx:110</code><code class='m'>shadow-sm</code></tr>
+<tr><code>components/ai/ComposerAddMenu.tsx:70</code><code class='m'>shadow-lg</code></tr>
+<tr><code>components/ai/ModelSelector.tsx:95</code><code class='m'>shadow-lg</code></tr>
+<tr><code>components/ai/NewChatControls.tsx:62</code><code class='m'>shadow-sm</code></tr>
+<tr><code>components/ai/RenderParts.tsx:306</code><code class='m'>shadow-2xl</code></tr>
+<tr><code>components/ai/RenderParts.tsx:354</code><code class='m'>shadow-2xl</code></tr>
+<tr><code>components/settings/controls.tsx:34</code><code class='m'>shadow-sm</code></tr>
+<tr><code>lib/file-mentions/FileMentionPopover.tsx:56</code><code class='m'>shadow-lg</code></tr>
+<tr><code>lib/slash/SkillSlashPopover.tsx:47</code><code class='m'>shadow-lg</code></tr>
+</tbody></table></details>
+<details><summary><b>tw-typesize</b> · 6 处 <span class="hint">Tailwind 默认字号 —— 系统有 text-* 别名（0.5rem–2.375rem）</span></summary><table class="tbl compact"><thead><tr><th>位置</th><th>命中</th></tr></thead><tbody>
+<tr><code>components/ai/AiMarkdown.tsx:87</code><code class='m'>text-base</code></tr>
+<tr><code>components/ai/AiMarkdown.tsx:92</code><code class='m'>text-base</code></tr>
+<tr><code>lib/file-mentions/MentionEditor.tsx:470</code><code class='m'>text-sm</code></tr>
+<tr><code>ui/button.tsx:18</code><code class='m'>text-xs</code></tr>
+<tr><code>ui/button.tsx:19</code><code class='m'>text-base</code></tr>
+<tr><code>ui/textarea.tsx:12</code><code class='m'>text-base</code></tr>
+</tbody></table></details>
+<details><summary><b>arb-text</b> · 3 处 <span class="hint">text-[0.875rem] —— 魔法字号，且 14px 不在字阶上</span></summary><table class="tbl compact"><thead><tr><th>位置</th><th>命中</th></tr></thead><tbody>
+<tr><code>components/Sidebar.tsx:678</code><code class='m'>text-[0.875rem]</code></tr>
+<tr><code>components/Sidebar.tsx:707</code><code class='m'>text-[0.875rem]</code></tr>
+<tr><code>components/ai/SubagentSection.tsx:76</code><code class='m'>text-[0.875rem]</code></tr>
+</tbody></table></details>
+<details><summary><b>confirm</b> · 1 处 <span class="hint">window.confirm —— 系统内有自绘 dialog 语境，未统一</span></summary><table class="tbl compact"><thead><tr><th>位置</th><th>命中</th></tr></thead><tbody>
+<tr><code>components/settings/ProviderSettingsPanel.tsx:77</code><code class='m'>window.confirm</code></tr>
+</tbody></table></details>
+
+<h3>另外两类「差一点就算违规」</h3>
+<table class="tbl"><thead><tr><th>类别</th><th>数量</th><th>判定</th></tr></thead><tbody>
+<tr><td>内联 &lt;code&gt;style={{}}&lt;/code&gt;</td><td>17 处 / 9 文件</td><td>多数是动态几何（Sidebar 拖拽宽度 &lt;code&gt;Sidebar.tsx:708&lt;/code&gt;、minimap 计算位置 &lt;code&gt;AiConversationMinimap:138/177/195/209&lt;/code&gt;、Radix 定位需要的 &lt;code&gt;position:absolute&lt;/code&gt; &lt;code&gt;ModelSelector:111&lt;/code&gt; / &lt;code&gt;NewChatControls:108&lt;/code&gt;）——&lt;b&gt;可接受&lt;/b&gt;；但 &lt;code&gt;BrandReveal.tsx:38/59/66/71&lt;/code&gt; 把 4 段延迟写死成 &lt;code&gt;LETTER_DELAY_MS&lt;/code&gt;/&lt;code&gt;REIN_DELAY_MS&lt;/code&gt;/&lt;code&gt;+700&lt;/code&gt;/&lt;code&gt;HINT_DELAY_MS&lt;/code&gt; 毫秒常量，绕开了 &lt;code&gt;--duration-*&lt;/code&gt; 与 &lt;code&gt;--animate-*&lt;/code&gt;，&lt;b&gt;建议收拢&lt;/b&gt;</td></tr>
+<tr><td>任意值类 &lt;code&gt;-[…]&lt;/code&gt;</td><td>46 处 / 23 文件</td><td>多数是 &lt;code&gt;data-[state=…]&lt;/code&gt; 变体、grid 模板、&lt;code&gt;transition-[…]&lt;/code&gt; 等合法用法；真违规已计入上表（&lt;code&gt;text-[0.875rem]&lt;/code&gt;×3、&lt;code&gt;duration-150&lt;/code&gt;×9）。其余 &lt;code&gt;w-[min(232px,58vw)]&lt;/code&gt;、&lt;code&gt;max-w-[55%]&lt;/code&gt;、&lt;code&gt;h-[min(56rem,92dvh)]&lt;/code&gt; 是弹层/尺寸的响应式计算，属&lt;b&gt;可接受&lt;/b&gt;</td></tr>
+<tr><td>原生 &lt;code&gt;overflow-y-auto&lt;/code&gt;</td><td>2 处</td><code>AiChatComposer.tsx:114</code>、<code>MentionEditor.tsx:480</code>，都带共享 <code>.reinsman-scrollbar</code>，正是 <code>Agent.md</code> 第 9 条写明的例外（自滚动文本输入 + contenteditable）——<b>合规</b></tr>
+<tr><td>硬编码色值</td><td>0 处</td><td>上一轮把 token 收拢进 &lt;code&gt;theme.css&lt;/code&gt; 的成果保持住了，&lt;code&gt;hex&lt;/code&gt;/&lt;code&gt;rgb()&lt;/code&gt;/&lt;code&gt;color-mix&lt;/code&gt;/Tailwind 调色板类全部归零</td></tr>
+</tbody></table>
+
+<h2>四、逐文件清单</h2>
+<table class="tbl"><thead><tr><th>文件</th><th>层</th><th>问题数</th><th>明细</th></tr></thead><tbody>
+<tr><code>components/settings/ProviderSettingsPanel.tsx</code><td>设置页</td><b>16</b><span class="tag">raw-input×11</span> <span class="tag">raw-button×2</span> <span class="tag">confirm×1</span> <span class="tag">raw-textarea×1</span> <span class="tag">tw-animate×1</span></tr>
+<tr><code>components/Sidebar.tsx</code><td>特性代码</td><b>14</b><span class="tag">raw-button×8</span> <span class="tag">raw-input×2</span> <span class="tag">tw-animate×2</span> <span class="tag">arb-text×2</span></tr>
+<tr><code>components/ai/EditProjectDialog.tsx</code><td>特性代码</td><b>8</b><span class="tag">raw-button×4</span> <span class="tag">tw-animate×2</span> <span class="tag">raw-dialog×1</span> <span class="tag">raw-input×1</span></tr>
+<tr><code>components/ai/NewChatControls.tsx</code><td>特性代码</td><b>5</b><span class="tag">raw-button×4</span> <span class="tag">tw-shadow×1</span></tr>
+<tr><code>lib/file-mentions/FileMentionPopover.tsx</code><td>特性代码</td><b>5</b><span class="tag">raw-button×2</span> <span class="tag">tw-shadow×1</span> <span class="tag">raw-input×1</span> <span class="tag">tw-animate×1</span></tr>
+<tr><code>components/ai/RenderParts.tsx</code><td>特性代码</td><b>4</b><span class="tag">raw-button×2</span> <span class="tag">tw-shadow×2</span></tr>
+<tr><code>components/ai/SubagentSection.tsx</code><td>特性代码</td><b>4</b><span class="tag">raw-button×2</span> <span class="tag">arb-text×1</span> <span class="tag">tw-animate×1</span></tr>
+<tr><code>components/settings/controls.tsx</code><td>设置页</td><b>4</b><span class="tag">duration150×2</span> <span class="tag">raw-button×1</span> <span class="tag">tw-shadow×1</span></tr>
+<tr><code>components/ai/ChatAttachments.tsx</code><td>特性代码</td><b>3</b><span class="tag">raw-button×1</span> <span class="tag">tw-shadow×1</span> <span class="tag">tw-animate×1</span></tr>
+<tr><code>components/ai/ImageBlock.tsx</code><td>特性代码</td><b>3</b><span class="tag">raw-button×2</span> <span class="tag">raw-dialog×1</span></tr>
+<tr><code>components/ai/ModelSelector.tsx</code><td>特性代码</td><b>3</b><span class="tag">raw-button×2</span> <span class="tag">tw-shadow×1</span></tr>
+<tr><code>components/settings/SettingsDialog.tsx</code><td>设置页</td><b>3</b><span class="tag">raw-dialog×1</span> <span class="tag">raw-input×1</span> <span class="tag">raw-button×1</span></tr>
+<tr><code>lib/slash/SkillSlashPopover.tsx</code><td>特性代码</td><b>3</b><span class="tag">raw-button×2</span> <span class="tag">tw-shadow×1</span></tr>
+<tr><code>ui/button.tsx</code><td>设计系统资产 (ui/)</td><b>3</b><span class="tag">tw-typesize×2</span> <span class="tag">duration150×1</span></tr>
+<tr><code>components/ai/AiConversationMinimap.tsx</code><td>特性代码</td><b>2</b><span class="tag">raw-button×1</span> <span class="tag">duration150×1</span></tr>
+<tr><code>components/ai/AiMarkdown.tsx</code><td>特性代码</td><b>2</b><span class="tag">tw-typesize×2</span></tr>
+<tr><code>components/ai/AiToolActivityDisclosure.tsx</code><td>特性代码</td><b>2</b><span class="tag">tw-animate×2</span></tr>
+<tr><code>components/ai/ComposerAddMenu.tsx</code><td>特性代码</td><b>2</b><span class="tag">tw-shadow×1</span> <span class="tag">raw-button×1</span></tr>
+<tr><code>components/ai/TaskCard.tsx</code><td>特性代码</td><b>2</b><span class="tag">duration150×1</span> <span class="tag">tw-animate×1</span></tr>
+<tr><code>ui/textarea.tsx</code><td>设计系统资产 (ui/)</td><b>2</b><span class="tag">duration150×1</span> <span class="tag">tw-typesize×1</span></tr>
+<tr><code>App.tsx</code><td>特性代码</td><b>1</b><span class="tag">raw-input×1</span></tr>
+<tr><code>components/AssistantMessage.tsx</code><td>特性代码</td><b>1</b><span class="tag">tw-animate×1</span></tr>
+<tr><code>components/ShellControls.tsx</code><td>特性代码</td><b>1</b><span class="tag">raw-button×1</span></tr>
+<tr><code>components/ai/AggregatedToolErrorCard.tsx</code><td>特性代码</td><b>1</b><span class="tag">duration150×1</span></tr>
+<tr><code>components/ai/AiConversationTranscript.tsx</code><td>特性代码</td><b>1</b><span class="tag">raw-button×1</span></tr>
+<tr><code>components/ai/MessageCopyButton.tsx</code><td>特性代码</td><b>1</b><span class="tag">raw-button×1</span></tr>
+<tr><code>components/ai/RuntimeStatus.tsx</code><td>特性代码</td><b>1</b><span class="tag">raw-button×1</span></tr>
+<tr><code>components/ai/TextDisclosure.tsx</code><td>特性代码</td><b>1</b><span class="tag">duration150×1</span></tr>
+<tr><code>components/ai/ToolProgressIndicator.tsx</code><td>特性代码</td><b>1</b><span class="tag">tw-animate×1</span></tr>
+<tr><code>lib/file-mentions/FileChips.tsx</code><td>特性代码</td><b>1</b><span class="tag">raw-button×1</span></tr>
+<tr><code>lib/file-mentions/MentionEditor.tsx</code><td>特性代码</td><b>1</b><span class="tag">tw-typesize×1</span></tr>
+<tr><code>ui/field.ts</code><td>设计系统资产 (ui/)</td><b>1</b><span class="tag">duration150×1</span></tr>
+</tbody></table>
+
+<h2>五、token 空间没闭合：两套词汇表在共存</h2>
+<p><code>theme.css</code> 只对 <code>--radius-*</code> 做了 <code>--radius-*: initial</code>（radius 族因此没有泄漏），其他族没有重置，于是 Tailwind 默认刻度仍然活着：<code>text-xs/sm/base/lg</code>（6 处）、<code>shadow-sm/lg/2xl</code>（9 处）、<code>animate-spin</code>（14 处）都能照常编译。这就是「明明有 token，组件却写了魔法值」还能通过构建的原因。</p>
+<table class="tbl compact"><thead><tr><th>族</th><th>已定义</th><th>组件未引用</th></tr></thead><tbody>
+<tr><code>--color-*</code><td>52</td><td>15</td></tr>
+<tr><code>--text-*</code><td>11</td><td>0</td></tr>
+<tr><code>--radius-*</code><td>11</td><td>5</td></tr>
+<tr><code>--padding-*</code><td>8</td><td>0</td></tr>
+<tr><code>--shadow-*</code><td>6</td><td>0</td></tr>
+<tr><code>--duration-*</code><td>5</td><td>2</td></tr>
+<tr><code>--ease-*</code><td>3</td><td>1</td></tr>
+<tr><code>--animate-*</code><td>17</td><td>6</td></tr>
+<tr><code>--tracking-*</code><td>6</td><td>3</td></tr>
+<tr><code>--leading-*</code><td>3</td><td>0</td></tr>
+<tr><code>--font-*</code><td>3</td><td>1</td></tr>
+<tr><code>--background-*</code><td>1</td><td>1</td></tr>
+</tbody></table>
+<p><b>组件从未引用的 34 个 token</b>：其中 10 个是设计内不引用（<code>--radius-scale-*</code> 只许在 theme.css 里用、<code>--color-red-*</code> 是 streamdown 第三方桥接）。真正搁浅的 24 个：</p>
+<p><code>--animate-dialog-in</code>, <code>--animate-dialog-out</code>, <code>--animate-overlay-in</code>, <code>--animate-overlay-out</code>, <code>--animate-spin-soft</code>, <code>--animate-thinking-sheen</code>, <code>--background-size-thinking</code>, <code>--color-accent-foreground</code>, <code>--color-background</code>, <code>--color-card-foreground</code>, <code>--color-dark</code>, <code>--color-muted-foreground</code>, <code>--color-panel</code>, <code>--color-popover-foreground</code>, <code>--color-secondary-foreground</code>, <code>--color-shimmer-light</code>, <code>--color-subtle-alt</code>, <code>--duration-instant</code>, <code>--duration-slower</code>, <code>--ease-standard</code>, <code>--font-sans</code>, <code>--tracking-card-wide</code>, <code>--tracking-display-tight</code>, <code>--tracking-eyebrow</code></p>
+<p>其中 <code>--animate-dialog-in/out</code>、<code>--animate-overlay-in/out</code> 最讽刺：<b>为 dialog 设计的入场/出场动效 token 早就写好了，但因为没有 dialog 组件，三个手写 <code>&lt;dialog&gt;</code> 一个都没用上</b>。<code>--animate-spin-soft</code>、<code>--animate-thinking-sheen</code>、<code>--color-shimmer-light</code>、<code>--background-size-thinking</code> 是一整套「思考中微光」效果，同样无人消费（<code>AiConversationSkeleton</code> 用的是 <code>animate-pulse-soft</code> + <code>bg-shimmer</code>）。</p>
+
+<h2>六、唯一的自动门禁已经失效</h2>
+<p><code>npm run lint:tokens</code> 现在<b>直接崩溃</b>：</p>
+<p><code>scripts/check-design-tokens.mjs:80</code> 仍然 <code>readFileSync("src/styles/tokens.css")</code>，而 <code>tokens.css</code> 在上一轮已被 <code>theme.css</code> 取代删除 → <code>ENOENT</code>。文件头注释与规则描述里也全写着 <code>tokens.css</code>。</p>
+<p>即使修好路径，它也只覆盖 radius（R1–R5）与 padding（R6–R8）两族；上表里的 type / shadow / motion / 组件复用<b>没有任何自动检查</b>。也就是说：<code>Agent.md</code> 第 10 条「token 一律来自 theme.css」目前只靠人眼守，而它已经在动效、阴影、字号三族上被绕过了 40 次。</p>
+
+<h2>七、建议修复顺序</h2>
+<table class="tbl"><thead><tr><th>优先级</th><th>动作</th><th>解决什么</th></tr></thead><tbody>
+<tr><td>P0</td><td>修 &lt;code&gt;scripts/check-design-tokens.mjs&lt;/code&gt; 的路径（&lt;code&gt;tokens.css&lt;/code&gt; → &lt;code&gt;theme.css&lt;/code&gt;），先让门禁复活</td><td>否则后面所有规则都无执行力</td></tr>
+<tr><td>P0</td><td>补 &lt;code&gt;ui/dialog.tsx&lt;/code&gt;：把 &lt;code&gt;SettingsDialog:100&lt;/code&gt; 那串壳体 class 提进去，三个手写 &lt;code&gt;&amp;lt;dialog&amp;gt;&lt;/code&gt; 改用它；顺手接上已存在的 &lt;code&gt;animate-dialog-in/out&lt;/code&gt;</td><td>3 处原生 dialog、2 处壳体重复、4 个闲置 token</td></tr>
+<tr><td>P0</td><td>补 &lt;code&gt;ui/input.tsx&lt;/code&gt;（基于 &lt;code&gt;FIELD_SHELL&lt;/code&gt;）与 &lt;code&gt;ui/checkbox.tsx&lt;/code&gt;，替换 18 处裸 input + 4 个无样式 checkbox</td><td>设置页最好认的那处「不像设计系统」</td></tr>
+<tr><td>P1</td><td>把 &lt;code&gt;ProviderSettingsPanel:10&lt;/code&gt; 的 &lt;code&gt;const field&lt;/code&gt; 删掉，改用统一的 field 原语；该文件 &lt;code&gt;&amp;lt;textarea&amp;gt;&lt;/code&gt; 改 &lt;code&gt;Textarea&lt;/code&gt;、&lt;code&gt;&amp;lt;details&amp;gt;&lt;/code&gt; 改 &lt;code&gt;Collapsible&lt;/code&gt;</td><td>消除第二套输入框样式，与 &lt;code&gt;docs/design-tokens.md&lt;/code&gt; §9 的边缘模型对齐</td></tr>
+<tr><td>P1</td><code>Switch</code> 从 <code>components/settings/controls.tsx</code> 挪到 <code>ui/switch.tsx</code>；<code>window.confirm</code> 换成 dialog<td>通用控件回到设计系统；确认框不再跳出设计语言</td></tr>
+<tr><td>P1</td><td>把 &lt;code&gt;duration-150&lt;/code&gt; → &lt;code&gt;duration-quick&lt;/code&gt;（或新增 150ms 档）、&lt;code&gt;animate-spin&lt;/code&gt; → &lt;code&gt;animate-spin-soft&lt;/code&gt;、&lt;code&gt;shadow-sm/lg/2xl&lt;/code&gt; → &lt;code&gt;shadow-card/overlay/nav&lt;/code&gt;、&lt;code&gt;text-[0.875rem]&lt;/code&gt; → &lt;code&gt;text-body-sm&lt;/code&gt;</td><td>{totals[&#x27;duration150&#x27;]+totals[&#x27;tw-animate&#x27;]+totals[&#x27;tw-shadow&#x27;]+totals[&#x27;arb-text&#x27;]} 处魔法值归位</td></tr>
+<tr><td>P2</td><td>给 type / shadow / animate 族也加 &lt;code&gt;: initial&lt;/code&gt; 重置（或把 &lt;code&gt;lint:tokens&lt;/code&gt; 扩到这三族）</td><td>从机制上封死第二套词汇表</td></tr>
+<tr><td>P2</td><td>清理搁浅 token（{len(stranded)} 个）：要么接上（dialog 动效、thinking 微光），要么删掉</td><td>避免设计系统里躺着「写了没人用」的资产</td></tr>
+<tr><td>P2</td><code>BrandReveal</code> 的毫秒常量改读 <code>--duration-*</code>；<code>SettingsSection</code> 与 <code>ui/card</code> 的关系明确一下（是复用 Card 还是保留 divide-y 列表形态）<td>收尾项</td></tr>
+</tbody></table>
+
+<h2>八、方法与可复现性</h2>
+<ul style="color:#c3c8d4;font-size:14px;line-height:1.8">
+  <li><b>扫描范围</b>：<code>web/src</code> 下全部 50 个 <code>.tsx</code>/<code>.ts</code>（不含 <code>styles/</code>），样式取 <code>styles/theme.css</code>（480 行、126 token）与 <code>styles/index.css</code>（277 行）。</li>
+  <li><b>做法</b>：正则扫描前先剥掉 <code>/* */</code> 与 <code>//</code> 注释（否则 <code>ui/select.tsx</code> 的文档注释会被误判成一处裸 <code>&lt;select&gt;</code>、一处 <code>&lt;dialog&gt;</code>）；再把 <code>ui/</code> 库自身的定义（Button 里的 <code>button</code>、Textarea 里的 <code>textarea</code>、Select/ContextMenu 内的 <code>&lt;button&gt;</code>）排除在违规之外。</li>
+  <li><b>token 消费统计</b>：把 <code>--color-ink</code> → <code>ink</code>、<code>--text-body-sm</code> → <code>body-sm</code> 这样取出工具类名，在组件源码里按词边界匹配。</li>
+  <li><b>人工复核</b>：SettingsDialog / controls / ProviderSettingsPanel 三个文件逐行读完；<code>ui/button.tsx</code>、<code>ui/textarea.tsx</code>、<code>ui/field.ts</code>、<code>ui/select.tsx</code>、<code>ui/context-menu.tsx</code> 读定义；<code>docs/design-tokens.md</code> 的 §3 规则、§6 门禁、§7 待办族、§9 field 边缘模型作为对照基准。</li>
+  <li><b>未做</b>：没有跑浏览器视觉回归，没有改任何代码——本报告只做审计。跑 <code>npm run typecheck</code> 与 <code>npm run build</code> 均通过，说明上述违规<b>不会</b>被构建拦住。</li>
+</ul>
+
+<div class="foot">审计范围：<code>crates/reinsman/src/interface/desktop/web</code> · 对照基准：<code>Agent.md</code> 第 9 节第 9/10 条、<code>docs/design-tokens.md</code> · 本报告中的所有行号与计数由脚本从源码现算。</div>
+</div></body></html>
