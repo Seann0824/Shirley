@@ -3,6 +3,8 @@ import { useEffect, useRef } from "react";
 import { ScrollArea } from "@/ui/scroll-area";
 import { cn } from "@/ui/utils";
 import type { FileReference } from "./types";
+import { Button } from "@/ui/button";
+import { Input } from "@/ui/input";
 
 /**
  * `@` reference candidate popover. Migrated from shiwen's EntityMentionPopover, stripping
@@ -38,6 +40,7 @@ export function FileMentionPopover({
 }) {
   const viewportRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    if (!open || results.length === 0 || selectedIndex < 0) return;
     const viewport = viewportRef.current;
     const selected = viewport?.querySelector<HTMLElement>('[aria-selected="true"]');
     if (!viewport || !selected) return;
@@ -58,18 +61,17 @@ export function FileMentionPopover({
     <div
       role="listbox"
       aria-label="Reference workspace files"
-      className="z-50 w-full min-w-0 overflow-hidden rounded-card border border-line bg-surface shadow-lg"
+      className="z-50 w-full min-w-0 overflow-hidden rounded-card border border-line bg-surface shadow-overlay"
       data-file-mention-popover
     >
       {showSearch && (
         <div className="flex items-center gap-2 border-b border-line px-3 py-2">
           <Search className="size-3.5 shrink-0 text-muted" />
-          <input
-            type="text"
+          <Input
             value={query}
             onChange={(event) => onQueryChange?.(event.target.value)}
             placeholder="Search workspace files..."
-            className="w-full bg-transparent text-body-sm text-ink outline-none placeholder:text-muted"
+            className="h-6 w-full border-transparent bg-transparent px-0 shadow-none"
             aria-label="Search files to reference"
             onKeyDown={(event) => {
               if (event.key === "Enter") event.preventDefault();
@@ -87,7 +89,7 @@ export function FileMentionPopover({
         <div className="py-1">
           {loading && (
             <div className="flex items-center gap-2 px-3 py-2 text-body-sm text-muted">
-              <Loader2 className="size-3.5 animate-spin" />
+              <Loader2 className="size-3.5 animate-spin-soft" />
               Searching...
             </div>
           )}
@@ -97,14 +99,12 @@ export function FileMentionPopover({
                 <AlertCircle className="size-3.5" />
                 {error}
               </div>
-              <button
-                type="button"
+              <Button variant="ghost" size="xs" type="button"
                 onClick={onRetry}
-                className="flex w-fit items-center gap-1 rounded-micro bg-quiet px-2 py-1 text-label text-ink hover:bg-overlay"
-              >
+                className="flex w-fit items-center gap-1 rounded-micro bg-quiet px-2 py-1 text-label text-ink hover:bg-overlay">
                 <RefreshCw className="size-3" />
                 Click to retry
-              </button>
+              </Button>
             </div>
           )}
           {showEmpty && (
@@ -116,25 +116,23 @@ export function FileMentionPopover({
               const isSelected = index === selectedIndex;
               const Icon = item.kind === "dir" ? Folder : File;
               return (
-                <button
-                  key={item.path}
+                <Button variant="ghost" size="xs"  key={item.path}
                   type="button"
                   role="option"
                   aria-selected={isSelected}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => onSelect(item)}
                   title={item.path}
-                  className={cn(
+                  className={cn("h-auto min-h-0 justify-start whitespace-normal active:scale-100", 
                     "flex w-full min-w-0 items-center gap-2 px-row-x py-row-y text-left text-body-sm transition-colors",
                     isSelected ? "bg-selected text-ink" : "text-ink hover:bg-quiet",
-                  )}
-                >
+                  )}>
                   <Icon className="size-3.5 shrink-0 text-muted" data-icon="inline-start" />
                   <span className="min-w-0 flex-1 truncate">{item.name}</span>
                   <span className="min-w-0 max-w-[55%] shrink-0 truncate text-caption text-muted">
                     {item.path}
                   </span>
-                </button>
+                </Button>
               );
             })}
         </div>

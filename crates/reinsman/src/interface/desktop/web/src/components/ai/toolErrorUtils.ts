@@ -38,6 +38,7 @@ export function friendlyToolError(kind: ToolErrorKind): string {
     case "internal":
       return "The tool hit an internal error and was skipped automatically";
     case "generic":
+    default:
       return "The tool ran into a problem and was skipped automatically";
   }
 }

@@ -26,6 +26,7 @@
   --text-meta: 0.625rem;
   --text-label: 0.6875rem;
   --text-body-sm: 0.8125rem;
+  --text-body: 1rem;
   --text-title-sm: 1.375rem;
   --text-display: 2.375rem;
   --text-display-account: 2.4375rem;
@@ -33,11 +34,8 @@
   --text-detail-title: clamp(1.875rem, 7vw, 3.125rem);
   --text-detail-card: clamp(1.375rem, 5vw, 2.125rem);
 
-  --tracking-eyebrow: 0.04em;
   --tracking-display: -0.03em;
-  --tracking-display-tight: -0.045em;
   --tracking-card: -0.01875rem;
-  --tracking-card-wide: -0.024375rem;
   --tracking-meta: -0.01375rem;
 
   --leading-auth: 1.15;
@@ -77,9 +75,7 @@
   --color-detail: #0f0f0e;
   --color-dark: #0f0f0e;
   --color-subtle: var(--color-selected);
-  --color-subtle-alt: var(--color-inset);
   --color-shimmer: #292927;
-  --color-shimmer-light: #31312e;
 
   /* 遮罩（对话框 backdrop / 图片与 HTML 产物的全屏查看器）。
      三档：常规对话框 40%，产物灯箱 70%，全屏图片 90%。 */
@@ -98,15 +94,11 @@
   --color-background: var(--color-canvas);
   --color-foreground: var(--color-ink);
   --color-card: var(--color-surface);
-  --color-card-foreground: var(--color-ink);
   --color-popover: var(--color-overlay);
-  --color-popover-foreground: var(--color-ink);
   --color-primary: var(--color-ink);
   --color-primary-foreground: var(--color-canvas);
   --color-secondary: var(--color-surface);
-  --color-secondary-foreground: var(--color-ink);
   --color-muted-foreground: var(--color-muted);
-  --color-accent-foreground: var(--color-ink);
   --color-destructive: var(--color-danger);
   --color-border: var(--color-line);
   --color-input: var(--color-line);
@@ -188,12 +180,8 @@
   --animate-pulse-soft: pulse-soft 1s infinite;
   --animate-spin-soft: spin 1.5s linear infinite;
   --animate-shimmer: shimmer 1.5s infinite linear;
-  --animate-thinking-sheen: thinking-sheen 1.6s infinite linear;
-  --background-size-thinking: 200% 100%;
   --animate-overlay-in: overlay-in var(--duration-base) var(--ease-product);
-  --animate-overlay-out: overlay-out var(--duration-quick) var(--ease-exit);
   --animate-dialog-in: dialog-in var(--duration-slow) var(--ease-product);
-  --animate-dialog-out: dialog-out var(--duration-base) var(--ease-exit);
   --animate-scrollbar-in: scrollbar-in var(--duration-quick) var(--ease-product);
   --animate-scrollbar-out: scrollbar-out var(--duration-instant) var(--ease-exit);
   /* Disclosure (a collapsible group opening / closing). The height comes from
@@ -219,28 +207,12 @@
       background-position: -200% 0;
     }
   }
-  @keyframes thinking-sheen {
-    from {
-      background-position: 200% 0;
-    }
-    to {
-      background-position: -200% 0;
-    }
-  }
   @keyframes overlay-in {
     from {
       opacity: 0;
     }
     to {
       opacity: 1;
-    }
-  }
-  @keyframes overlay-out {
-    from {
-      opacity: 1;
-    }
-    to {
-      opacity: 0;
     }
   }
   @keyframes dialog-in {
@@ -251,16 +223,6 @@
     to {
       opacity: 1;
       scale: 1;
-    }
-  }
-  @keyframes dialog-out {
-    from {
-      opacity: 1;
-      scale: 1;
-    }
-    to {
-      opacity: 0;
-      scale: 0.99;
     }
   }
   @keyframes scrollbar-in {
@@ -319,6 +281,16 @@
       scale: 1;
     }
   }
+  /* The brand reveal's choreography (BrandReveal): the letter stagger and the three delays
+     the component feeds into `animation-delay`. They live here rather than as millisecond
+     constants in the component, so the whole timing still has one source. `static` keeps
+     them in the output even though only inline styles reference them. */
+  --brand-letter-delay: var(--duration-base);
+  --brand-letter-stagger: 55ms;
+  --brand-rein-delay: calc(var(--brand-letter-delay) + 7 * var(--brand-letter-stagger) + var(--duration-slower));
+  --brand-knot-delay: calc(var(--brand-rein-delay) + var(--duration-slower) + var(--duration-slow));
+  --brand-hint-delay: calc(var(--brand-rein-delay) + var(--duration-slower) + var(--duration-instant));
+
   /* Empty-chat brand reveal (BrandReveal): the wordmark rises in letter by letter, a rein
      line draws under it and settles on its knot, then the hint fades in. This is a one-off
      entrance rather than an interaction response, so its timing is deliberately slower than

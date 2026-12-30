@@ -73,25 +73,22 @@ const MARKDOWN_PLUGINS: StreamdownProps["plugins"] = {
 };
 
 const BASE_COMPONENTS: Components = {
-  a: ({ href, children, className, title }) => (
-    <a href={href} title={title} {...aiMarkdownExternalLinkProps(className)}>
-      {children}
-    </a>
+  a: ({ href, children, className, title }) => {
+    const link = aiMarkdownExternalLinkProps(className);
+    return (
+      <a href={href} title={title} className={link.className} rel={link.rel} target={link.target}>
+        {children}
+      </a>
+    );
+  },
+  h1: ({ children, className }) => (
+    <h3 className={cn("m-0 font-display text-title-sm font-normal", className)}>{children}</h3>
   ),
-  h1: ({ children, className, node: _node, ...props }) => (
-    <h3 {...props} className={cn("m-0 font-display text-title-sm font-normal", className)}>
-      {children}
-    </h3>
+  h2: ({ children, className }) => (
+    <h3 className={cn("m-0 font-display text-body font-normal", className)}>{children}</h3>
   ),
-  h2: ({ children, className, node: _node, ...props }) => (
-    <h3 {...props} className={cn("m-0 font-display text-base font-normal", className)}>
-      {children}
-    </h3>
-  ),
-  h3: ({ children, className, node: _node, ...props }) => (
-    <h3 {...props} className={cn("m-0 font-display text-base font-normal", className)}>
-      {children}
-    </h3>
+  h3: ({ children, className }) => (
+    <h3 className={cn("m-0 font-display text-body font-normal", className)}>{children}</h3>
   ),
   // A picture in the model's answer is a **block**, not a run of text: rounded, height-capped,
   // and clickable for the full-size view (the same `ImageBlock` the render parts use). It used

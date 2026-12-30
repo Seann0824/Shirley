@@ -1,9 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppLayout } from "@/layout/AppLayout";
-import {
-  AiConversationTranscript,
-  type AiTranscriptMessage,
-} from "@/components/ai/AiConversationTranscript";
+import type { AiTranscriptMessage } from "@/components/ai/AiConversationTranscript";
 import { AiChatComposer } from "@/components/ai/AiChatComposer";
 import { ComposerAttachments, attachmentsFromMessage, restoreUserMessage, splitMessageReferences } from "@/components/ai/ChatAttachments";
 import { AssetUrlProvider } from "@/components/ai/RenderParts";
@@ -29,12 +26,25 @@ import {
   type ProjectEntry,
   type SessionSubscription,
 } from "@/lib/bridge";
-import type { AgentEventWire, SessionSnapshot, StateSnapshotWire, TaskViewWire, UsageWire } from "@/types/wire";
+import type { AgentEventWire, SessionSnapshot, StateSnapshotWire } from "@/types/wire";
 import type { AiSegment, AiToolExecution } from "@/types/ai";
 import { emptyView, viewKey, type AppMode, type PendingTurn, type SessionView } from "@/lib/session-view";
+import { Input } from "@/ui/input";
 
 let messageSeq = 0;
-const nextId = () => `m${++messageSeq}`;
+const nextId = () => {
+  messageSeq += 1;
+  return `m${messageSeq}`;
+};
+
+/**
+ * Replace a tool segment's executions while preserving its original identity/fields.
+ * Kept outside `.map()` so the update does not spread inside the callback.
+ */
+function withExecutions(segment: AiSegment, executions: AiToolExecution[]): AiSegment {
+  if (segment.kind !== "tools") return segment;
+  return { ...segment, executions };
+}
 
 /** Index of a message by id; falls back to the end (append) when not found. */
 function indexOfMessage(messages: AiTranscriptMessage[], id: string | undefined): number {
@@ -112,19 +122,31 @@ export function App() {
   // Async uploads belong to the draft that started them. Never append them to another chat.
   const draftEpoch = useRef(0);
   const uploadCountRef = useRef(0);
-  const draftTarget = useRef({ project: activeProject, session: sessionName });
-  if (draftTarget.current.project !== activeProject || draftTarget.current.session !== sessionName) {
-    draftTarget.current = { project: activeProject, session: sessionName };
-    draftEpoch.current += 1;
-    uploadCountRef.current = 0;
-  }
-  useEffect(() => {
+  const draftScope = `${activeProject ?? ""}::${sessionName ?? ""}`;
+  const draftScopeRef = useRef(draftScope);
+  // Switching chat clears the pending draft. The attachments live in component state, so the
+  // reset is derived during render; the ref counters only bump from the effect below.
+  const [draftScopeState, setDraftScopeState] = useState(draftScope);
+  if (draftScopeState !== draftScope) {
+    setDraftScopeState(draftScope);
     setAttachments([]);
     setUploadCount(0);
-  }, [activeProject, sessionName]);
+  }
+  useEffect(() => {
+    if (draftScopeRef.current === draftScope) return;
+    draftScopeRef.current = draftScope;
+    draftEpoch.current += 1;
+    uploadCountRef.current = 0;
+  }, [draftScope]);
   // "Edit the last user message and resend" mode: which session view + which message id
   // is being edited. Only the last user message is ever editable (option A, same as TUI).
   const [editingTurn, setEditingTurn] = useState<{ key: string; messageId: string } | null>(null);
+  // Edit mode is scoped to the foreground chat: the state carries its own view key, so a
+  // mismatch simply means "not editing" — no reset effect needed on session switch.
+  const editing =
+    editingTurn && activeProject && sessionName && editingTurn.key === viewKey(activeProject, sessionName)
+      ? editingTurn
+      : null;
   const [model, setModel] = useState("");
   // UI-level error (project / session / model switch failure); runtime errors go into each session view's `error`.
   const [uiError, setUiError] = useState("");
@@ -155,7 +177,6 @@ export function App() {
   // avoiding two sources of truth.
   const isChatProject = (id: string | null): boolean => id === CHAT_PROJECT_ID;
   const mode: AppMode = isChatProject(activeProject) ? "chat" : "work";
-  const chatProjectId = CHAT_PROJECT_ID;
 
   // Persisted setter (the sidebar toggle and the drag-to-collapse handle both go through it).
   const setSidebarCollapsedPersisted = useCallback((next: boolean) => {
@@ -207,23 +228,23 @@ export function App() {
   const subsRef = useRef<Map<string, SessionSubscription>>(new Map());
   const openEpochRef = useRef(0);
   // Drop the live subscription(s) of a session / project (session deleted, project archived).
-  const releaseSession = (key: string) => {
+  const releaseSession = useCallback((key: string) => {
     subsRef.current.get(key)?.unsubscribe();
     subsRef.current.delete(key);
     readyRef.current.delete(key);
     bufferRef.current.delete(key);
     turnRef.current.delete(key);
     turnStartRef.current.delete(key);
-  };
-  const releaseProject = (project: string) => {
-    for (const key of [...subsRef.current.keys()]) {
+  }, []);
+  const releaseProject = useCallback((project: string) => {
+    for (const key of Array.from(subsRef.current.keys())) {
       if (!key.startsWith(`${project}::`)) continue;
       subsRef.current.get(key)?.unsubscribe();
       subsRef.current.delete(key);
       readyRef.current.delete(key);
       bufferRef.current.delete(key);
     }
-  };
+  }, []);
   // Release every subscription on unmount (otherwise the backend pumps keep running).
   useEffect(() => () => {
     for (const sub of subsRef.current.values()) sub.unsubscribe();
@@ -405,12 +426,15 @@ export function App() {
         setSessionName(session);
         return;
       }
-      const epoch = ++openEpochRef.current;
+      openEpochRef.current += 1;
+      const epoch = openEpochRef.current;
       beginSessionLoad(project, session, silent);
       const bridge = await agentBridge().catch((error) => {
-        if (epoch === openEpochRef.current) setViews((prev) => ({
-          ...prev, [key]: { ...(prev[key] ?? emptyView()), loading: false, error: String(error) },
-        }));
+        if (epoch === openEpochRef.current) {
+          setViews((prev) => ({
+            ...prev, [key]: { ...(prev[key] ?? emptyView()), loading: false, error: String(error) },
+          }));
+        }
         throw error;
       });
       if (epoch !== openEpochRef.current) return;
@@ -459,14 +483,13 @@ export function App() {
             ),
           );
           turnSegments[String(message.id)] = (turnSegments[String(message.id)] ?? []).map((segment) =>
-            segment.kind === "tools" ? {
-              ...segment,
-              executions: segment.executions.map((execution) => {
+            segment.kind === "tools"
+              ? withExecutions(segment, segment.executions.map((execution) => {
                 const old = cachedTools.get(execution.id);
                 return old && old.tool_name === execution.tool_name && old.status !== "running" && old.status !== "pending"
                   && JSON.stringify(old.input) === JSON.stringify(execution.input) ? old : execution;
-              }),
-            } : segment,
+              }))
+              : segment,
           );
           return {
             ...message,
@@ -505,18 +528,19 @@ export function App() {
       try {
         setUiError("");
         if (project === activeProject) return;
-        const epoch = ++openEpochRef.current;
+        openEpochRef.current += 1;
+        const epoch = openEpochRef.current;
         const bridge = await agentBridge();
         if (epoch !== openEpochRef.current) return;
         // The previous session keeps its subscription: it stays live in the background.
         // Resolve the target session **before** swapping the foreground: clearing `sessionName`
         // first renders one frame with no active view (`emptyView()`), which flashes the welcome
         // hero before the skeleton. Both setters and `beginSessionLoad` now land in one batch.
-        const model = await bridge.modelName(project).catch(() => "");
+        const projectModel = await bridge.modelName(project).catch(() => "");
         if (epoch !== openEpochRef.current) return;
         const name = await bridge.currentSession(project).catch(() => null);
         if (epoch !== openEpochRef.current) return;
-        setModel(model);
+        setModel(projectModel);
         setActiveProject(project);
         if (name) await openSession(project, name).catch(() => {});
         else setSessionName(null);
@@ -539,9 +563,9 @@ export function App() {
       if (!first) return;
       // Resolve model + current session first, then commit project / session / loading state in a
       // single batch: setting `activeProject` alone would render a frame with an empty view.
-      const model = await bridge.modelName(first).catch(() => "");
+      const firstModel = await bridge.modelName(first).catch(() => "");
       const name = await bridge.currentSession(first).catch(() => null);
-      setModel(model);
+      setModel(firstModel);
       setActiveProject(first);
       if (name) await openSession(first, name).catch(() => {});
     })();
@@ -594,7 +618,7 @@ export function App() {
         setUiError(e instanceof Error ? e.message : String(e));
       }
     },
-    [activeProject, reloadProjects, selectProject],
+    [activeProject, reloadProjects, releaseProject, selectProject],
   );
 
   // Save the "Edit project" dialog: rename + replace source folders (one of them primary).
@@ -722,7 +746,7 @@ export function App() {
         setUiError(e instanceof Error ? e.message : String(e));
       }
     },
-    [activeProject, openSession, sessionName],
+    [activeProject, openSession, releaseSession, sessionName],
   );
 
   // Move a session to another project. **Does not auto-switch to the target session**
@@ -753,7 +777,7 @@ export function App() {
         setUiError(e instanceof Error ? e.message : String(e));
       }
     },
-    [activeProject, openSession, sessionName],
+    [activeProject, openSession, releaseSession, sessionName],
   );
 
   /** Enqueue an already-parsed message into the pending queue (used while busy). */
@@ -785,7 +809,9 @@ export function App() {
       setUploadCount(uploadCountRef.current);
       try {
         const bridge = await agentBridge();
-        for (const file of files) {
+        const uploadOne = async (pending: File[]): Promise<void> => {
+          const [file, ...rest] = pending;
+          if (!file) return;
           try {
             const entry = await bridge.ingestBytes(
               project, file.name || "upload", file.type || "application/octet-stream", file,
@@ -805,7 +831,9 @@ export function App() {
               setUploadCount(uploadCountRef.current);
             }
           }
-        }
+          await uploadOne(rest);
+        };
+        await uploadOne(files);
       } catch (error) {
         if (epoch === draftEpoch.current) {
           uploadCountRef.current -= files.length;
@@ -1000,10 +1028,9 @@ export function App() {
     const project = activeProject;
     const session = sessionName;
     if (!project || !session || uploadCountRef.current > 0) return;
-    const key = viewKey(project, session);
     // Edit mode for the last user message: submit rewinds that turn and resends the edited
     // text (the old reply is discarded), instead of appending a new turn.
-    const editing = editingTurn && editingTurn.key === key ? editingTurn : null;
+    const key = viewKey(project, session);
 
     const refs = [...references, ...attachments];
     const display = `${input}${CHIP_TOKEN.repeat(attachments.length)}`;
@@ -1088,7 +1115,7 @@ export function App() {
       images,
       editing ? { resend: true, editMessageId: editing.messageId } : undefined,
     );
-  }, [activeProject, input, references, attachments, sessionName, slashSearch, submit, editingTurn]);
+  }, [activeProject, input, references, attachments, sessionName, slashSearch, submit, editing]);
 
   /** Enter edit mode for a user message: pre-fill the composer; submit will resend. */
   const beginEdit = useCallback(
@@ -1123,7 +1150,7 @@ export function App() {
 
   // Esc cancels edit mode with no side effects (mirrors the TUI's `/rewind` Esc).
   useEffect(() => {
-    if (!editingTurn) return;
+    if (!editing) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -1132,12 +1159,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [editingTurn, cancelEdit]);
-
-  // Switching project / session abandons any in-progress edit.
-  useEffect(() => {
-    setEditingTurn(null);
-  }, [activeProject, sessionName]);
+  }, [editing, cancelEdit]);
 
   const stop = useCallback(async () => {
     const project = activeProject;
@@ -1172,13 +1194,6 @@ export function App() {
   const busy = view.busy;
   // Content-free runtime status for the foreground session (separate `status://event` channel).
   const status = activeProject && sessionName ? (statuses[viewKey(activeProject, sessionName)] ?? null) : null;
-  // The user message currently being edited in place (matches the active session). While set,
-  // the composer is rendered at the message's position instead of the bottom, and submit rewinds
-  // that turn and resends (see `send` / `beginEdit`).
-  const editing =
-    editingTurn && activeProject && sessionName && editingTurn.key === viewKey(activeProject, sessionName)
-      ? editingTurn
-      : null;
   const error = uiError || view.error;
   // New chat (Codex-style empty session): a session is attached but has no messages yet,
   // and is not loading / running. In this state the input is centered with Chat/Work and
@@ -1282,7 +1297,7 @@ export function App() {
                   : undefined
               }
             />
-            <input
+            <Input
               ref={imageInputRef}
               type="file"
               multiple
@@ -1308,7 +1323,7 @@ export function App() {
             label="Send message"
             value={input}
             references={references}
-            autoFocus
+            initialFocus
             search={mentionSearch}
             slash={slashSearch}
             onChange={(text, refs) => {
@@ -1342,7 +1357,13 @@ export function App() {
         title={sessionTitle}
         sidebarCollapsed={sidebarCollapsed}
         onToggleSidebar={toggleSidebar}
-        onNewChat={() => { activeProject ? void newSession(activeProject) : void addProject(); }}
+        onNewChat={() => {
+          if (activeProject) {
+            void newSession(activeProject);
+          } else {
+            void addProject();
+          }
+        }}
         sidebar={
           <Sidebar
             collapsed={sidebarCollapsed}
@@ -1419,11 +1440,11 @@ export function App() {
  * order is naturally reasoning -> content -> tools -> content -> reasoning -> tools ...
  */
 function applyWireEvent(
-  view: SessionView,
+  current: SessionView,
   event: AgentEventWire,
   assistantId: string | null,
 ): SessionView {
-  if (event.type !== "retrying") view = { ...view, retryStatus: null };
+  const view = event.type === "retrying" ? current : { ...current, retryStatus: null };
   switch (event.type) {
     case "retrying":
       return { ...view, retryStatus: `Connection interrupted · retrying (${event.attempt})` };

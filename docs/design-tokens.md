@@ -301,15 +301,46 @@ would see) enforces:
 | R6 | a padding class that is neither a scale step nor a `--padding-*` alias — `2.5` / `3.5` fail with the fold target named |
 | R7 | an arbitrary padding value (`p-[13px]`) |
 | R8 | a literal `padding…:` in hand-written CSS (allowed: `0`, `var(--padding-*)`, `calc(var(--spacing) * N)` on the scale, and the em-based inline-code inset) |
+| R9 | a Tailwind default type size (`text-xs` / `text-sm` / `text-base` / `text-lg` …) or an arbitrary `text-[…rem]` — must use a `--text-*` alias (`text-body`, `text-caption`, …) |
+| R10 | a Tailwind default shadow (`shadow-sm` / `shadow-lg` / `shadow-2xl` …) — must use a `--shadow-*` alias (`shadow-card`, `shadow-overlay`, …) |
+| R11 | an untokenized duration (`duration-150`) or a Tailwind default animation (`animate-spin`, `animate-pulse`) — must use `duration-{instant,quick,base,slow,slower}` / `animate-{pulse-soft,spin-soft,…}` |
+| R12 | a colour literal in a component (`#hex`, `rgb(`, `color-mix`) or a Tailwind palette class (`bg-white`, `text-red-600`, …) |
+| R13 | a raw native control (`<button>`, `<input>`, `<textarea>`, `<dialog>`) outside `src/ui/` — use the ui primitive |
 
 It prints the declared scale, the declared aliases, the usage histogram, and exits non-zero with
 `file:line` for every violation. Comments are stripped first, so prose about "a rounded pill" is
 never read as a class name.
 
-**Not wired into CI yet.** `web/package.json` scripts are `dev / build / preview / typecheck /
-lint:tokens`; the Rust CI (`cargo build/test/clippy/fmt`) does not run the frontend toolchain.
-Worth adding a step next to the desktop build job — until then the gate is a thing you run
-before touching radius code.
+**Why no `--text-*: initial` / `--shadow-*: initial` / `--animate-*: initial` resets:** Tailwind's
+`@source` scans `node_modules/streamdown`, whose markdown classes (`text-sm`, `shadow-lg`,
+`animate-spin`, …) rely on the default scales. Resetting them would break the third-party markdown
+rendering, so these three families are closed by the gate (R9–R11) instead — the same
+"enforce, don't remove" choice as padding.
+
+### The JS/TS lint gate: oxlint
+
+```sh
+npm --prefix crates/reinsman/src/interface/desktop/web run lint
+npm --prefix crates/reinsman/src/interface/desktop/web run lint:all   # lint + lint:tokens + typecheck
+```
+
+`web/.oxlintrc.json` configures oxlint (Rust-based, ~150ms for the whole frontend) with the
+airbnb-style rule set: plugins `react` / `jsx-a11y` / `import` / `unicorn` / `typescript` /
+`promise` / `oxc`, `categories` (`correctness: error`, `suspicious` / `perf`: warn) plus 85
+explicit rules. Rule exclusions are technical-stack decisions, not skipped errors:
+
+| Rule off | Why it does not apply |
+| --- | --- |
+| `react/react-in-jsx-scope` | `tsconfig.json` uses `"jsx": "react-jsx"` — the automatic runtime injects `React`. |
+| `react-perf` plugin | Not part of airbnb's rule set; its 166 reports are style preferences, not defects. |
+| `jsx-a11y/prefer-tag-over-role` | Not in airbnb; conflicts with the Radix-based `src/ui/` primitives, which intentionally use ARIA roles. |
+| `import/no-unassigned-import` | Side-effect CSS imports (`import "./index.css"`) are the standard Vite/Tailwind pattern. |
+
+**Wired into CI.** `.github/workflows/ci.yml` has a `web-lint` job that runs `npm ci` +
+`npm run lint:all` in `web/`; `lint:all` is the local equivalent. No `eslint-disable` /
+`oxlint-disable` / `@ts-ignore` comments exist in the frontend — fix the code instead.
+
+The token gate does not reset `--text-*` / `--shadow-*` / `--animate-*`; see R9–R11 above.
 
 ---
 

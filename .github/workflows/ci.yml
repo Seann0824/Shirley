@@ -66,6 +66,25 @@ jobs:
       - name: cargo audit
         run: cargo audit
 
+  web-lint:
+    name: web lint · tokens · typecheck
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: crates/reinsman/src/interface/desktop/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: crates/reinsman/src/interface/desktop/web/package-lock.json
+      - name: Install frontend dependencies
+        run: npm ci
+      # `lint:all` = oxlint (airbnb-style JS/TS/React rules) + design-token gate + tsc --noEmit.
+      - name: Frontend lint gate
+        run: npm run lint:all
+
   hack:
     name: cargo-hack (feature matrix)
     runs-on: ubuntu-latest

@@ -46,29 +46,29 @@ export function AiMessageTimeline({
     const offset = normalizedOffset(item.contentOffset, characters.length);
     groups.set(offset, [...(groups.get(offset) || []), item]);
   }
-  const offsets = [...groups.keys()].sort((left, right) => left - right);
+  const offsets = [...groups.keys()].toSorted((left, right) => left - right);
   const renderChunk =
     renderText ||
     ((chunk: string, chunkStreaming: boolean) => (
       <AiMarkdown content={chunk} streaming={chunkStreaming} />
     ));
-  let cursor = 0;
+  const segments = offsets.map((offset, index) => ({
+    offset,
+    chunk: characters.slice(index === 0 ? 0 : offsets[index - 1], offset).join(""),
+  }));
+  const consumed = offsets.length > 0 ? offsets[offsets.length - 1] : 0;
 
   return (
     <div className="flex min-w-0 flex-col gap-3" data-ai-message-timeline>
-      {offsets.map((offset) => {
-        const chunk = characters.slice(cursor, offset).join("");
-        cursor = offset;
-        return (
-          <Fragment key={`offset:${offset}`}>
-            {chunk && renderChunk(chunk, false)}
-            {groups.get(offset)?.map((item) => (
-              <Fragment key={item.key}>{item.content}</Fragment>
-            ))}
-          </Fragment>
-        );
-      })}
-      {characters.length > cursor && renderChunk(characters.slice(cursor).join(""), streaming)}
+      {segments.map(({ offset, chunk }) => (
+        <Fragment key={`offset:${offset}`}>
+          {chunk && renderChunk(chunk, false)}
+          {groups.get(offset)?.map((item) => (
+            <Fragment key={item.key}>{item.content}</Fragment>
+          ))}
+        </Fragment>
+      ))}
+      {characters.length > consumed && renderChunk(characters.slice(consumed).join(""), streaming)}
       {!content && items.length === 0 && streaming && (
         <span className="shimmer">Working...</span>
       )}

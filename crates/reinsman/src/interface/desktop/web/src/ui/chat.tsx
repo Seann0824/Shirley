@@ -105,7 +105,7 @@ export function useMessageAutoScroll({
     followingRef.current = true;
     setFollowingLatest(true);
     viewport.scrollTo({ top: viewport.scrollHeight, behavior });
-  }, []);
+  }, [viewportRef]);
 
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -118,20 +118,30 @@ export function useMessageAutoScroll({
     };
     viewport.addEventListener("scroll", updateFollowing, { passive: true });
     return () => viewport.removeEventListener("scroll", updateFollowing);
-  }, []);
+  }, [viewportRef]);
+
+  const lastScrollKeysRef = useRef<{
+    forceKey: string;
+    contentKey: string;
+    scrollToLatest: (behavior?: ScrollBehavior) => void;
+  } | null>(null);
 
   useLayoutEffect(() => {
-    followingRef.current = true;
-    setFollowingLatest(true);
+    const previous = lastScrollKeysRef.current;
+    lastScrollKeysRef.current = { forceKey, contentKey, scrollToLatest };
+    const forced = previous === null
+      || previous.forceKey !== forceKey
+      || previous.scrollToLatest !== scrollToLatest;
+    const contentChanged = previous === null || previous.contentKey !== contentKey;
+    if (forced) {
+      followingRef.current = true;
+      setFollowingLatest(true);
+    } else if (!contentChanged || !followingRef.current) {
+      return;
+    }
     const frame = window.requestAnimationFrame(() => scrollToLatest("auto"));
     return () => window.cancelAnimationFrame(frame);
-  }, [forceKey, scrollToLatest]);
-
-  useLayoutEffect(() => {
-    if (!followingRef.current) return;
-    const frame = window.requestAnimationFrame(() => scrollToLatest("auto"));
-    return () => window.cancelAnimationFrame(frame);
-  }, [contentKey, scrollToLatest]);
+  }, [forceKey, contentKey, scrollToLatest]);
 
   // Images resolve after the text arrives. Follow their layout changes only while the
   // reader is already at the bottom; scrolling up must keep their position intact.
@@ -151,7 +161,7 @@ export function useMessageAutoScroll({
       observer.disconnect();
       window.cancelAnimationFrame(frame);
     };
-  }, [scrollToLatest]);
+  }, [scrollToLatest, viewportRef]);
 
   return { viewportRef, followingLatest, scrollToLatest };
 }

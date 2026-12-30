@@ -20,11 +20,15 @@ import {
   type ComponentType,
   type ReactNode,
 } from "react";
+import { withRowKeys } from "@/lib/list-keys";
 import { AiMarkdown } from "@/components/ai/AiMarkdown";
 import { ImageBlock } from "@/components/ai/ImageBlock";
 import { ScrollArea } from "@/ui/scroll-area";
 import { agentBridge } from "@/lib/bridge";
 import type { AssetSourceWire, RenderPartWire } from "@/types/wire";
+import { Button } from "@/ui/button";
+import { Dialog } from "@/ui/dialog";
+import { Collapsible, CollapsibleTrigger } from "@/ui/collapsible";
 
 /** Payload handed to a `data` renderer. */
 export type DataRendererProps = { value: unknown };
@@ -88,6 +92,15 @@ type AssetResolver = (id: string) => Promise<string | null>;
 
 const AssetContext = createContext<AssetResolver | null>(null);
 
+// One fetch per (project, artifact) per page load. The maps live outside render so a
+// repeated part never re-hits the IPC channel for the same asset.
+const ASSET_URL_CACHE = new Map<string, string>();
+const ASSET_TEXT_CACHE = new Map<string, string>();
+
+function cacheKey(project: string, id: string): string {
+  return `${project}\u0000${id}`;
+}
+
 export function AssetUrlProvider({
   project,
   children,
@@ -95,39 +108,41 @@ export function AssetUrlProvider({
   project: string | null;
   children: ReactNode;
 }) {
-  const resolver = useMemo<AssetResolver>(() => {
-    const cache = new Map<string, string>();
-    return async (id) => {
+  const resolver = useMemo<AssetResolver>(
+    () => async (id) => {
       if (!project) return null;
-      const cached = cache.get(id);
+      const key = cacheKey(project, id);
+      const cached = ASSET_URL_CACHE.get(key);
       if (cached) return cached;
       try {
         const url = await (await agentBridge()).assetUrl(project, id);
         if (!url) return null;
-        cache.set(id, url);
+        ASSET_URL_CACHE.set(key, url);
         return url;
       } catch {
         // A forged/expired artifact id is a normal miss, not an error worth showing.
         return null;
       }
-    };
-  }, [project]);
-  const textResolver = useMemo<AssetTextResolver>(() => {
-    const cache = new Map<string, string>();
-    return async (id) => {
+    },
+    [project],
+  );
+  const textResolver = useMemo<AssetTextResolver>(
+    () => async (id) => {
       if (!project) return null;
-      const cached = cache.get(id);
+      const key = cacheKey(project, id);
+      const cached = ASSET_TEXT_CACHE.get(key);
       if (cached !== undefined) return cached;
       try {
         const result = await (await agentBridge()).assetText(project, id);
-        cache.set(id, result.text);
+        ASSET_TEXT_CACHE.set(key, result.text);
         return result.text;
       } catch {
         // Not textual, expired handle, mock bridge: degrade to the file card.
         return null;
       }
-    };
-  }, [project]);
+    },
+    [project],
+  );
   return (
     <AssetContext.Provider value={resolver}>
       <AssetTextContext.Provider value={textResolver}>{children}</AssetTextContext.Provider>
@@ -149,47 +164,46 @@ const AssetTextContext = createContext<AssetTextResolver | null>(null);
 function useAssetText(source: AssetSourceWire | null | undefined): string | null {
   const resolve = useContext(AssetTextContext);
   const id = source?.kind === "artifact" ? source.id : null;
-  const [text, setText] = useState<string | null>(null);
+  const [resolved, setResolved] = useState<{ id: string; text: string | null } | null>(null);
 
   useEffect(() => {
-    if (!id || !resolve) {
-      setText(null);
-      return;
-    }
+    if (!id || !resolve) return;
     let cancelled = false;
     void resolve(id).then((value) => {
-      if (!cancelled) setText(value);
+      if (!cancelled) setResolved({ id, text: value });
+      return value;
     });
     return () => {
       cancelled = true;
     };
   }, [id, resolve]);
 
-  return text;
+  if (!id || !resolve) return null;
+  return resolved?.id === id ? resolved.text : null;
 }
 
 /** Direct `url` sources render as-is; `artifact` ids go through the out-of-band channel. */
-export function useAssetUrl(source: AssetSourceWire): string | null {
+export function useAssetUrl(source: AssetSourceWire | null | undefined): string | null {
   const resolve = useContext(AssetContext);
-  const direct = source.kind === "url" ? source.url : null;
-  const id = source.kind === "artifact" ? source.id : null;
+  const direct = source?.kind === "url" ? source.url : null;
+  const id = source?.kind === "artifact" ? source.id : null;
   const [resolved, setResolved] = useState<{ id: string; resolver: AssetResolver; url: string | null } | null>(null);
 
   useEffect(() => {
-    if (!id || !resolve) {
-      setResolved(null);
-      return;
-    }
+    if (!id || !resolve) return;
     let cancelled = false;
     void resolve(id).then((url) => {
       if (!cancelled) setResolved({ id, resolver: resolve, url });
+      return url;
     });
     return () => {
       cancelled = true;
     };
   }, [id, resolve]);
 
-  return direct ?? (resolved?.id === id && resolved?.resolver === resolve ? resolved?.url ?? null : null);
+  if (direct) return direct;
+  if (!id) return null;
+  return resolved?.id === id && resolved.resolver === resolve ? resolved.url : null;
 }
 
 function FallbackText({ text }: { text: string }) {
@@ -223,8 +237,8 @@ function RenderPartView({ part }: { part: RenderPartWire }) {
       if (Renderer) return <Renderer value={part.value} />;
       // Unregistered schema: show the payload, do not try to interpret it.
       return (
-        <details className="my-1 text-caption">
-          <summary className="cursor-pointer text-muted">{`data: ${part.schema}`}</summary>
+        <Collapsible className="my-1 text-caption">
+          <CollapsibleTrigger className="cursor-pointer text-muted">{`data: ${part.schema}`}</CollapsibleTrigger>
           <ScrollArea
             className="mt-1 min-w-0 rounded-control bg-inset"
             viewportClassName="max-h-60 overscroll-contain p-2"
@@ -233,7 +247,7 @@ function RenderPartView({ part }: { part: RenderPartWire }) {
               {JSON.stringify(part.value, null, 2)}
             </pre>
           </ScrollArea>
-        </details>
+        </Collapsible>
       );
     }
     default:
@@ -264,7 +278,7 @@ function ImagePart({
  * fallback is never a blank box.
  */
 function FilePart({ part }: { part: Extract<RenderPartWire, { kind: "file" }> }) {
-  const url = part.source ? useAssetUrl(part.source) : null;
+  const url = useAssetUrl(part.source);
   const mime = part.mime?.split(";")[0]?.trim().toLowerCase() ?? "";
   const Renderer = FILE_RENDERERS.find((entry) => entry.match(mime))?.component ?? GenericFile;
   return (
@@ -315,14 +329,6 @@ function GenericFile({ url, name, mime, bytes, note }: FileRendererProps & { not
 function HtmlFile({ source, name, mime, bytes }: FileRendererProps) {
   const html = useAssetText(source);
   const [open, setOpen] = useState(false);
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
 
   if (!html) {
     return <GenericFile url={null} name={name} mime={mime} bytes={bytes} note="预览加载中或不可用" />;
@@ -340,73 +346,55 @@ function HtmlFile({ source, name, mime, bytes }: FileRendererProps) {
       </div>
       <p className="mt-1 flex items-center justify-between gap-2 text-caption text-muted">
         <span>{[name, mime, bytes === null ? null : formatBytes(bytes)].filter(Boolean).join(" · ")}</span>
-        <button type="button" onClick={() => setOpen(true)} className="shrink-0 text-accent-ink">
+        <Button variant="ghost" size="xs" type="button" onClick={() => setOpen(true)} className="shrink-0 text-accent-ink">
           放大
-        </button>
+        </Button>
       </p>
-      {open ? (
-        <div
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setOpen(false)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-scrim-strong p-6"
-        >
-          <iframe
-            srcDoc={html}
-            title={name}
-            sandbox="allow-scripts allow-forms allow-modals allow-popups"
-            className={`${frameClass} h-full rounded-control shadow-2xl`}
-          />
-        </div>
-      ) : null}
+      <Dialog
+        open={open}
+        onClose={() => setOpen(false)}
+        className="h-[min(90dvh,60rem)] w-[min(90vw,72rem)] max-w-none p-0"
+      >
+        <iframe
+          srcDoc={html}
+          title={name}
+          sandbox="allow-scripts allow-forms allow-modals allow-popups"
+          className={`${frameClass} h-full rounded-control`}
+        />
+      </Dialog>
     </>
   );
 }
 
 /** Office documents: no browser renderer exists, and pretending otherwise wastes the user's time. */
-function OfficeFile(props: FileRendererProps) {
-  return <GenericFile {...props} note="需本地应用打开" />;
+function OfficeFile({ url, name, mime, bytes, source }: FileRendererProps) {
+  return (
+    <GenericFile url={url} name={name} mime={mime} bytes={bytes} source={source} note="需本地应用打开" />
+  );
 }
 
 /** PDF: preview inline, click to read it full-screen. The bytes are served, not parsed by us. */
 function PdfFile({ url, name, mime, bytes }: FileRendererProps) {
   const [open, setOpen] = useState(false);
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
   if (!url) return <GenericFile url={url} name={name} mime={mime} bytes={bytes} />;
   return (
     <>
-      <button
-        type="button"
+      <Button variant="ghost" size="xs"  type="button"
         onClick={() => setOpen(true)}
         title="Open"
-        className="block w-full overflow-hidden rounded-control border border-line"
-      >
-        <iframe src={url} title={name} className="pointer-events-none h-60 w-full bg-paper" />
-      </button>
+        className="h-auto min-h-0 justify-start whitespace-normal active:scale-100 block w-full overflow-hidden rounded-control border border-line">
+        <iframe src={url} title={name} sandbox="allow-scripts" className="pointer-events-none h-60 w-full bg-paper" />
+      </Button>
       <p className="mt-1 text-caption text-muted">
         {[name, mime, bytes === null ? null : formatBytes(bytes)].filter(Boolean).join(" · ")}
       </p>
-      {open ? (
-        <div
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setOpen(false)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-scrim-strong p-6"
-        >
-          <iframe
-            src={url}
-            title={name}
-            className="h-full w-full rounded-control bg-paper shadow-2xl"
-          />
-        </div>
-      ) : null}
+      <Dialog
+        open={open}
+        onClose={() => setOpen(false)}
+        className="h-[min(90dvh,60rem)] w-[min(90vw,72rem)] max-w-none p-0"
+      >
+        <iframe src={url} title={name} sandbox="allow-scripts" className="h-full w-full rounded-control bg-paper" />
+      </Dialog>
     </>
   );
 }
@@ -416,7 +404,9 @@ function VideoFile({ url, name, mime, bytes }: FileRendererProps) {
   if (!url) return <GenericFile url={url} name={name} mime={mime} bytes={bytes} />;
   return (
     <figure>
-      <video src={url} controls className="max-h-80 w-full rounded-control border border-line" />
+      <video src={url} controls className="max-h-80 w-full rounded-control border border-line">
+        <track kind="captions" />
+      </video>
       <figcaption className="mt-1 text-caption text-muted">
         {[name, mime, bytes === null ? null : formatBytes(bytes)].filter(Boolean).join(" · ")}
       </figcaption>
@@ -428,7 +418,9 @@ function AudioFile({ url, name, mime, bytes }: FileRendererProps) {
   if (!url) return <GenericFile url={url} name={name} mime={mime} bytes={bytes} />;
   return (
     <figure>
-      <audio src={url} controls className="w-full" />
+      <audio src={url} controls className="w-full">
+        <track kind="captions" />
+      </audio>
       <figcaption className="mt-1 text-caption text-muted">
         {[name, mime, bytes === null ? null : formatBytes(bytes)].filter(Boolean).join(" · ")}
       </figcaption>
@@ -468,8 +460,8 @@ export function RenderParts({
   if (!parts || parts.length === 0) return null;
   return (
     <div className={className ?? "space-y-1"}>
-      {parts.map((part, index) => (
-        <RenderPartView key={`${part.kind}-${index}`} part={part} />
+      {withRowKeys(parts).map(({ key, row: part }) => (
+        <RenderPartView key={key} part={part} />
       ))}
     </div>
   );

@@ -1,52 +1,47 @@
 import { ImageOff, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useState } from "react";
+import { Button } from "@/ui/button";
+import { Dialog } from "@/ui/dialog";
 import { cn } from "@/ui/utils";
+import { focusOnMount } from "@/ui/focus-on-mount";
 
-/** Native modal keeps keyboard focus inside the preview and restores it on close. */
+/** Full-screen image preview. The native modal keeps focus inside and restores it on close. */
 export function ImageLightbox({ src, alt, caption, onClose }: {
   src: string;
   alt: string;
   caption?: string | null;
   onClose: () => void;
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
     const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    dialog.showModal();
     return () => {
-      dialog.close();
       document.body.style.overflow = previous;
     };
   }, []);
 
-  return createPortal(
-    <dialog
-      ref={dialogRef}
-      aria-label={alt || "Image preview"}
-      onCancel={(event) => { event.preventDefault(); onClose(); }}
-      onKeyDown={(event) => {
-        if (event.key === "Escape") event.stopPropagation();
-      }}
-      onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}
-      className="fixed inset-0 m-0 flex h-dvh max-h-none w-screen max-w-none flex-col items-center justify-center gap-3 border-0 bg-scrim-max p-6 text-ink backdrop:bg-scrim"
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      labelledBy={undefined}
+      className="fixed inset-0 m-0 flex h-dvh max-h-none w-screen max-w-none flex-col items-center justify-center gap-3 rounded-none border-0 bg-scrim-max p-6 backdrop:bg-scrim"
     >
-      <button
-        type="button"
-        autoFocus
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        ref={focusOnMount}
         aria-label="Close preview"
         onClick={onClose}
-        className="absolute top-4 right-4 z-10 rounded-control bg-scrim-strong p-2 text-ink hover:bg-ink/20 focus-visible:outline-2 focus-visible:outline-ink"
+        className="absolute top-4 right-4 z-10 bg-scrim-strong hover:bg-ink/20"
       >
         <X className="size-5" />
-      </button>
+      </Button>
       <img src={src} alt={alt} className="min-h-0 max-w-full flex-1 object-contain" />
-      {caption || alt ? <p className="max-w-full shrink-0 truncate text-caption">{caption || alt}</p> : null}
-    </dialog>,
-    document.body,
+      {caption || alt ? (
+        <p className="max-w-full shrink-0 truncate text-caption">{caption || alt}</p>
+      ) : null}
+    </Dialog>
   );
 }
 
@@ -71,8 +66,8 @@ export function ImageBlock({ src, alt, caption, className, imageClassName, thumb
           <span className="max-w-48 truncate">{alt || "Image unavailable"}</span>
         </span>
       ) : (
-        <button
-          type="button"
+        <Button
+          variant="ghost"
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
@@ -80,7 +75,7 @@ export function ImageBlock({ src, alt, caption, className, imageClassName, thumb
           }}
           title={alt || "Click to preview"}
           aria-label={`Preview image${alt ? `: ${alt}` : ""}`}
-          className="block max-w-full cursor-zoom-in overflow-hidden rounded-card border border-line bg-inset transition-colors hover:border-ink/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink/50"
+          className="block h-auto max-w-full cursor-zoom-in overflow-hidden rounded-card border border-line bg-inset p-0 hover:border-ink/30"
         >
           <img
             src={src}
@@ -89,7 +84,7 @@ export function ImageBlock({ src, alt, caption, className, imageClassName, thumb
             onError={() => setFailedSrc(src)}
             className={cn(thumbnail ? "size-24 object-cover" : "max-h-96 max-w-full object-contain", imageClassName)}
           />
-        </button>
+        </Button>
       )}
       {caption && !thumbnail ? <span className="mt-1 block text-caption text-muted">{caption}</span> : null}
       {open && !failed ? <ImageLightbox src={src} alt={alt} caption={caption} onClose={() => setOpen(false)} /> : null}

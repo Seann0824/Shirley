@@ -3,6 +3,7 @@ import { cn } from "@/ui/utils";
 import { stripTokens } from "@/lib/file-mentions/editor-dom";
 import type { PendingTurn } from "@/lib/session-view";
 import type { StateSnapshotWire } from "@/types/wire";
+import { Button } from "@/ui/button";
 
 /**
  * Content-free runtime-status pill (P2): derived purely from the `status://event` stream.
@@ -14,6 +15,32 @@ import type { StateSnapshotWire } from "@/types/wire";
  * `Worked for Ns` is derived from the backend's `seconds_since_turn_start`; the stall hint
  * from `seconds_since_progress` (last *real* progress: a completed model or tool call).
  */
+/** Tone for the status pill: stale / unreachable reads as danger, a stall as warning. */
+function statusTone(status: StateSnapshotWire | null, stalled: boolean): string {
+  if (!status) return "text-muted";
+  if (status.stale || status.liveness === "unreachable") return "text-danger-ink";
+  if (stalled) return "text-warn-ink";
+  return "text-muted";
+}
+
+/** Human label for the pill; `null` when there is nothing live to report. */
+function statusLabel(status: StateSnapshotWire | null): string | null {
+  if (!status || status.liveness === "idle") return null;
+  if (status.stale) return "stale · last known state";
+  if (status.liveness === "unreachable") return "connection lost";
+  if (status.liveness === "stalled") {
+    return `stalled · no progress for ${status.seconds_since_progress ?? 0}s`;
+  }
+  if (status.health === "compacting") return "compacting context";
+  if (status.health === "retrying") return "retrying";
+  if (status.health === "slow_tool") {
+    return `slow tool${status.health_detail ? ` · ${status.health_detail}` : ""}`;
+  }
+  if (status.activity === "tool_call") return "running tool";
+  if (status.activity === "model_call") return "thinking";
+  return "working";
+}
+
 export function StatusPill({
   status,
   compressing,
@@ -33,32 +60,8 @@ export function StatusPill({
 
   const seconds = status?.seconds_since_turn_start ?? null;
   const stalled = status ? status.liveness === "stalled" || status.liveness === "unreachable" : false;
-  const tone = !status
-    ? "text-muted"
-    : status.stale || status.liveness === "unreachable"
-      ? "text-danger-ink"
-      : stalled
-        ? "text-warn-ink"
-        : "text-muted";
-  const label = !status || status.liveness === "idle"
-    ? null
-    : status.stale
-      ? "stale · last known state"
-      : status.liveness === "unreachable"
-        ? "connection lost"
-        : status.liveness === "stalled"
-          ? `stalled · no progress for ${status.seconds_since_progress ?? 0}s`
-          : status.health === "compacting"
-            ? "compacting context"
-            : status.health === "retrying"
-              ? "retrying"
-              : status.health === "slow_tool"
-                ? `slow tool${status.health_detail ? ` · ${status.health_detail}` : ""}`
-                : status.activity === "tool_call"
-                  ? "running tool"
-                  : status.activity === "model_call"
-                    ? "thinking"
-                    : "working";
+  const tone = statusTone(status, stalled);
+  const label = statusLabel(status);
   return (
     <div className={cn("mx-6 mb-1 flex items-center gap-2 text-caption", tone)} role="status" aria-live="polite">
       {label && <span>{label}</span>}
@@ -95,14 +98,12 @@ export function PendingQueue({ turns, onRemove }: { turns: PendingTurn[]; onRemo
         {turns.map((turn) => (
           <li key={turn.id} className="flex items-start gap-2 text-body-sm text-ink">
             <span className="min-w-0 flex-1 truncate">{stripTokens(turn.display)}</span>
-            <button
-              type="button"
+            <Button variant="ghost" size="xs" type="button"
               aria-label="Remove this pending message"
               className="mt-0.5 shrink-0 rounded-control p-0.5 text-muted transition-colors hover:bg-selected hover:text-ink"
-              onClick={() => onRemove(turn.id)}
-            >
+              onClick={() => onRemove(turn.id)}>
               <X className="size-3.5" />
-            </button>
+            </Button>
           </li>
         ))}
       </ul>

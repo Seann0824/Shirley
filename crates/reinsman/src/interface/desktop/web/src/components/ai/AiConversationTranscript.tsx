@@ -12,6 +12,7 @@ import { AiMarkdown } from "@/components/ai/AiMarkdown";
 import type { FileReference } from "@/lib/file-mentions/types";
 import { stripTokens } from "@/lib/file-mentions/editor-dom";
 import type { RenderPartWire, StopReason } from "@/types/wire";
+import { Button } from "@/ui/button";
 
 export type AiTranscriptMessage = {
   id: Key;
@@ -85,6 +86,18 @@ export function AiConversationTranscript({
     viewportRef: externalViewportRef,
   });
 
+  const renderBody = (message: AiTranscriptMessage, index: number, isAssistant: boolean): ReactNode => {
+    if (renderMessageContent) return renderMessageContent(message, index);
+    if (message.content) {
+      if (isAssistant) {
+        return <AiMarkdown content={message.content} streaming={message.status === "streaming"} />;
+      }
+      return message.content;
+    }
+    if (message.status === "streaming") return <span className="shimmer">Working...</span>;
+    return null;
+  };
+
   return (
     <div className="relative min-h-0 flex-1">
       <MessageScroller
@@ -119,24 +132,20 @@ export function AiConversationTranscript({
                   ) : (
                     <div className={isAssistant ? "w-full min-w-0" : "flex max-w-full items-center justify-end gap-1"}>
                       {!isAssistant && canEdit ? (
-                        <button
-                          type="button"
+                        <Button variant="ghost" size="xs" type="button"
                           aria-label="Edit and resend this message"
                           title="Edit and resend"
                           onClick={() => onEditMessage?.(message)}
-                          className="message-edit-action flex shrink-0 items-center rounded-control p-1.5 text-muted opacity-0 pointer-events-none transition-opacity hover:bg-surface-2 hover:text-ink group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"
-                        >
+                          className="message-edit-action flex shrink-0 items-center rounded-control p-1.5 text-muted opacity-0 pointer-events-none transition-opacity hover:bg-surface-2 hover:text-ink group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
                           <Pencil className="size-3.5" />
-                        </button>
+                        </Button>
                       ) : null}
                       {isAssistant || stripTokens(message.content).trim() || message.references?.some((reference) => reference.kind === "file" || reference.kind === "dir" || reference.kind === "skill") ? (
                         <Bubble
                           variant={isAssistant ? "ghost" : "secondary"}
                           className={isAssistant ? undefined : "whitespace-pre-wrap [overflow-wrap:anywhere]"}
                         >
-                          {renderMessageContent ? renderMessageContent(message, index) : message.content ? (
-                            isAssistant ? <AiMarkdown content={message.content} streaming={message.status === "streaming"} /> : message.content
-                          ) : message.status === "streaming" ? <span className="shimmer">Working...</span> : null}
+                          {renderBody(message, index, isAssistant)}
                         </Bubble>
                       ) : null}
                     </div>

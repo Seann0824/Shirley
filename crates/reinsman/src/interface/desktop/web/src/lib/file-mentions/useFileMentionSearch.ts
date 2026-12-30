@@ -31,7 +31,7 @@ const SEARCH_DEBOUNCE_MS = 120;
  */
 export function useFileMentionSearch(project: string | null): FileMentionSearchState {
   const [popoverOpen, setPopoverOpen] = useState(false);
-  const [query, setQueryState] = useState("");
+  const [queryValue, setQueryValue] = useState("");
   const [results, setResults] = useState<FileReference[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -41,7 +41,9 @@ export function useFileMentionSearch(project: string | null): FileMentionSearchS
   // Current project (workspace): search must carry the project id. A ref avoids stale
   // closures so switching projects does not require rebuilding the search controller.
   const projectRef = useRef(project);
-  projectRef.current = project;
+  useEffect(() => {
+    projectRef.current = project;
+  }, [project]);
 
   const cancelPendingSearch = useCallback(() => {
     if (searchTimerRef.current) {
@@ -97,7 +99,7 @@ export function useFileMentionSearch(project: string | null): FileMentionSearchS
     cancelPendingSearch();
     lastQueryRef.current = "";
     setPopoverOpen(true);
-    setQueryState("");
+    setQueryValue("");
     setResults([]);
     setError(null);
     setSelectedIndex(0);
@@ -108,7 +110,7 @@ export function useFileMentionSearch(project: string | null): FileMentionSearchS
   const close = useCallback(() => {
     cancelPendingSearch();
     setPopoverOpen(false);
-    setQueryState("");
+    setQueryValue("");
     setResults([]);
     setError(null);
     setSelectedIndex(0);
@@ -116,7 +118,7 @@ export function useFileMentionSearch(project: string | null): FileMentionSearchS
 
   const setQuery = useCallback(
     (nextQuery: string) => {
-      setQueryState(nextQuery);
+      setQueryValue(nextQuery);
       debouncedSearch(nextQuery);
     },
     [debouncedSearch],
@@ -145,7 +147,7 @@ export function useFileMentionSearch(project: string | null): FileMentionSearchS
 
   return {
     popoverOpen,
-    query,
+    query: queryValue,
     results,
     loading,
     error,

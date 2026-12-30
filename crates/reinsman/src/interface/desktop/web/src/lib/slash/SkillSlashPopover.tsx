@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import { ScrollArea } from "@/ui/scroll-area";
 import { cn } from "@/ui/utils";
 import type { SkillEntry } from "@/lib/bridge";
+import { Button } from "@/ui/button";
 
 /**
  * `/` skill candidate popover. Same shape as `FileMentionPopover`: a column of candidates
@@ -28,6 +29,7 @@ export function SkillSlashPopover({
 }) {
   const viewportRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    if (!open || results.length === 0 || selectedIndex < 0) return;
     const viewport = viewportRef.current;
     const selected = viewport?.querySelector<HTMLElement>('[aria-selected="true"]');
     if (!viewport || !selected) return;
@@ -48,7 +50,7 @@ export function SkillSlashPopover({
     <div
       role="listbox"
       aria-label="Select a skill"
-      className="z-50 w-full min-w-0 overflow-hidden rounded-card border border-line bg-surface shadow-lg"
+      className="z-50 w-full min-w-0 overflow-hidden rounded-card border border-line bg-surface shadow-overlay"
       data-skill-slash-popover
     >
       <ScrollArea
@@ -63,13 +65,11 @@ export function SkillSlashPopover({
                 <AlertCircle className="size-3.5" />
                 {error}
               </div>
-              <button
-                type="button"
+              <Button variant="ghost" size="xs" type="button"
                 onClick={onRetry}
-                className="flex w-fit items-center gap-1 rounded-micro bg-quiet px-2 py-1 text-label text-ink hover:bg-overlay"
-              >
+                className="flex w-fit items-center gap-1 rounded-micro bg-quiet px-2 py-1 text-label text-ink hover:bg-overlay">
                 Click to retry
-              </button>
+              </Button>
             </div>
           )}
           {showEmpty && (
@@ -81,19 +81,17 @@ export function SkillSlashPopover({
             results.map((item, index) => {
               const isSelected = index === selectedIndex;
               return (
-                <button
-                  key={item.name}
+                <Button variant="ghost" size="xs"  key={item.name}
                   type="button"
                   role="option"
                   aria-selected={isSelected}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => onSelect(item)}
                   title={item.description}
-                  className={cn(
+                  className={cn("h-auto min-h-0 justify-start whitespace-normal active:scale-100", 
                     "flex w-full min-w-0 items-center gap-2 px-row-x py-row-y text-left text-body-sm transition-colors",
                     isSelected ? "bg-selected text-ink" : "text-ink hover:bg-quiet",
-                  )}
-                >
+                  )}>
                   <Sparkles className="size-3.5 shrink-0 text-muted" data-icon="inline-start" />
                   <span className="min-w-0 flex-1 truncate">/{item.name}</span>
                   {item.description && (
@@ -101,7 +99,7 @@ export function SkillSlashPopover({
                       {item.description}
                     </span>
                   )}
-                </button>
+                </Button>
               );
             })}
         </div>

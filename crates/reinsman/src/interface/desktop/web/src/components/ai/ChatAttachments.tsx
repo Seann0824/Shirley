@@ -6,6 +6,10 @@ import type { AiTranscriptMessage } from "./AiConversationTranscript";
 import { CHIP_TOKEN } from "@/lib/file-mentions/editor-dom";
 import type { FileReference } from "@/lib/file-mentions/types";
 import type { AssetSourceWire, RenderPartWire } from "@/types/wire";
+import { Button } from "@/ui/button";
+import { withRowKeys } from "@/lib/list-keys";
+
+const EMPTY_PARTS: RenderPartWire[] = [];
 
 const isAttachment = (reference: FileReference) =>
   reference.kind === "image" || reference.kind === "media";
@@ -41,7 +45,8 @@ export function splitMessageReferences(content: string, references: FileReferenc
   let index = 0;
   const text = content.split(CHIP_TOKEN).map((part, partIndex) => {
     if (partIndex === 0) return part;
-    const reference = references[index++];
+    const reference = references[index];
+    index += 1;
     if (!reference || isAttachment(reference)) return part;
     inline.push(reference);
     return CHIP_TOKEN + part;
@@ -99,23 +104,21 @@ export function ComposerAttachments({ attachments, uploading, onRemove }: {
       aria-label="Attachments"
       viewportClassName="max-h-48 overscroll-contain [&>div]:!flex [&>div]:!flex-wrap [&>div]:!gap-2 [&>div]:!p-1.5"
     >
-      {attachments.map((reference, index) => (
-        <div key={`${reference.path}:${index}`} className="relative shrink-0">
+      {withRowKeys(attachments).map(({ key, row: reference }, index) => (
+        <div key={key} className="relative shrink-0">
           <AttachmentPreview reference={reference} />
-          <button
-            type="button"
+          <Button variant="ghost" size="icon-xs" type="button"
             aria-label={`Remove attachment: ${reference.name}`}
             title={`Remove ${reference.name}`}
             onClick={() => onRemove(index)}
-            className="absolute -top-1 -right-1 flex size-5 items-center justify-center rounded-control border border-line bg-surface text-ink shadow-sm hover:bg-selected focus-visible:ring-2 focus-visible:ring-ink/35"
-          >
+            className="absolute -top-1 -right-1 flex size-5 items-center justify-center rounded-control border border-line bg-surface text-ink shadow-card hover:bg-selected focus-visible:ring-2 focus-visible:ring-ink/35">
             <X className="size-3" />
-          </button>
+          </Button>
         </div>
       ))}
       {uploading > 0 && (
         <div role="status" className="flex min-h-20 items-center gap-2 px-2 text-caption text-muted">
-          <LoaderCircle className="size-4 animate-spin" /> Uploading {uploading}…
+          <LoaderCircle className="size-4 animate-spin-soft" /> Uploading {uploading}…
         </div>
       )}
     </ScrollArea>
@@ -129,7 +132,7 @@ function MessageImage({ part }: { part: Extract<RenderPartWire, { kind: "image" 
     : <span className="flex size-24 items-center justify-center rounded-control border border-line bg-inset p-2 text-caption text-muted"><span className="truncate">{part.alt || "Image unavailable"}</span></span>;
 }
 
-export function UserMessageAttachments({ parts = [] }: { parts?: RenderPartWire[] }) {
+export function UserMessageAttachments({ parts = EMPTY_PARTS }: { parts?: RenderPartWire[] }) {
   const images = parts.filter((part) => part.kind === "image");
   const other = parts.filter((part) => part.kind !== "image" && part.kind !== "text");
   if (images.length === 0 && other.length === 0) return null;
@@ -137,7 +140,7 @@ export function UserMessageAttachments({ parts = [] }: { parts?: RenderPartWire[
     <div className="flex max-w-full flex-col items-end gap-2" data-user-attachments>
       {images.length > 0 && (
         <div className="flex max-w-full flex-wrap justify-end gap-2">
-          {images.map((part, index) => <MessageImage key={index} part={part} />)}
+          {withRowKeys(images).map(({ key, row: part }) => <MessageImage key={key} part={part} />)}
         </div>
       )}
       <RenderParts parts={other} className="max-w-full space-y-2" />

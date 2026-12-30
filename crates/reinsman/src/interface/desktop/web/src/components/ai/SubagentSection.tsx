@@ -3,6 +3,8 @@ import { Bot, ChevronDown, ChevronRight, Loader2, Square } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/ui/collapsible";
 import { cn } from "@/ui/utils";
 import { agentBridge, type HistoryMessage, type SubagentSummary } from "@/lib/bridge";
+import { Button } from "@/ui/button";
+import { withRowKeys } from "@/lib/list-keys";
 
 /**
  * Subagents of the current session (`docs/subagent.md` decision 10, P2).
@@ -83,7 +85,7 @@ export function SubagentSection({
     <section className={cn("mb-3", className)}>
       <Collapsible open={open} onOpenChange={setOpen}>
         <CollapsibleTrigger className="flex h-8 w-full items-center gap-1 px-2 text-left">
-          <span className="min-w-0 truncate text-[0.875rem] font-medium text-muted">Subagents</span>
+          <span className="min-w-0 truncate text-body-sm font-medium text-muted">Subagents</span>
           <span className="shrink-0 text-caption text-muted">{items.length}</span>
           {open ? (
             <ChevronDown className="size-3.5 shrink-0 text-muted" />
@@ -96,13 +98,11 @@ export function SubagentSection({
             {items.map((item) => (
               <div key={item.id}>
                 <div className="group flex items-start gap-1.5 rounded-control px-row-x py-row-y transition-colors hover:bg-quiet">
-                  <button
-                    type="button"
-                    className="flex min-w-0 flex-1 items-start gap-1.5 text-left"
-                    onClick={() => void toggle(item.id)}
-                  >
+                  <Button variant="ghost" size="xs"  type="button"
+                    className="h-auto min-h-0 justify-start whitespace-normal active:scale-100 flex min-w-0 flex-1 items-start gap-1.5 text-left"
+                    onClick={() => void toggle(item.id)}>
                     {item.status === "running" ? (
-                      <Loader2 className="mt-0.5 size-3.5 shrink-0 animate-spin text-muted" />
+                      <Loader2 className="mt-0.5 size-3.5 shrink-0 animate-spin-soft text-muted" />
                     ) : (
                       <Bot className="mt-0.5 size-3.5 shrink-0 text-muted" />
                     )}
@@ -118,17 +118,15 @@ export function SubagentSection({
                         {item.status === "running" ? "" : ` · ${formatMs(item.elapsed_ms)}`}
                       </span>
                     </span>
-                  </button>
+                  </Button>
                   {item.status === "running" && (
-                    <button
-                      type="button"
+                    <Button variant="ghost" size="icon-xs" type="button"
                       aria-label={`Cancel ${item.id}`}
                       title="Cancel"
                       className="hidden size-6 shrink-0 items-center justify-center rounded-control text-muted transition-colors group-hover:flex hover:bg-selected hover:text-ink"
-                      onClick={() => void cancel(item.id)}
-                    >
+                      onClick={() => void cancel(item.id)}>
                       <Square className="size-3" />
-                    </button>
+                    </Button>
                   )}
                 </div>
                 {expanded === item.id && (
@@ -136,8 +134,8 @@ export function SubagentSection({
                     {(transcripts[item.id] ?? []).length === 0 ? (
                       <p className="px-1 py-1 text-caption text-muted">No transcript yet.</p>
                     ) : (
-                      (transcripts[item.id] ?? []).map((message, index) => (
-                        <div key={index} className="mb-2">
+                      withRowKeys(transcripts[item.id] ?? []).map(({ key, row: message }) => (
+                        <div key={key} className="mb-2">
                           <div className="text-caption font-medium text-muted">
                             {message.role === "user" ? "task" : "agent"}
                           </div>

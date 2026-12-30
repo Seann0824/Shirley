@@ -21,11 +21,14 @@ import { ContextMenu, ContextMenuItem, ContextMenuSeparator } from "@/ui/context
 import { ScrollArea } from "@/ui/scroll-area";
 import { HoverScrollLabel } from "@/ui/hover-scroll-label";
 import { cn } from "@/ui/utils";
+import { focusOnMount } from "@/ui/focus-on-mount";
 import { openSettings } from "@/components/settings/SettingsDialog";
 import { SidebarToggle } from "@/components/ShellControls";
 import { useTrafficLightsInset } from "@/lib/window-chrome";
-import type { ProjectEntry, SessionEntry } from "@/lib/bridge";
+import type { agentBridge, ProjectEntry, SessionEntry } from "@/lib/bridge";
 import { SESSIONS_CHANGED_EVENT } from "@/lib/session-events";
+import { Button } from "@/ui/button";
+import { Input } from "@/ui/input";
 
 /**
  * One compact icon button of the sidebar's bottom row (Settings). The other
@@ -43,8 +46,7 @@ function NavButton({
   children: ReactNode;
 }) {
   return (
-    <button
-      type="button"
+    <Button variant="ghost" size="icon-xs" type="button"
       title={label}
       aria-label={label}
       aria-pressed={active}
@@ -52,10 +54,9 @@ function NavButton({
       className={cn(
         "flex size-8 shrink-0 items-center justify-center rounded-control transition-interactive focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
         active ? "bg-selected text-ink" : "text-muted hover:bg-selected hover:text-ink",
-      )}
-    >
+      )}>
       {children}
-    </button>
+    </Button>
   );
 }
 
@@ -231,6 +232,8 @@ type ProjectGroup = {
   sessions: SessionEntry[];
 };
 
+const EMPTY_PROJECT_IDS: string[] = [];
+
 export function Sidebar({
   projects,
   activeProject,
@@ -245,7 +248,7 @@ export function Sidebar({
   onDelete,
   onMove,
   collapsed = false,
-  chatProjectIds = [],
+  chatProjectIds = EMPTY_PROJECT_IDS,
   projectsLoading = false,
   onCurrentTitleChange,
   onSetCollapsed,
@@ -289,7 +292,9 @@ export function Sidebar({
   const [width, setWidth] = useState(() => readSidebarWidth());
   const [resizing, setResizing] = useState(false);
   const widthRef = useRef(width);
-  widthRef.current = width;
+  useEffect(() => {
+    widthRef.current = width;
+  }, [width]);
   const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
 
   // A stored width is re-clamped whenever the window shrinks, so the sidebar can never eat the
@@ -368,7 +373,7 @@ export function Sidebar({
       };
     }
     const load = async () => {
-      let bridge: Awaited<ReturnType<typeof import("@/lib/bridge").agentBridge>>;
+      let bridge: Awaited<ReturnType<typeof agentBridge>>;
       try {
         const { agentBridge } = await import("@/lib/bridge");
         bridge = await agentBridge();
@@ -600,31 +605,27 @@ export function Sidebar({
         data-session-actions
         className="hidden shrink-0 items-center gap-0.5 group-hover:flex group-focus-within:flex"
       >
-        <button
-          type="button"
+        <Button variant="ghost" size="icon-xs" type="button"
           aria-label="More actions"
           title="More actions"
           className="flex size-6 shrink-0 items-center justify-center rounded-control text-muted transition-interactive hover:bg-selected hover:text-ink"
           onClick={(event) => {
             event.stopPropagation();
             open(event);
-          }}
-        >
+          }}>
           <MoreHorizontal className="size-3.5" />
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button variant="ghost" size="icon-xs" type="button"
           aria-label={isPinned ? "Unpin" : "Pin"}
           title={isPinned ? "Unpin" : "Pin"}
           className="flex size-6 shrink-0 items-center justify-center rounded-control text-muted transition-interactive hover:bg-selected hover:text-ink"
           onClick={(event) => {
             event.stopPropagation();
             togglePin(`${project}::${entry.name}`);
-          }}
-        >
+          }}>
           {/* Pinned uses the solid Pin (same position); unpinned uses PinOff to hint that pinning is available. */}
           {isPinned ? <Pin className="size-3.5" /> : <PinOff className="size-3.5" />}
-        </button>
+        </Button>
       </div>
     );
     return (
@@ -639,10 +640,10 @@ export function Sidebar({
         {(open) => (
           <>
             {isEditing ? (
-              <input
-                autoFocus
+              <Input
+                ref={focusOnMount}
                 value={editValue}
-                className="min-w-0 flex-1 animate-field-in rounded-control bg-inset px-2 py-1 text-body-sm text-ink outline-none"
+                className="min-w-0 flex-1"
                 onChange={(event) => setEditValue(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter") submitSessionRename(project, entry.name);
@@ -655,15 +656,13 @@ export function Sidebar({
               />
             ) : (
               <>
-                <button
-                  type="button"
+                <Button variant="ghost" size="xs"  type="button"
                   role="option"
                   aria-selected={active}
-                  className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                  className="h-auto min-h-0 justify-start whitespace-normal active:scale-100 flex min-w-0 flex-1 items-center gap-1.5 text-left"
                   onClick={() => {
                     if (!active) onSelect(project, entry.name);
-                  }}
-                >
+                  }}>
                   <HoverScrollLabel
                     text={displayLabel}
                     className={cn("session-row-label flex-1 text-body-sm text-ink", active && "font-medium")}
@@ -674,9 +673,9 @@ export function Sidebar({
                     </span>
                   )}
                   {entry.running && (
-                    <Loader2 className="size-3.5 shrink-0 animate-spin text-muted" aria-label="Running" />
+                    <Loader2 className="size-3.5 shrink-0 animate-spin-soft text-muted" aria-label="Running" />
                   )}
-                </button>
+                </Button>
                 {actions(open)}
               </>
             )}
@@ -725,25 +724,23 @@ export function Sidebar({
       <div className="relative flex min-h-0 flex-1 flex-col">
       <ScrollArea type="scroll" className="min-h-0 flex-1" viewportClassName="px-2 pt-2 pb-3">
         <div className="mb-2 flex flex-col gap-0.5">
-          <button
-            type="button"
-            className="flex h-9 w-full items-center gap-2 rounded-control px-2 text-body-sm hover:bg-selected"
+          <Button variant="ghost" size="xs"  type="button"
+            className="h-auto min-h-0 justify-start whitespace-normal active:scale-100 flex h-9 w-full items-center gap-2 rounded-control px-2 text-body-sm hover:bg-selected"
             onClick={() => {
               // New Chat = Codex-style empty session: create a lazy empty session in the current context (project or Chat).
               if (activeProject) onNew(activeProject);
               else if (chatProjectIds.length) onNew(chatProjectIds[0]);
               else onAddProject();
-            }}
-          >
+            }}>
             <SquarePen className="size-4 text-muted" />New session
-          </button>
+          </Button>
         </div>
         {/* Pinned: manually pinned sessions, aggregated across projects (ChatGPT-Work-style
             "Pinned" block above Projects). Order follows pin insertion order. */}
         {pinnedEntries.length > 0 && (
           <section className="mb-3">
             <div className="flex h-7 items-center px-2">
-              <span className="min-w-0 truncate text-[0.875rem] font-normal text-muted">Pinned</span>
+              <span className="min-w-0 truncate text-body-sm font-normal text-muted">Pinned</span>
             </div>
             <div role="listbox" aria-label="Pinned sessions" className="flex flex-col gap-0.5">
               {pinnedEntries.map(({ project, entry }) =>
@@ -772,7 +769,7 @@ export function Sidebar({
             >
               <div className="group flex h-7 items-center gap-1 px-2">
                 <CollapsibleTrigger className="flex min-w-0 flex-1 items-center gap-1 text-left">
-                  <span className="min-w-0 truncate text-[0.875rem] font-normal text-muted transition-interactive group-hover:text-ink">
+                  <span className="min-w-0 truncate text-body-sm font-normal text-muted transition-interactive group-hover:text-ink">
                     Projects
                   </span>
                   {/* One chevron rotated by state: swapping two icons pops, a rotation reads
@@ -784,16 +781,14 @@ export function Sidebar({
                     )}
                   />
                 </CollapsibleTrigger>
-                <button
-                  type="button"
+                <Button variant="ghost" size="icon-xs" type="button"
                   aria-label="New project"
                   title="New project"
                   data-session-reveal
                   className="flex size-6 shrink-0 items-center justify-center rounded-control text-muted opacity-0 transition-interactive group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-selected hover:text-ink"
-                  onClick={onAddProject}
-                >
+                  onClick={onAddProject}>
                   <Plus className="size-3.5" />
-                </button>
+                </Button>
               </div>
             </ContextMenu>
             <CollapsibleContent className="overflow-hidden data-[state=closed]:animate-disclosure-close data-[state=open]:animate-disclosure-open">
@@ -863,10 +858,10 @@ export function Sidebar({
                       <ContextMenu menu={projectMenu}>
                         <div className="group flex h-8 items-center gap-1 rounded-control px-2 transition-interactive hover:bg-quiet">
                           {isEditing ? (
-                            <input
-                              autoFocus
+                            <Input
+                              ref={focusOnMount}
                               value={editValue}
-                              className="min-w-0 flex-1 animate-field-in rounded-control bg-inset px-2 py-1 text-body-sm text-ink outline-none"
+                              className="min-w-0 flex-1"
                               onChange={(event) => setEditValue(event.target.value)}
                               onKeyDown={(event) => {
                                 if (event.key === "Enter") submitProjectRename(entry.id);
@@ -903,8 +898,7 @@ export function Sidebar({
                             </CollapsibleTrigger>
                           )}
                           {!isEditing && (
-                            <button
-                              type="button"
+                            <Button variant="ghost" size="icon-xs" type="button"
                               aria-label={`New session in "${entry.name}"`}
                               title="New session"
                               data-session-reveal
@@ -912,10 +906,9 @@ export function Sidebar({
                               onClick={(event) => {
                                 event.stopPropagation();
                                 onNew(entry.id);
-                              }}
-                            >
+                              }}>
                               <Plus className="size-3.5" />
-                            </button>
+                            </Button>
                           )}
                         </div>
                       </ContextMenu>
@@ -931,21 +924,19 @@ export function Sidebar({
                             <>
                               {visibleProjectSessions.map((session) => renderRow(session, "project", entry.id))}
                               {visibleProjectSessions.length < projectSessions.length && (
-                                <button
-                                  type="button"
+                                <Button variant="ghost" size="xs" type="button"
                                   className="flex h-8 animate-row-in items-center rounded-control pr-2 pl-rail-indent text-left text-body-sm text-muted transition-interactive hover:bg-quiet hover:text-ink"
                                   onClick={() =>
                                     setSessionLimits((prev) => ({
                                       ...prev,
                                       [entry.id]: (prev[entry.id] ?? PROJECT_SESSION_INITIAL) + PROJECT_SESSION_PAGE,
                                     }))
-                                  }
-                                >
+                                  }>
                                   Show more
                                   <span className="ml-1 text-caption">
                                     ({projectSessions.length - visibleProjectSessions.length})
                                   </span>
-                                </button>
+                                </Button>
                               )}
                             </>
                           )}
@@ -969,7 +960,7 @@ export function Sidebar({
           aria-live="polite"
           aria-busy="true"
         >
-          <Loader2 className="size-4 animate-spin text-muted" />
+          <Loader2 className="size-4 animate-spin-soft text-muted" />
           <span className="text-caption text-muted">Loading projects…</span>
         </div>
       )}
@@ -995,9 +986,9 @@ export function Sidebar({
         longer collapses the sidebar). */}
     {!collapsed && (
       <div
-        role="separator"
-        aria-orientation="vertical"
+        role="slider"
         aria-label="Resize sidebar"
+        aria-orientation="vertical"
         aria-valuenow={Math.round(width)}
         aria-valuemin={SIDEBAR_MIN_WIDTH}
         aria-valuemax={SIDEBAR_MAX_WIDTH}

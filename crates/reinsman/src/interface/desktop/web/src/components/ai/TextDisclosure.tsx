@@ -59,7 +59,7 @@ export function TextDisclosure({
         <ChevronRight
           size={14}
           aria-hidden="true"
-          className={cn("shrink-0 transition-transform duration-150", open && "rotate-90")}
+          className={cn("shrink-0 transition-transform duration-quick", open && "rotate-90")}
         />
       </CollapsibleTrigger>
       <CollapsibleContent className={cn("data-[state=closed]:hidden", contentClassName)}>

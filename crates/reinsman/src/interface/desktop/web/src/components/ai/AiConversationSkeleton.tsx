@@ -13,8 +13,13 @@ import { cn } from "@/ui/utils";
  * left-aligned assistant replies (several text lines), to avoid a big layout jump
  * once loading completes. There is no avatar placeholder: the transcript renders no avatar.
  */
+const SKELETON_LINES = ["78%", "92%", "60%", "84%"];
+const SKELETON_ROWS = [
+  { key: "skeleton-row-0", lines: SKELETON_LINES },
+  { key: "skeleton-row-1", lines: SKELETON_LINES },
+];
+
 export function AiConversationSkeleton({ className }: { className?: string }) {
-  const lineWidths = ["78%", "92%", "60%", "84%"];
   return (
     <div
       className={cn("flex flex-col gap-6 px-6 py-6", className)}
@@ -26,12 +31,12 @@ export function AiConversationSkeleton({ className }: { className?: string }) {
         <div className="h-9 w-2/5 animate-pulse-soft rounded-card bg-shimmer" />
       </div>
       {/* Assistant reply (left-aligned: multi-line text) */}
-      {[0, 1].map((row) => (
-        <div key={row} className="flex flex-col gap-3">
+      {SKELETON_ROWS.map((row) => (
+        <div key={row.key} className="flex flex-col gap-3">
           <div className="flex flex-col gap-2.5">
-            {lineWidths.map((width, index) => (
+            {row.lines.map((width) => (
               <div
-                key={index}
+                key={width}
                 className="h-3.5 animate-pulse-soft rounded-full bg-shimmer"
                 style={{ width }}
               />

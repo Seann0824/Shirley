@@ -1,10 +1,10 @@
 import { Slot } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
-import { forwardRef, type ButtonHTMLAttributes } from "react";
+import { forwardRef, type ButtonHTMLAttributes, type Ref } from "react";
 import { cn } from "./utils";
 
 export const buttonVariants = cva(
-  "inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap border border-transparent transition-[color,background-color,border-color,transform] duration-150 ease-product focus-visible:ring-2 focus-visible:ring-ink/35 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas active:scale-[0.98] disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-45 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap border border-transparent transition-[color,background-color,border-color,transform] duration-quick ease-product focus-visible:ring-2 focus-visible:ring-ink/35 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas active:scale-[0.98] disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-45 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
@@ -15,8 +15,8 @@ export const buttonVariants = cva(
       },
       size: {
         default: "min-h-11 rounded-control px-4 text-body-sm",
-        sm: "min-h-10 rounded-control px-3 text-xs",
-        lg: "min-h-13 rounded-control px-5 text-base",
+        sm: "min-h-10 rounded-control px-3 text-body-sm",
+        lg: "min-h-13 rounded-control px-5 text-body",
         icon: "size-11 rounded-control p-0",
         "icon-sm": "size-10 rounded-control p-0",
         // Compact row controls (composer action row, tabs): 32px, the size a chat
@@ -35,9 +35,9 @@ export interface ButtonProps
   asChild?: boolean;
 }
 
-export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { asChild = false, className, variant, size, type = "button", ...props },
-  ref,
+function ButtonImpl(
+  { asChild = false, className, variant, size, type = "button", ...props }: ButtonProps,
+  ref: Ref<HTMLButtonElement>,
 ) {
   const Component = asChild ? Slot : "button";
   return (
@@ -48,4 +48,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       {...props}
     />
   );
-});
+}
+
+export const Button = forwardRef(ButtonImpl);
+Button.displayName = "Button";

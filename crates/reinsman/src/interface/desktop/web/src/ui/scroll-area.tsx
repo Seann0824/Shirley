@@ -17,25 +17,24 @@ type ScrollAreaProps = ComponentPropsWithoutRef<typeof ScrollAreaPrimitive.Root>
   viewportRef?: Ref<ElementRef<typeof ScrollAreaPrimitive.Viewport>>;
 };
 
-export const ScrollArea = forwardRef<ElementRef<typeof ScrollAreaPrimitive.Root>, ScrollAreaProps>(
-  function ScrollArea(
-    {
-      children,
-      className,
-      orientation = "vertical",
-      viewportClassName,
-      viewportProps,
-      viewportRef,
-      scrollbarClassName,
-      type = "scroll",
-      ...props
-    },
-    ref,
-  ) {
-    const showVertical = orientation === "vertical" || orientation === "both";
-    const showHorizontal = orientation === "horizontal" || orientation === "both";
+const ScrollAreaImpl = (
+  {
+    children,
+    className,
+    orientation = "vertical",
+    viewportClassName,
+    viewportProps,
+    viewportRef,
+    scrollbarClassName,
+    type = "scroll",
+    ...props
+  }: ScrollAreaProps,
+  ref: Ref<ElementRef<typeof ScrollAreaPrimitive.Root>>,
+) => {
+  const showVertical = orientation === "vertical" || orientation === "both";
+  const showHorizontal = orientation === "horizontal" || orientation === "both";
 
-    return (
+  return (
       <ScrollAreaPrimitive.Root
         ref={ref}
         className={cn("relative overflow-hidden", className)}
@@ -66,14 +65,16 @@ export const ScrollArea = forwardRef<ElementRef<typeof ScrollAreaPrimitive.Root>
           <ScrollAreaPrimitive.Corner className="bg-transparent" />
         )}
       </ScrollAreaPrimitive.Root>
-    );
-  },
-);
+  );
+};
 
-const ScrollAreaScrollbar = forwardRef<
-  ElementRef<typeof ScrollAreaPrimitive.Scrollbar>,
-  ComponentPropsWithoutRef<typeof ScrollAreaPrimitive.Scrollbar>
->(function ScrollAreaScrollbar({ className, orientation = "vertical", ...props }, ref) {
+export const ScrollArea = forwardRef(ScrollAreaImpl);
+ScrollArea.displayName = "ScrollArea";
+
+function ScrollAreaScrollbarImpl(
+  { className, orientation = "vertical", ...props }: ComponentPropsWithoutRef<typeof ScrollAreaPrimitive.Scrollbar>,
+  ref: Ref<ElementRef<typeof ScrollAreaPrimitive.Scrollbar>>,
+) {
   return (
     <ScrollAreaPrimitive.Scrollbar
       ref={ref}
@@ -90,4 +91,7 @@ const ScrollAreaScrollbar = forwardRef<
       <ScrollAreaPrimitive.Thumb className="relative flex-1 rounded-full bg-scrollbar-thumb transition-colors hover:bg-scrollbar-thumb-hover before:absolute before:top-1/2 before:left-1/2 before:size-full before:min-h-11 before:min-w-11 before:-translate-x-1/2 before:-translate-y-1/2" />
     </ScrollAreaPrimitive.Scrollbar>
   );
-});
+}
+
+const ScrollAreaScrollbar = forwardRef(ScrollAreaScrollbarImpl);
+ScrollAreaScrollbar.displayName = "ScrollAreaScrollbar";

@@ -1,43 +1,7 @@
 import type { ReactNode } from "react";
 import { Select } from "@/ui/select";
 import { cn } from "@/ui/utils";
-
-/** Pill switch matching the Settings reference: neutral track off, brand accent on. */
-export function Switch({
-  checked,
-  onChange,
-  label,
-  disabled,
-}: {
-  checked: boolean;
-  onChange: (next: boolean) => void;
-  label: string;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className={cn(
-        "relative inline-flex h-6 w-10 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-150 ease-product",
-        "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
-        checked ? "bg-accent" : "bg-line-strong",
-        disabled && "pointer-events-none opacity-40",
-      )}
-    >
-      <span
-        className={cn(
-          "pointer-events-none block size-4 rounded-full bg-ink shadow-sm transition-transform duration-150 ease-product",
-          checked ? "translate-x-5" : "translate-x-1",
-        )}
-      />
-    </button>
-  );
-}
+import { Card } from "@/ui/card";
 
 /** Compact select used in a row's trailing control slot. Delegates to the design-system Select. */
 export function SettingsSelect<T extends string>({
@@ -87,14 +51,19 @@ export function SettingsRow({
   );
 }
 
-/** A titled group of rows, rendered as one bordered card (the reference layout). */
+/**
+ * A titled group of rows.
+ *
+ * The rows live in one `ui/card` surface (`gap-0`, `py-0` — a settings section is a list, not a
+ * padded panel) with hairline dividers between rows; this wrapper only owns the heading above it.
+ */
 export function SettingsSection({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="mt-8">
       <h2 className="mb-2 px-1 text-label font-medium text-muted">{title}</h2>
-      <div className="divide-y divide-line overflow-hidden rounded-card border border-line bg-surface">
+      <Card className="gap-0 divide-y divide-line overflow-hidden border border-line py-0">
         {children}
-      </div>
+      </Card>
     </section>
   );
 }

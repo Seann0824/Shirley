@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Archive, LoaderCircle } from "lucide-react";
 import { AiMarkdown } from "@/components/ai/AiMarkdown";
 import { AiAssistantMarkdown } from "@/components/ai/AiAssistantMarkdown";
@@ -7,6 +7,7 @@ import { ToolArtifacts } from "@/components/ai/ToolArtifacts";
 import { TextDisclosure } from "@/components/ai/TextDisclosure";
 import { ScrollArea } from "@/ui/scroll-area";
 import type { AiSegment } from "@/types/ai";
+import { withRowKeys } from "@/lib/list-keys";
 import type { StopReason } from "@/types/wire";
 
 /** A turn has only one process disclosure; compact is a process event and is no longer split into an outer group. */
@@ -25,15 +26,20 @@ export function AssistantMessage({
   failed?: boolean;
   stopReason?: StopReason;
 }) {
-  const [open, setOpen] = useState(streaming);
-  useEffect(() => {
-    // Auto-collapse when finished; after completion the user can still expand manually, and ordinary deltas do not reset the choice.
-    setOpen(streaming);
-  }, [streaming]);
+  // Auto-collapse when finished; after completion the user can still expand manually, and
+  // ordinary deltas do not reset the choice. The manual choice is tagged with the `streaming`
+  // value it was made under, so a phase change falls back to the streaming default (derived,
+  // no reset effect).
+  const [choice, setChoice] = useState<{ streaming: boolean; open: boolean } | null>(null);
+  const open = choice && choice.streaming === streaming ? choice.open : streaming;
+  const setOpen = (next: boolean) => setChoice({ streaming, open: next });
 
-  const timeline: AiSegment[] = segments.length
-    ? segments
-    : content ? [{ kind: "content", text: content }] : [];
+  let timeline: AiSegment[] = [];
+  if (segments.length) {
+    timeline = segments;
+  } else if (content) {
+    timeline = [{ kind: "content", text: content }];
+  }
   const last = timeline.at(-1);
   // When there is no body text after the tools, do not pass off intermediate notes like "let me check" as the final answer.
   const hasResult = !streaming && !failed && stopReason !== "cancelled" && last?.kind === "content";
@@ -42,11 +48,8 @@ export function AssistantMessage({
   const hasProcess = streaming || process.length > 0 || failed || stopReason === "cancelled";
   if (!hasProcess && !result) return null;
 
-  const state = streaming ? "Processing" : failed ? "Processing failed" : stopReason === "cancelled" ? "Stopped" : "Took";
   const elapsed = formatDuration(durationMs);
-  const label = streaming
-    ? "Processing..."
-    : elapsed ? `${state} ${elapsed}` : state === "Took" ? "Process" : state;
+  const label = processLabel({ streaming, failed, stopReason, elapsed });
 
   return (
     <div className="flex min-w-0 flex-col gap-4" data-ai-message-timeline>
@@ -55,14 +58,14 @@ export function AssistantMessage({
           label={label}
           open={open}
           onOpenChange={setOpen}
-          leading={streaming ? <LoaderCircle size={14} className="shrink-0 animate-spin" aria-hidden="true" /> : undefined}
+          leading={streaming ? <LoaderCircle size={14} className="shrink-0 animate-spin-soft" aria-hidden="true" /> : undefined}
           className="min-w-0"
           triggerClassName="w-full max-w-full rounded-none border-b border-line pt-1 pb-3 text-left"
           contentClassName="flex min-w-0 flex-col gap-4 pt-4 pb-1"
         >
-          {process.map((segment, index) => (
+          {process.map((segment, index, indexed) => (
             <SegmentView
-              key={index}
+              key={withRowKeys(indexed)[index].key}
               segment={segment}
               streaming={streaming && index === process.length - 1}
             />
@@ -78,15 +81,35 @@ export function AssistantMessage({
   );
 }
 
+/** Disclosure summary: what phase the turn is in, plus how long it took when known. */
+function processLabel({
+  streaming,
+  failed,
+  stopReason,
+  elapsed,
+}: {
+  streaming: boolean;
+  failed: boolean;
+  stopReason?: StopReason;
+  elapsed: string | null;
+}): string {
+  if (streaming) return "Processing...";
+  let state = "Took";
+  if (failed) state = "Processing failed";
+  else if (stopReason === "cancelled") state = "Stopped";
+  if (elapsed) return `${state} ${elapsed}`;
+  return state === "Took" ? "Process" : state;
+}
+
 function formatDuration(durationMs?: number): string | null {
   if (durationMs === undefined || !Number.isFinite(durationMs) || durationMs < 0) return null;
   const seconds = Math.max(1, Math.round(durationMs / 1000));
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor(seconds % 3600 / 60);
   const remainder = seconds % 60;
-  return hours
-    ? `${hours}h ${minutes}m ${remainder}s`
-    : minutes ? `${minutes}m ${remainder}s` : `${seconds}s`;
+  if (hours) return `${hours}h ${minutes}m ${remainder}s`;
+  if (minutes) return `${minutes}m ${remainder}s`;
+  return `${seconds}s`;
 }
 
 function SegmentView({

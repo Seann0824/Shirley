@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { cn } from "@/ui/utils";
 import { ScrollArea } from "@/ui/scroll-area";
 import type { ProjectEntry } from "@/lib/bridge";
+import { Button } from "@/ui/button";
 
 type AppMode = "chat" | "work";
 
@@ -65,37 +66,33 @@ export function NewChatControls({
         aria-label="Mode"
       >
         {(["chat", "work"] as const).map((m) => (
-          <button
-            key={m}
+          <Button variant="ghost" size="xs" key={m}
             type="button"
             role="tab"
             aria-selected={mode === m}
             className={cn(
               "flex items-center gap-1.5 rounded-micro px-2 py-1 text-caption font-medium transition-colors",
-              mode === m ? "bg-canvas text-ink shadow-sm" : "text-muted hover:text-ink",
+              mode === m ? "bg-canvas text-ink shadow-card" : "text-muted hover:text-ink",
             )}
-            onClick={() => onSelectMode(m)}
-          >
+            onClick={() => onSelectMode(m)}>
             {m === "chat" ? <MessageSquare className="size-3.5" /> : <FolderKanban className="size-3.5" />}
             {m === "chat" ? "Chat" : "Work"}
-          </button>
+          </Button>
         ))}
       </div>
 
       {/* Work mode: switch the linked project below the input (menu opens upward). */}
       {mode === "work" && (
         <div ref={rootRef} className="relative">
-          <button
-            type="button"
+          <Button variant="ghost" size="xs" type="button"
             aria-haspopup="menu"
             aria-expanded={open}
             className="flex max-w-[220px] items-center gap-1.5 rounded-control border border-line bg-surface px-field py-1.5 text-caption text-ink transition-colors hover:bg-quiet"
-            onClick={() => setOpen((prev) => !prev)}
-          >
+            onClick={() => setOpen((prev) => !prev)}>
             <FolderKanban className="size-3.5 shrink-0 text-muted" />
             <span className="min-w-0 truncate">{activeName}</span>
             <ChevronDown className="size-3.5 shrink-0 text-muted" />
-          </button>
+          </Button>
           {open && (
             <ScrollArea
               role="menu"
@@ -111,34 +108,30 @@ export function NewChatControls({
                 <p className="px-2 py-1.5 text-caption text-muted">No projects yet.</p>
               )}
               {projects.map((entry) => (
-                <button
-                  key={entry.id}
+                <Button variant="ghost" size="xs"  key={entry.id}
                   type="button"
                   role="menuitem"
-                  className="flex w-full items-center gap-2 rounded-control px-row-x py-row-y text-left text-body-sm text-ink transition-colors hover:bg-quiet"
+                  className="h-auto min-h-0 justify-start whitespace-normal active:scale-100 flex w-full items-center gap-2 rounded-control px-row-x py-row-y text-left text-body-sm text-ink transition-colors hover:bg-quiet"
                   onClick={() => {
                     setOpen(false);
                     if (entry.id !== activeProject) onSelectProject(entry.id);
-                  }}
-                >
+                  }}>
                   <FolderKanban className="size-3.5 shrink-0 text-muted" />
                   <span className="min-w-0 flex-1 truncate">{entry.name}</span>
                   {entry.id === activeProject && <Check className="size-3.5 shrink-0 text-ink" />}
-                </button>
+                </Button>
               ))}
               <div className="my-1 h-px bg-line" role="separator" />
-              <button
-                type="button"
+              <Button variant="ghost" size="xs"  type="button"
                 role="menuitem"
-                className="flex w-full items-center gap-2 rounded-control px-row-x py-row-y text-left text-body-sm text-ink transition-colors hover:bg-quiet"
+                className="h-auto min-h-0 justify-start whitespace-normal active:scale-100 flex w-full items-center gap-2 rounded-control px-row-x py-row-y text-left text-body-sm text-ink transition-colors hover:bg-quiet"
                 onClick={() => {
                   setOpen(false);
                   onAddProject();
-                }}
-              >
+                }}>
                 <Plus className="size-3.5 shrink-0 text-muted" />
                 New project
-              </button>
+              </Button>
             </ScrollArea>
           )}
         </div>

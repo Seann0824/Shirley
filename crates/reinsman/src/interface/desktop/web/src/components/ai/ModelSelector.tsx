@@ -34,8 +34,8 @@ export function ModelSelector({
     const load = async () => {
       try {
         const { agentBridge } = await import("@/lib/bridge");
-        const entries = await (await agentBridge()).listModels(project);
-        if (!disposed) setEntries(entries);
+        const loaded = await (await agentBridge()).listModels(project);
+        if (!disposed) setEntries(loaded);
       } catch { /* Opening the menu reports connection errors. */ }
     };
     if (current.startsWith("provider:")) void load();
@@ -43,7 +43,9 @@ export function ModelSelector({
     return () => { disposed = true; window.removeEventListener("model-providers-updated", load); };
   }, [project, current]);
   const selected = entries.find((entry) => entry.value === current);
-  const currentLabel = selected ? `${selected.provider} / ${selected.label}` : current.startsWith("provider:") ? "Select provider model" : current;
+  let currentLabel = current;
+  if (selected) currentLabel = `${selected.provider} / ${selected.label}`;
+  else if (current.startsWith("provider:")) currentLabel = "Select provider model";
 
   // Close on click outside the component / Esc.
   useEffect(() => {
@@ -98,7 +100,7 @@ export function ModelSelector({
         <ScrollArea
           role="listbox"
           aria-label="Available models"
-          className="absolute bottom-[calc(100%+0.5rem)] right-0 z-20 w-64 rounded-card border border-line bg-surface shadow-lg"
+          className="absolute bottom-[calc(100%+0.5rem)] right-0 z-20 w-64 rounded-card border border-line bg-surface shadow-overlay"
           // The max height must be set on the **viewport**: Radix's viewport is `h-full`,
           // so if the cap were on the Root (auto height), the viewport would grow with the
           // content, never overflow, and the scrollbar would never appear (models cut off).
@@ -122,12 +124,11 @@ export function ModelSelector({
                 return (
                   <div key={entry.value}>
                   {(index === 0 || entries[index - 1].provider !== entry.provider) && <p className="px-3 pt-2 pb-1 text-caption font-medium text-muted">{entry.provider}</p>}
-                  <button
-                    key={entry.value}
+                  <Button variant="ghost" size="xs"  key={entry.value}
                     type="button"
                     role="option"
                     aria-selected={active}
-                    className={cn(
+                    className={cn("h-auto min-h-0 justify-start whitespace-normal active:scale-100", 
                       "flex w-full items-center justify-between gap-2 rounded-control px-row-x py-row-y text-left text-body-sm text-ink transition-colors",
                       "hover:bg-quiet",
                       active && "bg-selected",
@@ -135,8 +136,7 @@ export function ModelSelector({
                     onClick={() => {
                       setOpen(false);
                       onSelect(entry.value);
-                    }}
-                  >
+                    }}>
                     <span className="min-w-0 flex-1 truncate">{entry.label}</span>
                     {active ? (
                       <Check className="size-4 shrink-0 text-primary" />
@@ -145,11 +145,11 @@ export function ModelSelector({
                         <span className="shrink-0 text-caption text-muted">{entry.provider}</span>
                       )
                     )}
-                  </button>
+                  </Button>
                   </div>
                 );
               })}
-            <button type="button" className="mt-1 flex w-full items-center gap-2 border-t border-line px-row-x py-row-y text-body-sm text-muted hover:bg-selected hover:text-ink" onClick={() => { setOpen(false); window.dispatchEvent(new Event("open-model-providers")); }}><Settings2 className="size-4" />Manage model providers</button>
+            <Button variant="ghost" size="xs"  type="button" className="h-auto min-h-0 justify-start whitespace-normal active:scale-100 mt-1 flex w-full items-center gap-2 border-t border-line px-row-x py-row-y text-body-sm text-muted hover:bg-selected hover:text-ink" onClick={() => { setOpen(false); window.dispatchEvent(new Event("open-model-providers")); }}><Settings2 className="size-4" />Manage model providers</Button>
           </div>
         </ScrollArea>
       )}

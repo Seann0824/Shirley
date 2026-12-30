@@ -1,12 +1,12 @@
 import { ArrowUp, Square } from "lucide-react";
-import type { ComponentPropsWithoutRef, ReactNode, Ref } from "react";
+import type { ReactNode, Ref } from "react";
 import { Button } from "@/ui/button";
 import { FIELD_SHELL } from "@/ui/field";
 import { Textarea } from "@/ui/textarea";
 import { shouldSendChatOnEnter } from "@/lib/chat-input";
 import { cn } from "@/ui/utils";
 
-type AiChatComposerProps = Omit<ComponentPropsWithoutRef<"form">, "children" | "onSubmit"> & {
+type AiChatComposerProps = {
   "data-tour"?: string;
   id: string;
   label: string;
@@ -37,6 +37,7 @@ type AiChatComposerProps = Omit<ComponentPropsWithoutRef<"form">, "children" | "
   onValueChange: (value: string) => void;
   onSend: () => void;
   onStop?: () => void;
+  className?: string;
 };
 
 /**
@@ -60,7 +61,6 @@ export function AiChatComposer({
   rows = 2,
   maxLength,
   textareaRef,
-  autoFocus,
   className,
   textareaClassName,
   textareaOnKeyDown,
@@ -72,7 +72,6 @@ export function AiChatComposer({
   onValueChange,
   onSend,
   onStop,
-  ...props
 }: AiChatComposerProps) {
   // A single adaptive button: non-empty input = send (queued if running); empty input while generating = pause/stop.
   const hasContent = value.trim().length > 0 || hasAttachments;
@@ -84,7 +83,6 @@ export function AiChatComposer({
         className,
       )}
       data-ai-chat-composer
-      {...props}
       onSubmit={(event) => {
         event.preventDefault();
         // Allow submit even while busy: the caller queues it as pending and auto-sends after the previous turn ends.
@@ -106,7 +104,6 @@ export function AiChatComposer({
             <Textarea
               ref={textareaRef}
               id={id}
-              autoFocus={autoFocus}
               value={value}
               rows={rows}
               maxLength={maxLength}

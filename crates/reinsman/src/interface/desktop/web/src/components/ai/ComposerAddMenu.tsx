@@ -75,7 +75,7 @@ export function ComposerAddMenu({
         <div
           role="menu"
           aria-label="Add"
-          className="absolute bottom-[calc(100%+0.5rem)] left-0 z-30 w-64 rounded-card border border-line bg-surface p-1 shadow-lg"
+          className="absolute bottom-[calc(100%+0.5rem)] left-0 z-30 w-64 rounded-card border border-line bg-surface p-1 shadow-overlay"
         >
           <MenuItem
             icon={<Paperclip className="size-4 shrink-0" aria-hidden="true" />}
@@ -120,18 +120,16 @@ function MenuItem({
   onClick: () => void;
 }) {
   return (
-    <button
-      type="button"
+    <Button variant="ghost" size="xs"  type="button"
       role="menuitem"
-      className={cn(
+      className={cn("h-auto min-h-0 justify-start whitespace-normal active:scale-100", 
         "flex w-full items-center gap-2.5 rounded-control px-row-x py-row-y text-left text-body-sm text-ink transition-colors hover:bg-quiet",
         active && "bg-selected",
       )}
-      onClick={onClick}
-    >
+      onClick={onClick}>
       <span className="text-muted">{icon}</span>
       <span className="min-w-0 flex-1 truncate">{label}</span>
       <span className="shrink-0 text-caption text-muted">{detail}</span>
-    </button>
+    </Button>
   );
 }

@@ -5,6 +5,7 @@ import {
   useImperativeHandle,
   useRef,
   useState,
+  type ForwardedRef,
 } from "react";
 import { cn } from "@/ui/utils";
 import { shouldSendChatOnEnter } from "@/lib/chat-input";
@@ -64,34 +65,32 @@ function deriveReferences(text: string, references: FileReference[]): FileRefere
  * insert / delete chip", restoring the caret with `pendingCaret`. Ordinary typing relies on
  * the browser's native editing; `onInput` only serializes and reports.
  */
-export const MentionEditor = forwardRef<
-  MentionEditorHandle,
-  {
-    id: string;
-    label: string;
-    value: string;
-    references: FileReference[];
-    placeholder?: string;
-    disabled?: boolean;
-    autoFocus?: boolean;
-    className?: string;
-    search: FileMentionSearchState;
-    /** `/` skill-candidate controller (same as `@`; the popover is rendered by the caller). */
-    slash: SkillSlashState;
-    onChange: (value: string, references: FileReference[]) => void;
-    onSubmit: () => void;
-    onAttachFiles: (files: File[]) => void;
-  }
->(function MentionEditor(
-  { id, label, value, references, placeholder = "", disabled, autoFocus, className, search, slash, onChange, onSubmit, onAttachFiles },
-  ref,
+type MentionEditorProps = {
+  id: string;
+  label: string;
+  value: string;
+  references: FileReference[];
+  placeholder?: string;
+  disabled?: boolean;
+  initialFocus?: boolean;
+  className?: string;
+  search: FileMentionSearchState;
+  /** `/` skill-candidate controller (same as `@`; the popover is rendered by the caller). */
+  slash: SkillSlashState;
+  onChange: (value: string, references: FileReference[]) => void;
+  onSubmit: () => void;
+  onAttachFiles: (files: File[]) => void;
+};
+
+function MentionEditorImpl(
+  { id, label, value, references, placeholder = "", disabled, initialFocus, className, search, slash, onChange, onSubmit, onAttachFiles }: MentionEditorProps,
+  ref: ForwardedRef<MentionEditorHandle>,
 ) {
   const rootRef = useRef<HTMLDivElement>(null);
   const refsRef = useRef<FileReference[]>(references);
   const lastCommittedRef = useRef<string | null>(null);
   // The `@` reference currently being edited: queryStart = offset of `@` in the text (-1 means it came from the "+" button file picker).
   const mentionRef = useRef<{ queryStart: number } | null>(null);
-  const pendingCaretRef = useRef<number | null>(null);
   // Latest edit command (called by the native `beforeinput` listener registered once at mount, to avoid stale closures).
   const inputRef = useRef<() => void>(() => {});
   const [empty, setEmpty] = useState(value.length === 0);
@@ -127,12 +126,11 @@ export const MentionEditor = forwardRef<
     const refs = deriveReferences(value, references);
     rebuild(value, refs, value.length);
     onChange(value, refs);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value, references]);
+  }, [value, references, rebuild, onChange]);
 
   useEffect(() => {
-    if (autoFocus) rootRef.current?.focus({ preventScroll: true });
-  }, [autoFocus]);
+    if (initialFocus) rootRef.current?.focus({ preventScroll: true });
+  }, [initialFocus]);
 
   const syncMention = useCallback(
     (text: string, caret: number, chipCount: number) => {
@@ -164,8 +162,8 @@ export const MentionEditor = forwardRef<
     const chipCount = countTokens(text);
     if (chipCount !== refs.length) {
       if (chipCount < refs.length) {
-        const paths = readChips(root).map((chip) => chip.path);
-        refs = refs.filter((reference) => paths.includes(reference.path));
+        const paths = new Set(readChips(root).map((chip) => chip.path));
+        refs = refs.filter((reference) => paths.has(reference.path));
       } else {
         refs = refs.slice(0, chipCount);
       }
@@ -236,9 +234,11 @@ export const MentionEditor = forwardRef<
   );
 
   const selectRef = useRef<(reference: FileReference) => void>(() => {});
-  selectRef.current = handleSelect;
   const slashSelectRef = useRef<(skill: SkillEntry) => void>(() => {});
-  slashSelectRef.current = handleSkillSelect;
+  useEffect(() => {
+    selectRef.current = handleSelect;
+    slashSelectRef.current = handleSkillSelect;
+  }, [handleSelect, handleSkillSelect]);
   useImperativeHandle(ref, () => ({
     focus: () => rootRef.current?.focus({ preventScroll: true }),
     insertReference: (reference) => selectRef.current(reference),
@@ -461,7 +461,9 @@ export const MentionEditor = forwardRef<
   );
 
   // Keep the native listener registered at mount always calling the latest implementation.
-  inputRef.current = handleInput;
+  useEffect(() => {
+    inputRef.current = handleInput;
+  }, [handleInput]);
 
   return (
     <div
@@ -470,6 +472,7 @@ export const MentionEditor = forwardRef<
       role="textbox"
       aria-label={label}
       aria-multiline="true"
+      tabIndex={disabled ? -1 : 0}
       contentEditable={!disabled}
       suppressContentEditableWarning
       spellCheck={false}
@@ -477,7 +480,7 @@ export const MentionEditor = forwardRef<
       data-empty={empty ? "true" : undefined}
       data-placeholder={placeholder}
       className={cn(
-        "reinsman-scrollbar max-h-40 min-h-12 overflow-y-auto whitespace-pre-wrap break-words px-1 py-1.5 text-sm leading-relaxed text-ink outline-none",
+        "reinsman-scrollbar max-h-40 min-h-12 overflow-y-auto whitespace-pre-wrap break-words px-1 py-1.5 text-body leading-relaxed text-ink outline-none",
         disabled && "cursor-not-allowed opacity-45",
         className,
       )}
@@ -490,4 +493,7 @@ export const MentionEditor = forwardRef<
       }}
     />
   );
-});
+}
+
+export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(MentionEditorImpl);
+MentionEditor.displayName = "MentionEditor";

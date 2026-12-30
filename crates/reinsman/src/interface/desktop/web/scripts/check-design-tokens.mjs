@@ -37,7 +37,7 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const srcDir = join(root, "src");
-const tokensFile = join(srcDir, "styles", "tokens.css");
+const tokensFile = join(srcDir, "styles", "theme.css");
 
 /** The padding scale: Tailwind's own numeric steps, the ones we keep. */
 const PADDING_SCALE = new Set(["0", "0.5", "1", "1.5", "2", "3", "4", "5", "6", "8", "10", "12", "16"]);
@@ -90,6 +90,65 @@ const scales = new Set(
 const paddingAliases = new Set(
   [...tokensCss.matchAll(/--padding-(?<name>[a-z0-9-]+)\s*:/g)].map((m) => m.groups.name),
 );
+const textAliases = new Set(
+  [...tokensCss.matchAll(/--text-(?<name>[a-z0-9-]+)\s*:/g)].map((m) => m.groups.name),
+);
+const shadowAliases = new Set(
+  [...tokensCss.matchAll(/--shadow-(?<name>[a-z0-9-]+)\s*:/g)].map((m) => m.groups.name),
+);
+const animateAliases = new Set(
+  [...tokensCss.matchAll(/--animate-(?<name>[a-z0-9-]+)\s*:/g)].map((m) => m.groups.name),
+);
+const durationAliases = new Set(
+  [...tokensCss.matchAll(/--duration-(?<name>[a-z0-9-]+)\s*:/g)].map((m) => m.groups.name),
+);
+
+
+// ---------------------------------------------------------------------------
+// Families added after radius + padding (see docs/design-tokens.md). Tailwind's
+// own default scales for type / shadow / animation are still live (we cannot
+// reset them the way `--radius-*: initial` does: `@source` scans streamdown's
+// dist, whose markdown styles use `text-sm` / `shadow-lg` / `animate-spin`), so
+// the closure is enforced here instead of in the theme:
+//
+//   R9   a component names one of our `--text-*` sizes (`text-body-sm`, …); it
+//        never falls back to Tailwind's default type steps (text-xs/sm/base/lg/…)
+//   R10  a shadow is one of `--shadow-*` (card/nav/overlay/detail/snapshot/sheet)
+//        or `shadow-none`
+//   R11  motion names a role — `duration-<role>` (registered as @utility in
+//        theme.css) and one of `--animate-*`; a raw `duration-150` or a default
+//        `animate-spin` / `animate-pulse` is drift
+//   R12  no colour literals in component code: no `#hex`, no `rgb(`/`hsl(`/
+//        `color-mix(`, no Tailwind palette class (`bg-white`, `text-red-600`)
+//   R13  no raw native control outside `src/ui/` — button / input / textarea /
+//        dialog / details / window.confirm must go through the design system
+// ---------------------------------------------------------------------------
+
+/** Tailwind's default type steps that must not come back (we have `--text-*`). */
+const DEFAULT_TYPE_STEPS = new Set(["xs", "sm", "base", "lg", "xl", "2xl", "3xl", "4xl", "5xl", "6xl", "7xl", "8xl", "9xl"]);
+/** Tailwind's default shadow steps that must not come back (we have `--shadow-*`). */
+const DEFAULT_SHADOWS = new Set(["xs", "sm", "md", "lg", "xl", "2xl", "inner"]);
+/** Tailwind's built-in animations that must not come back (we have `--animate-*`). */
+const DEFAULT_ANIMATIONS = new Set(["spin", "pulse", "bounce", "ping"]);
+/** Tailwind's palette names: a colour always resolves through a `--color-*` token. */
+const PALETTE_HUES =
+  "white|black|slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose";
+/** Utilities that take a colour from the palette (and only these). */
+const PALETTE_UTILS =
+  "bg|text|border|ring|fill|stroke|from|via|to|divide|outline|decoration|caret|accent|placeholder|shadow";
+
+const TEXT_CLASS_RE = /(?<![\w-])text-(?<val>\[[^\]]*\]|[A-Za-z0-9-]+)/g;
+const SHADOW_CLASS_RE = /(?<![\w-])shadow-(?<val>\[[^\]]*\]|[A-Za-z0-9-]+)/g;
+const DURATION_CLASS_RE = /(?<![\w-])duration-(?<val>\[[^\]]*\]|[A-Za-z0-9.]+)/g;
+const ANIMATE_CLASS_RE = /(?<![\w-])animate-(?<val>[A-Za-z0-9-]+)/g;
+const PALETTE_CLASS_RE = new RegExp(
+  String.raw`(?<![\w-])(?:${PALETTE_UTILS})-(?:${PALETTE_HUES})(?:-\d{2,3})?(?:\/\d+)?(?![\w-])`,
+  "g",
+);
+const COLOR_LITERAL_RE = /(?<![\w-])(?:#[0-9a-fA-F]{3,8}\b|(?:rgba?|hsla?|color-mix)\()/g;
+/** Default motion utilities are checked on component code only: `src/ui/` is the library
+ *  that wraps Radix (its own classes are ours) and never uses a default step either. */
+const RAW_CONTROL_RE = /(?<![\w-])<(?:button|input|textarea|dialog|details)\b|\bwindow\.confirm\s*\(/g;
 
 const problems = [];
 const counts = new Map();
@@ -98,7 +157,7 @@ const bump = (key) => counts.set(key, (counts.get(key) ?? 0) + 1);
 // R4 — the reset must stay.
 if (!/--radius-\*:\s*initial\s*;/.test(tokensCss)) {
   problems.push(
-    "src/styles/tokens.css: missing `--radius-*: initial;` — Tailwind's default radius steps are live again (see docs/design-tokens.md)",
+    "src/styles/theme.css: missing `--radius-*: initial;` — Tailwind's default radius steps are live again (see docs/design-tokens.md)",
   );
 }
 
@@ -116,7 +175,7 @@ for (const file of files) {
     for (const m of text.matchAll(declRe)) {
       const value = m.groups.value.trim();
       bump(`css:${value}`);
-      if (rel.endsWith("styles/tokens.css")) continue; // the scale lives here
+      if (rel.endsWith("styles/theme.css")) continue; // the scale lives here
       if (/^var\(--radius-[a-z0-9-]+\)$/.test(value) || value === "0" || value === "inherit") continue;
       // `full` is a shape, not a scale step — Tailwind's own rounded-full is
       // calc(infinity * 1px); accept the two spellings in hand-written CSS.
@@ -159,25 +218,25 @@ for (const file of files) {
   // Class-name side (R1/R2/R3).
   for (const m of text.matchAll(CLASS_RE)) {
     const rest = m.groups.rest ?? "";
-    const raw_ = rest === "" ? undefined : rest.slice(1).replace(cornerPrefix, "");
-    bump(`class:${raw_ ?? "(bare)"}`);
+    const rawCls = rest === "" ? undefined : rest.slice(1).replace(cornerPrefix, "");
+    bump(`class:${rawCls ?? "(bare)"}`);
     const line = text.slice(0, m.index).split("\n").length;
-    if (raw_ === undefined) {
+    if (rawCls === undefined) {
       problems.push(`${rel}:${line}: bare \`rounded\` — pick an alias: ${[...aliases].join(" / ")} (R1)`);
       continue;
     }
-    if (/^\[/.test(raw_)) {
-      problems.push(`${rel}:${line}: arbitrary \`rounded-${raw_}\` — pick an alias: ${[...aliases].join(" / ")} (R1)`);
+    if (rawCls.startsWith("[")) {
+      problems.push(`${rel}:${line}: arbitrary \`rounded-${rawCls}\` — pick an alias: ${[...aliases].join(" / ")} (R1)`);
       continue;
     }
-    if (SHAPES.has(raw_)) continue;
-    if (raw_.startsWith("scale-")) {
-      problems.push(`${rel}:${line}: \`rounded-${raw_}\` reaches past the alias layer — name a semantic alias instead (R3)`);
+    if (SHAPES.has(rawCls)) continue;
+    if (rawCls.startsWith("scale-")) {
+      problems.push(`${rel}:${line}: \`rounded-${rawCls}\` reaches past the alias layer — name a semantic alias instead (R3)`);
       continue;
     }
-    if (!aliases.has(raw_)) {
+    if (!aliases.has(rawCls)) {
       problems.push(
-        `${rel}:${line}: unknown radius \`rounded-${raw_}\` — allowed: ${[...aliases].join(" / ")} (or full / none) (R2)`,
+        `${rel}:${line}: unknown radius \`rounded-${rawCls}\` — allowed: ${[...aliases].join(" / ")} (or full / none) (R2)`,
       );
     }
   }
@@ -188,7 +247,7 @@ for (const file of files) {
     bump(`padding:${m.groups.axis || "all"}:${val}`);
     const line = text.slice(0, m.index).split("\n").length;
     if (val.startsWith("[")) {
-      problems.push(`${rel}:${line}: arbitrary padding \`p${m.groups.axis}-${val}\` — name a token in tokens.css (R7)`);
+      problems.push(`${rel}:${line}: arbitrary padding \`p${m.groups.axis}-${val}\` — name a token in theme.css (R7)`);
       continue;
     }
     if (PADDING_SCALE.has(val) || paddingAliases.has(val)) continue;
@@ -199,27 +258,106 @@ for (const file of files) {
         : `${rel}:${line}: unknown padding \`p${m.groups.axis}-${val}\` — scale: ${[...PADDING_SCALE].join(" ")} · alias: ${[...paddingAliases].join(" / ")} (R6)`,
     );
   }
+
+
+  // ---- R9..R13: type / shadow / motion / colour literals / raw controls ----
+
+  // R9 — type sizes come from the `--text-*` alias layer.
+  for (const m of text.matchAll(TEXT_CLASS_RE)) {
+    const val = m.groups.val;
+    bump(`text:${val}`);
+    if (!DEFAULT_TYPE_STEPS.has(val)) continue; // a colour / alias / arbitrary value
+    const line = text.slice(0, m.index).split("\n").length;
+    problems.push(
+      `${rel}:${line}: Tailwind default type step \`text-${val}\` — name a --text-* alias: ${[...textAliases].join(" / ")} (R9)`,
+    );
+  }
+
+  // R10 — shadows come from `--shadow-*` (or `shadow-none`).
+  for (const m of text.matchAll(SHADOW_CLASS_RE)) {
+    const val = m.groups.val;
+    bump(`shadow:${val}`);
+    if (!DEFAULT_SHADOWS.has(val)) continue;
+    const line = text.slice(0, m.index).split("\n").length;
+    problems.push(
+      `${rel}:${line}: Tailwind default shadow \`shadow-${val}\` — name a --shadow-* alias: ${[...shadowAliases].join(" / ")} (or shadow-none) (R10)`,
+    );
+  }
+
+  // R11 — motion names a role, never a millisecond value or a default animation.
+  for (const m of text.matchAll(DURATION_CLASS_RE)) {
+    const val = m.groups.val;
+    bump(`duration:${val}`);
+    if (durationAliases.has(val)) continue;
+    const line = text.slice(0, m.index).split("\n").length;
+    problems.push(
+      `${rel}:${line}: raw \`duration-${val}\` — name a role: ${[...durationAliases].join(" / ")} (R11)`,
+    );
+  }
+  for (const m of text.matchAll(ANIMATE_CLASS_RE)) {
+    const val = m.groups.val;
+    bump(`animate:${val}`);
+    if (!DEFAULT_ANIMATIONS.has(val)) continue; // one of our `--animate-*` tokens
+    const line = text.slice(0, m.index).split("\n").length;
+    problems.push(
+      `${rel}:${line}: Tailwind default \`animate-${val}\` — name an --animate-* token: ${[...animateAliases].join(" / ")} (R11)`,
+    );
+  }
+
+  // R12 — no colour literals, no Tailwind palette classes.
+  for (const m of text.matchAll(PALETTE_CLASS_RE)) {
+    bump(`palette:${m[0]}`);
+    const line = text.slice(0, m.index).split("\n").length;
+    problems.push(`${rel}:${line}: Tailwind palette class \`${m[0]}\` — use a --color-* token (R12)`);
+  }
+  for (const m of text.matchAll(COLOR_LITERAL_RE)) {
+    bump(`color-literal:${m[0].startsWith("#") ? "hex" : "fn"}`);
+    const line = text.slice(0, m.index).split("\n").length;
+    problems.push(`${rel}:${line}: colour literal \`${m[0]}\` — colours live in theme.css only (R12)`);
+  }
+
+  // R13 — native controls only inside the design-system library (`src/ui/`).
+  if (!rel.startsWith("src/ui/")) {
+    for (const m of text.matchAll(RAW_CONTROL_RE)) {
+      bump(`raw-control:${m[0]}`);
+      const line = text.slice(0, m.index).split("\n").length;
+      problems.push(
+        `${rel}:${line}: raw \`${m[0].trim()}\` outside the design system — use the ui/ primitive (R13)`,
+      );
+    }
+  }
 }
+
+/** CLI stdout writer: keeps `no-console` for the browser-side sources, not this node script. */
+const out = (line) => process.stdout.write(`${line}\n`);
 
 const summarize = (prefix) =>
   [...counts.entries()]
     .filter(([k]) => k.startsWith(prefix))
-    .sort((a, b) => b[1] - a[1])
+    .toSorted((a, b) => b[1] - a[1])
     .map(([k, v]) => `${k.slice(prefix.length)} ${v}`)
     .join(" · ");
 
-console.log(`radius scale:  ${[...scales].join(" ")}`);
-console.log(`radius alias:  ${[...aliases].join(" ")}`);
-console.log(`usages:        ${summarize("class:")}`);
-console.log(`css literal:   ${summarize("css:") || "(none)"}`);
-console.log(`padding scale: ${[...PADDING_SCALE].join(" ")}`);
-console.log(`padding alias: ${[...paddingAliases].join(" ")}`);
-console.log(`padding usage: ${summarize("padding:")}`);
-console.log(`css padding:   ${summarize("css-padding:") || "(none)"}`);
+out(`radius scale:  ${[...scales].join(" ")}`);
+out(`radius alias:  ${[...aliases].join(" ")}`);
+out(`usages:        ${summarize("class:")}`);
+out(`css literal:   ${summarize("css:") || "(none)"}`);
+out(`padding scale: ${[...PADDING_SCALE].join(" ")}`);
+out(`padding alias: ${[...paddingAliases].join(" ")}`);
+out(`padding usage: ${summarize("padding:")}`);
+out(`css padding:   ${summarize("css-padding:") || "(none)"}`);
+out(`type alias:    ${[...textAliases].join(" ")}`);
+out(`shadow alias:  ${[...shadowAliases].join(" ")}`);
+out(`duration role: ${[...durationAliases].join(" ")}`);
+out(`animate tok:   ${[...animateAliases].join(" ")}`);
+out(`type usage:    ${summarize("text:")}`);
+out(`shadow usage:  ${summarize("shadow:")}`);
+out(`motion usage:  ${summarize("duration:")} · ${summarize("animate:")}`);
+out(`raw controls:  ${summarize("raw-control:") || "(none)"}`);
 
 if (problems.length > 0) {
   console.error(`\n✗ ${problems.length} design-token drift problem(s):`);
   for (const p of problems) console.error(`  ${p}`);
   process.exit(1);
 }
-console.log("\n✓ design tokens clean (radius + padding)");
+out("\n✓ design tokens clean (radius · padding · type · shadow · motion · colour · raw controls)");

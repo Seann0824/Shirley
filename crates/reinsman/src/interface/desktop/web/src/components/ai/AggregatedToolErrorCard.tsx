@@ -59,7 +59,7 @@ export function AggregatedToolErrorCard({
         >
           {expanded ? "Collapse" : "View details"}
           <ChevronDown
-            className={cn("transition-transform duration-150", expanded && "rotate-180")}
+            className={cn("transition-transform duration-quick", expanded && "rotate-180")}
             size={14}
             aria-hidden="true"
           />

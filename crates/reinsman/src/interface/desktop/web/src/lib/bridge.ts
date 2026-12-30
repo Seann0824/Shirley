@@ -12,7 +12,6 @@
 
 import type { AgentEventWire, SessionSnapshot, StateSnapshotWire } from "@/types/wire";
 import { providerBridge, mockProviderBridge, selectionKey, type ProviderBridge } from "@/lib/model-providers";
-import { notifyProjectsChanged } from "@/lib/session-events";
 
 /**
  * An artifact served as **text** rather than as a URL.
@@ -470,10 +469,15 @@ async function createTauriBridge(): Promise<AgentBridge> {
 function blobToDataUrl(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(reader.error ?? new Error("failed to read file"));
+    reader.addEventListener("load", () => resolve(String(reader.result)));
+    reader.addEventListener("error", () => reject(reader.error ?? new Error("failed to read file")));
     reader.readAsDataURL(file);
   });
+}
+
+/** Copy fixture rows so callers mutating the returned data cannot corrupt the mock store. */
+function cloneRow<T>(row: T): T {
+  return structuredClone(row);
 }
 
 function createMockBridge(): AgentBridge {
@@ -486,11 +490,12 @@ function createMockBridge(): AgentBridge {
     async listProjects(archived) {
       return mockProjects
         .filter((p) => (archived ?? false) || !p.archived)
-        .sort((a, b) => b.last_opened_ms - a.last_opened_ms)
-        .map((p) => ({ ...p }));
+        .toSorted((a, b) => b.last_opened_ms - a.last_opened_ms)
+        .map(cloneRow);
     },
     async addProject() {
-      const id = `mock:/projects/new-project-${++mockProjectSeq}`;
+      mockProjectSeq += 1;
+      const id = `mock:/projects/new-project-${mockProjectSeq}`;
       const entry: ProjectEntry = {
         id,
         name: `new-project-${mockProjectSeq}`,
@@ -537,7 +542,8 @@ function createMockBridge(): AgentBridge {
     },
     async pickFolder() {
       // No native picker in the browser mock: synthesise a unique fake absolute path.
-      return `/projects/added-folder-${++mockProjectSeq}`;
+      mockProjectSeq += 1;
+      return `/projects/added-folder-${mockProjectSeq}`;
     },
     async send(project, session, text, references, images) {
       const key = routeKey(project, session);
@@ -553,11 +559,15 @@ function createMockBridge(): AgentBridge {
           emit({ type: "content_delta", text: `(mock) ${images.length} image(s) · ` } as AgentEventWire);
         }
         emit({ type: "content_delta", text: "(mock) received: " } as AgentEventWire);
-        for (const ch of text) {
-          await new Promise((r) => setTimeout(r, 20));
+        const chars = Array.from(text);
+        const emitChars = async (index: number): Promise<void> => {
+          if (index >= chars.length) return;
+          await new Promise((resolve) => setTimeout(resolve, 20));
           if (cancelled.has(key)) return;
-          emit({ type: "content_delta", text: ch } as AgentEventWire);
-        }
+          emit({ type: "content_delta", text: chars[index] } as AgentEventWire);
+          await emitChars(index + 1);
+        };
+        await emitChars(0);
         emit({ type: "finished", stop_reason: "completed" } as AgentEventWire);
       })();
     },
@@ -588,9 +598,11 @@ function createMockBridge(): AgentBridge {
     },
     async listModels() {
       const registry = await providers.get();
-      if (registry.providers.length) return registry.providers.flatMap((provider) => provider.models.map((model) => ({
-        value: selectionKey(provider.id, model.id), label: model.name || model.id, provider: provider.name,
-      })));
+      if (registry.providers.length) {
+        return registry.providers.flatMap((provider) => provider.models.map((model) => ({
+          value: selectionKey(provider.id, model.id), label: model.name || model.id, provider: provider.name,
+        })));
+      }
       return [
         { label: "mock-model", value: "mock-model", provider: "mock" },
         { label: "mock-model-mini", value: "mock-model-mini", provider: "mock" },
@@ -641,13 +653,14 @@ function createMockBridge(): AgentBridge {
       // mock: activation has no side effect (the backend writes SkillRuntime).
     },
     async listSessions(project) {
-      return mockSessions(project).map((s) => ({ ...s }));
+      return mockSessions(project).map(cloneRow);
     },
     async currentSession(project) {
       return mockCurrentByProject.get(project) ?? null;
     },
     async newSession(project, title) {
-      const name = `mock-${++mockSeq}`;
+      mockSeq += 1;
+      const name = `mock-${mockSeq}`;
       const entry: SessionEntry = {
         name,
         label: title?.trim() || name,
@@ -751,7 +764,7 @@ const mockCurrentByProject = new Map<string, string>([
   ["mock:/projects/shiwen", "mock-3"],
 ]);
 function mockSessions(project: string): SessionEntry[] {
-  return [...(mockSessionsByProject.get(project) ?? [])].sort((a, b) => b.modified_ms - a.modified_ms);
+  return (mockSessionsByProject.get(project) ?? []).toSorted((a, b) => b.modified_ms - a.modified_ms);
 }
 
 

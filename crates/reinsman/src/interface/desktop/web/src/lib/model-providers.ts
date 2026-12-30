@@ -37,7 +37,7 @@ export function emptyProvider(): ProviderDefinition {
   return { id: globalThis.crypto?.randomUUID?.() ?? `provider-${Date.now()}-${Math.random().toString(36).slice(2)}`, name: "New provider", protocol: "chat_completions", base_url: "", models_url: null, api_key: null, default_model: "", models: [emptyModel()], extra_body: null };
 }
 export function providerBridge(call: <T>(command: string, args?: Record<string, unknown>) => Promise<T>): ProviderBridge {
-  const action = <T>(action: string, input: unknown = {}) => call<T>("agent_model_providers", { action, input });
+  const action = <T>(name: string, input: unknown = {}) => call<T>("agent_model_providers", { action: name, input });
   return {
     get: () => action("get"),
     save: (input) => action("save", input),
@@ -49,7 +49,7 @@ export function providerBridge(call: <T>(command: string, args?: Record<string, 
 
 /** Standalone frontend preview: no real endpoints or keys are written. */
 export function mockProviderBridge(): ProviderBridge {
-  let state: ProviderRegistry = { revision: "0", providers: [], default_selection: null };
+  const state: ProviderRegistry = { revision: "0", providers: [], default_selection: null };
   const snapshot = () => structuredClone(state);
   const check = (revision: string) => { if (state.revision !== revision) throw new Error("Model config changed; please reload"); };
   return {

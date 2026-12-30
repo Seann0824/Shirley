@@ -140,6 +140,7 @@ export function ContextMenu({
       {pos &&
         createPortal(
           <div
+            role="presentation"
             className="fixed inset-0 z-50"
             onContextMenu={(event) => {
               event.preventDefault();
@@ -152,6 +153,7 @@ export function ContextMenu({
             <div
               ref={menuRef}
               role="menu"
+              tabIndex={-1}
               className="absolute min-w-44 rounded-card border border-line bg-overlay p-1 shadow-overlay"
               style={{ left: adjusted.x, top: adjusted.y }}
               onMouseDown={(event) => event.stopPropagation()}

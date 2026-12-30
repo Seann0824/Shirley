@@ -1,6 +1,9 @@
 import { Folder, FolderPlus, Loader2, X } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import { Button } from "@/ui/button";
+import { Dialog } from "@/ui/dialog";
+import { Input } from "@/ui/input";
+import { focusOnMount } from "@/ui/focus-on-mount";
 import { cn } from "@/ui/utils";
 import type { ProjectEntry } from "@/lib/bridge";
 
@@ -32,7 +35,6 @@ export function EditProjectDialog({
   onRemove: () => void;
 }) {
   const titleId = useId();
-  const dialog = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState(project.name);
   const [folders, setFolders] = useState<string[]>(() => [
     project.path,
@@ -42,15 +44,6 @@ export function EditProjectDialog({
   const [picking, setPicking] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    const element = dialog.current;
-    if (!element) return;
-    if (!element.open) element.showModal();
-    return () => {
-      if (element.open) element.close();
-    };
-  }, []);
 
   const addFolder = async () => {
     setError("");
@@ -100,41 +93,33 @@ export function EditProjectDialog({
   };
 
   return (
-    <dialog
-      ref={dialog}
-      aria-labelledby={titleId}
-      onCancel={(event) => {
-        event.preventDefault();
-        onCancel();
-      }}
-      className="m-auto w-[min(30rem,calc(100vw-1.5rem))] overflow-hidden rounded-sheet border border-line bg-canvas p-0 text-ink shadow-sheet backdrop:bg-scrim"
+    <Dialog
+      open
+      onClose={onCancel}
+      labelledBy={titleId}
+      className="w-[min(30rem,calc(100vw-1.5rem))]"
     >
       <div className="flex flex-col">
         <div className="flex items-center justify-between px-5 pt-4 pb-2">
           <h2 id={titleId} className="text-body font-medium">
             Edit project
           </h2>
-          <button
-            type="button"
-            aria-label="Close"
-            onClick={onCancel}
-            className="rounded-control p-1.5 text-muted hover:bg-selected hover:text-ink"
-          >
+          <Button variant="ghost" size="icon-xs" aria-label="Close" onClick={onCancel} className="text-muted">
             <X className="size-4" />
-          </button>
+          </Button>
         </div>
 
         <div className="flex flex-col gap-4 px-5 pb-4">
           {/* Project name: leading folder glyph + editable input. */}
-          <div className="flex items-center gap-2 rounded-control border border-line bg-canvas px-3 py-2">
-            <Folder className="size-4 shrink-0 text-muted" />
-            <input
-              autoFocus
+          <div className="relative">
+            <Folder className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" />
+            <Input
+              ref={focusOnMount}
               value={name}
               onChange={(event) => setName(event.target.value)}
               aria-label="Project name"
               placeholder="Project name"
-              className="min-w-0 flex-1 bg-transparent text-body-sm text-ink outline-none placeholder:text-muted"
+              className="pl-8"
             />
           </div>
 
@@ -150,44 +135,41 @@ export function EditProjectDialog({
                     className="flex items-center gap-2 rounded-control border border-line bg-surface px-3 py-2"
                   >
                     <Folder className="size-4 shrink-0 text-muted" />
-                    <button
-                      type="button"
+                    <Button
+                      variant="ghost"
                       onClick={() => setPrimary(folder)}
                       title={isPrimary ? "Primary folder" : "Set as primary folder"}
-                      className="min-w-0 flex-1 text-left"
+                      className="h-auto min-w-0 flex-1 flex-col items-start justify-start gap-0 px-0 py-0 hover:bg-transparent"
                     >
-                      <span className="block truncate text-body-sm text-ink">{folder}</span>
-                      <span
-                        className={cn(
-                          "text-caption",
-                          isPrimary ? "text-ink" : "text-muted",
-                        )}
-                      >
+                      <span className="block max-w-full truncate text-body-sm text-ink">{folder}</span>
+                      <span className={cn("text-caption", isPrimary ? "text-ink" : "text-muted")}>
                         {isPrimary ? "Primary folder" : "Click to set as primary"}
                       </span>
-                    </button>
-                    <button
-                      type="button"
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
                       aria-label={`Remove ${folder}`}
                       onClick={() => removeFolder(folder)}
                       disabled={folders.length <= 1}
-                      className="shrink-0 rounded-control p-1 text-muted hover:bg-selected hover:text-ink disabled:opacity-40"
+                      className="shrink-0 text-muted"
                     >
                       <X className="size-3.5" />
-                    </button>
+                    </Button>
                   </div>
                 );
               })}
             </div>
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="xs"
               onClick={() => void addFolder()}
               disabled={picking}
-              className="flex items-center gap-2 self-start rounded-control px-2 py-1.5 text-body-sm text-muted transition-colors hover:bg-quiet hover:text-ink disabled:opacity-50"
+              className="self-start text-body-sm text-muted"
             >
-              {picking ? <Loader2 className="size-3.5 animate-spin" /> : <FolderPlus className="size-3.5" />}
+              {picking ? <Loader2 className="size-3.5 animate-spin-soft" /> : <FolderPlus className="size-3.5" />}
               Add folder
-            </button>
+            </Button>
           </div>
 
           {error && <p className="text-caption text-danger-ink">{error}</p>}
@@ -203,12 +185,12 @@ export function EditProjectDialog({
               Cancel
             </Button>
             <Button variant="primary" size="sm" onClick={() => void save()} disabled={saving}>
-              {saving ? <Loader2 className="size-3.5 animate-spin" /> : null}
+              {saving ? <Loader2 className="size-3.5 animate-spin-soft" /> : null}
               Save
             </Button>
           </div>
         </div>
       </div>
-    </dialog>
+    </Dialog>
   );
 }

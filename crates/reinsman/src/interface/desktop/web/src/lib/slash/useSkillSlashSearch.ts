@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { agentBridge, type SkillEntry } from "@/lib/bridge";
 
 export type SkillSlashState = {
@@ -40,10 +40,7 @@ export function useSkillSlashSearch(project: string | null): SkillSlashState {
 
   // Load the skill catalog for the current project.
   useEffect(() => {
-    if (!project) {
-      setSkills([]);
-      return;
-    }
+    if (!project) return;
     let alive = true;
     void (async () => {
       try {
@@ -64,10 +61,11 @@ export function useSkillSlashSearch(project: string | null): SkillSlashState {
     };
   }, [project]);
 
+  const available = useMemo(() => (project ? skills : []), [project, skills]);
   const results = (() => {
     const q = query.trim().toLowerCase();
-    if (!q) return skills;
-    return skills.filter(
+    if (!q) return available;
+    return available.filter(
       (skill) =>
         skill.name.toLowerCase().includes(q) ||
         skill.description.toLowerCase().includes(q),
@@ -97,13 +95,14 @@ export function useSkillSlashSearch(project: string | null): SkillSlashState {
     [results.length],
   );
 
-  const confirmSelection = useCallback((): SkillEntry | null => {
-    return results[selectedIndex] ?? null;
-  }, [results, selectedIndex]);
+  const confirmSelection = useCallback(
+    (): SkillEntry | null => results[selectedIndex] ?? null,
+    [results, selectedIndex],
+  );
 
   const hasSkill = useCallback(
-    (name: string) => skills.some((skill) => skill.name === name),
-    [skills],
+    (name: string) => available.some((skill) => skill.name === name),
+    [available],
   );
 
   // Reset the highlight to zero if it goes out of range after the query changes.

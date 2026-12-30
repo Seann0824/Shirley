@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { AiTranscriptMessage } from "@/components/ai/AiConversationTranscript";
 import { cn } from "@/ui/utils";
+import { Button } from "@/ui/button";
 
 type ConversationTurn = {
   id: string;
@@ -9,6 +10,15 @@ type ConversationTurn = {
 };
 
 const RESTING_MARKER_WIDTH = 6;
+
+/** Marker width steps down with distance from the focused turn; resting markers stay thin. */
+function markerWidthFor(distance: number, interacting: boolean): number {
+  if (!interacting) return RESTING_MARKER_WIDTH;
+  if (distance === 0) return 20;
+  if (distance === 1) return 14;
+  if (distance === 2) return 10;
+  return 8;
+}
 
 function normalizePreview(content: string) {
   return content.replace(/\s+/g, " ").trim();
@@ -178,18 +188,9 @@ export function AiConversationMinimap({
         >
           {turns.map((turn, index) => {
             const distance = Math.abs(index - focusedTurnIndex);
-            const markerWidth = !isInteracting
-              ? RESTING_MARKER_WIDTH
-              : distance === 0
-                ? 20
-                : distance === 1
-                  ? 14
-                  : distance === 2
-                    ? 10
-                    : 8;
+            const markerWidth = markerWidthFor(distance, isInteracting);
             return (
-              <button
-                key={turn.id}
+              <Button variant="ghost" size="xs" key={turn.id}
                 type="button"
                 className="group pointer-events-none absolute left-2 flex h-1.5 w-8 items-center outline-none"
                 style={{ top: `${index * 8}px` }}
@@ -199,17 +200,16 @@ export function AiConversationMinimap({
                 data-turn-anchor-id={turn.id}
                 onFocus={() => setPreviewTurnId(turn.id)}
                 onBlur={() => setPreviewTurnId(null)}
-                onClick={() => jumpToTurn(turn)}
-              >
+                onClick={() => jumpToTurn(turn)}>
                 <span
                   className={cn(
-                    "h-0.5 transition-[width,background-color] duration-150 ease-product group-focus-visible:bg-ink motion-reduce:transition-none",
+                    "h-0.5 transition-[width,background-color] duration-quick ease-product group-focus-visible:bg-ink motion-reduce:transition-none",
                     distance === 0 ? "bg-ink" : "bg-line-strong",
                   )}
                   style={{ width: `${markerWidth}px` }}
                   aria-hidden="true"
                 />
-              </button>
+              </Button>
             );
           })}
         </div>

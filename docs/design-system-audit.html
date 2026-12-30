@@ -44,6 +44,7 @@ blockquote{margin:16px 0;padding:12px 16px;background:#11141a;border-left:3px so
 
 <h1>设计系统与组件规范审计</h1>
 <p class="sub">Reinsman 桌面端前端 · <code>crates/reinsman/src/interface/desktop/web/src</code> · 审计日 2026-12-30 · 扫描 50 个 tsx/ts 文件、126 个 token、13 个 ui 文件</p>
+<blockquote><b>整改进度（已完成）：</b>本报告列出的 102 处问题已全部修复 —— 补齐 <code>ui/input</code> / <code>ui/checkbox</code> / <code>ui/switch</code> / <code>ui/dialog</code> 原语，裸控件全部收归 ui 原语；魔法值（duration-150 / animate-spin / shadow-* / 默认字号）全部归位 token；清理 13 个搁浅 token、新增 <code>--text-body</code> 与 <code>--brand-*</code> 计时 token；<code>scripts/check-design-tokens.mjs</code> 改读 <code>theme.css</code> 并扩写为 R1–R13（含 type / shadow / motion / colour / raw controls）；接入 <b>oxlint</b>（airbnb 风格规则集，<code>.oxlintrc.json</code>）与 <code>npm run lint:all</code>（oxlint + lint:tokens + tsc），并接入 CI <code>web-lint</code> job。当前基线：oxlint 0 error / 0 warning，token 门禁 clean，typecheck 与 vite build 通过。</blockquote>
 
 <div class="kpis">
   <div class="kpi ok"><div class="n">0</div><div class="l">硬编码色值（hex / rgb / color-mix / 调色板类）</div></div>

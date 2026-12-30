@@ -2,6 +2,7 @@ import { Check, Copy } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { copyText } from "@/lib/clipboard";
 import { cn } from "@/ui/utils";
+import { Button } from "@/ui/button";
 
 /**
  * Copy-to-clipboard affordance for a single transcript message.
@@ -49,11 +50,14 @@ export function MessageCopyButton({
 
   if (!text || disabled) return null;
 
-  const title = failed ? "Copy failed" : copied ? "Copied" : label;
+  let title = label;
+  if (failed) title = "Copy failed";
+  else if (copied) title = "Copied";
 
   return (
-    <button
-      type="button"
+    <Button
+      variant="ghost"
+      size="icon-xs"
       aria-label={label}
       title={title}
       onClick={() => void handleClick()}
@@ -62,13 +66,13 @@ export function MessageCopyButton({
         // changes on hover, so revealing it can never reflow the message around it. Touch
         // devices have no hover, so they keep it permanently visible (same rule as
         // `index.css`'s `(hover: none)` block, which already forces it to display).
-        "message-edit-action flex shrink-0 items-center self-center rounded-control p-1.5 opacity-0 pointer-events-none transition-opacity hover:bg-surface-2 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
+        "message-edit-action size-7 shrink-0 self-center p-0 opacity-0 pointer-events-none transition-opacity hover:bg-surface-2 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
         copied ? "text-ink" : "text-muted hover:text-ink",
         className,
       )}
       data-message-copy
     >
       {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-    </button>
+    </Button>
   );
 }

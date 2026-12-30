@@ -20,7 +20,7 @@ export function ToolProgressIndicator({
 
   return (
     <div className="flex items-center gap-2 px-2 pt-1.5 text-caption text-muted">
-      {running && <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />}
+      {running && <LoaderCircle className="size-3.5 animate-spin-soft" aria-hidden="true" />}
       <span>
         {running ? "Calling tools" : "Tool calls"} · {total} called
       </span>

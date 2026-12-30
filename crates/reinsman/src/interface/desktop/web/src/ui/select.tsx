@@ -11,6 +11,7 @@ import {
 import { createPortal } from "react-dom";
 import { ScrollArea } from "@/ui/scroll-area";
 import { cn } from "@/ui/utils";
+import { FIELD_CONTROL } from "./field";
 
 export type SelectOption<T extends string> = {
   value: T;
@@ -58,7 +59,6 @@ export function Select<T extends string>({
   // render *behind* the dialog (the menu exists but is invisible). Mount the menu inside the
   // nearest dialog instead, which keeps it in the same top-layer stacking context.
   const [container, setContainer] = useState<HTMLElement | null>(null);
-  const [placement, setPlacement] = useState<Placement>("bottom");
   const [activeIndex, setActiveIndex] = useState(-1);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -78,10 +78,9 @@ export function Select<T extends string>({
     const rect = triggerRef.current.getBoundingClientRect();
     const margin = 8;
     const menu = menuRef.current;
-    const menuHeight = menu?.getBoundingClientRect().height ?? 0;
+    const menuHeight = menu?.getBoundingClientRect().height ?? options.length * 32;
     const spaceBelow = window.innerHeight - rect.bottom;
     const next: Placement = spaceBelow < menuHeight + margin && rect.top > menuHeight + margin ? "top" : "bottom";
-    setPlacement(next);
     setBox({
       left: rect.left,
       top: next === "bottom" ? rect.bottom + 4 : rect.top - menuHeight - 4,
@@ -115,10 +114,12 @@ export function Select<T extends string>({
     };
   }, [open, close]);
 
-  // When opening, highlight the current selection so keyboard nav starts there.
-  useEffect(() => {
-    if (open) setActiveIndex(options.findIndex((option) => option.value === value));
-  }, [open, options, value]);
+  // Highlight the current selection when opening so keyboard nav starts there.
+  const openMenu = () => {
+    setContainer(triggerRef.current?.closest("dialog") ?? document.body);
+    setActiveIndex(options.findIndex((option) => option.value === value));
+    setOpen(true);
+  };
 
   const move = (delta: number) => {
     if (options.length === 0) return;
@@ -144,7 +145,7 @@ export function Select<T extends string>({
     if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       if (!open) {
-        setOpen(true);
+        openMenu();
         return;
       }
       if (event.key === "Enter" || event.key === " ") {
@@ -167,14 +168,14 @@ export function Select<T extends string>({
         aria-controls={open ? listId : undefined}
         disabled={disabled}
         onClick={() => {
-          if (!open) setContainer(triggerRef.current?.closest("dialog") ?? document.body);
-          setOpen((prev) => !prev);
+          if (open) setOpen(false);
+          else openMenu();
         }}
         onKeyDown={onTriggerKeyDown}
         className={cn(
-          "flex h-9 min-w-[8rem] max-w-[16rem] items-center justify-between gap-2 rounded-control border border-line bg-canvas px-field text-body-sm text-ink transition-interactive",
-          "hover:bg-quiet focus-visible:border-transparent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-line-focus",
-          "disabled:pointer-events-none disabled:opacity-50",
+          FIELD_CONTROL,
+          "flex h-9 w-auto min-w-[8rem] max-w-[16rem] items-center justify-between gap-2 text-left",
+          "disabled:pointer-events-none",
           open && "border-transparent ring-2 ring-line-focus",
           className,
         )}

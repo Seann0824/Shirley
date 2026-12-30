@@ -1,7 +1,9 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { Info, Search, Settings2, Sparkles, X } from "lucide-react";
 import { cn } from "@/ui/utils";
 import { Button } from "@/ui/button";
+import { Dialog } from "@/ui/dialog";
+import { Input } from "@/ui/input";
 import { ScrollArea } from "@/ui/scroll-area";
 import { SettingsRow, SettingsSection } from "@/components/settings/controls";
 import { ProviderSettingsPanel } from "@/components/settings/ProviderSettingsPanel";
@@ -23,11 +25,9 @@ const NAV: NavItem[] = [
 
 function GeneralPage() {
   return (
-    <>
-      <SettingsSection title="Chat">
-        <SettingsRow title="Model selection" description="Switch anytime from the model selector next to the input; manage providers and model catalogs here." />
-      </SettingsSection>
-    </>
+    <SettingsSection title="Chat">
+      <SettingsRow title="Model selection" description="Switch anytime from the model selector next to the input; manage providers and model catalogs here." />
+    </SettingsSection>
   );
 }
 
@@ -49,30 +49,30 @@ function AboutPage() {
  * settings" to "edit a value".
  */
 export function SettingsDialog() {
-  const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const [page, setPage] = useState<SettingsPage>("general");
   const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
 
   useEffect(() => {
-    const open = (event: Event) => {
+    const onOpen = (event: Event) => {
       const next = (event as CustomEvent<SettingsPage>).detail;
       if (next) setPage(next);
       setQuery("");
-      if (!dialog.current?.open) dialog.current?.showModal();
+      setOpen(true);
     };
     // Legacy entry point used by the composer's model selector: route to the Models page.
-    const openModels = () => open(new CustomEvent<SettingsPage>(OPEN_EVENT, { detail: "models" }));
-    window.addEventListener(OPEN_EVENT, open);
+    const openModels = () => onOpen(new CustomEvent<SettingsPage>(OPEN_EVENT, { detail: "models" }));
+    window.addEventListener(OPEN_EVENT, onOpen);
     window.addEventListener("open-model-providers", openModels);
     return () => {
-      window.removeEventListener(OPEN_EVENT, open);
+      window.removeEventListener(OPEN_EVENT, onOpen);
       window.removeEventListener("open-model-providers", openModels);
     };
   }, []);
 
-  // Esc closes (native dialog behaviour); keep React state in sync via onClose.
-  const close = () => dialog.current?.close();
+  // Esc closes (native dialog behaviour); Dialog reports it back through onClose.
+  const close = () => setOpen(false);
 
   const results = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -92,12 +92,11 @@ export function SettingsDialog() {
   }, [results]);
 
   return (
-    <dialog
-      ref={dialog}
-      aria-labelledby={titleId}
-      onClose={() => setQuery("")}
-      onClick={(event) => { if (event.target === dialog.current) close(); }}
-      className="m-auto h-[min(56rem,92dvh)] w-[min(72rem,calc(100vw-1.5rem))] overflow-hidden rounded-sheet border border-line bg-canvas p-0 text-ink shadow-sheet backdrop:bg-scrim"
+    <Dialog
+      open={open}
+      onClose={() => { setOpen(false); setQuery(""); }}
+      labelledBy={titleId}
+      className="h-[min(56rem,92dvh)] w-[min(72rem,calc(100vw-1.5rem))]"
     >
       <div className="flex h-full min-h-0">
         {/* Left rail: search + grouped navigation. */}
@@ -106,14 +105,14 @@ export function SettingsDialog() {
             <h2 id={titleId} className="text-body font-medium">Settings</h2>
           </div>
           <div className="px-3 pb-2">
-            <div className="flex items-center gap-2 rounded-control border border-line bg-canvas px-field py-1.5">
-              <Search className="size-3.5 shrink-0 text-muted" />
-              <input
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted" />
+              <Input
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="Search settings"
                 aria-label="Search settings"
-                className="min-w-0 flex-1 bg-transparent text-body-sm text-ink outline-none placeholder:text-muted"
+                className="h-8 pl-8"
               />
             </div>
           </div>
@@ -128,19 +127,20 @@ export function SettingsDialog() {
               <div key={group} className="mt-3">
                 <p className="px-3 pb-1 text-caption font-medium text-muted">{group}</p>
                 {items.map((item) => (
-                  <button
+                  <Button
                     key={item.id}
-                    type="button"
+                    variant="ghost"
+                    size="xs"
                     aria-current={item.id === page ? "page" : undefined}
                     onClick={() => { setPage(item.id); setQuery(""); }}
                     className={cn(
-                      "flex w-full items-center gap-2.5 rounded-control px-row-x py-row-y text-left text-body-sm transition-colors",
+                      "w-full justify-start gap-2.5 px-row-x py-row-y text-body-sm",
                       item.id === page ? "bg-selected text-ink" : "text-muted hover:bg-quiet hover:text-ink",
                     )}
                   >
                     {item.icon}
                     <span className="truncate">{item.label}</span>
-                  </button>
+                  </Button>
                 ))}
               </div>
             ))}
@@ -164,6 +164,6 @@ export function SettingsDialog() {
           </ScrollArea>
         </div>
       </div>
-    </dialog>
+    </Dialog>
   );
 }

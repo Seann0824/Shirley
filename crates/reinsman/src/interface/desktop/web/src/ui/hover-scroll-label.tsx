@@ -23,6 +23,7 @@ export function HoverScrollLabel({
   const [hovered, setHovered] = useState(false);
 
   useEffect(() => {
+    if (!text) return;
     const measure = () => {
       const container = containerRef.current;
       const inner = innerRef.current;

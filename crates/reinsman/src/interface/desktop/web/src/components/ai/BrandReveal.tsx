@@ -12,16 +12,16 @@
  * a real accessible name (`aria-label` on the h1; the per-letter spans are aria-hidden so
  * screen readers do not spell the word out letter by letter).
  *
- * Timing lives in `theme.css` (`--animate-brand-*`, `@keyframes brand-*`); the stagger is the
- * only thing set inline. The global prefers-reduced-motion rule in `index.css` collapses the
- * durations and the delays, which lands every element directly on its final state.
+ * Timing lives in `theme.css` (`--animate-brand-*`, `--brand-*-delay`, `@keyframes brand-*`);
+ * this file only feeds those tokens into `animation-delay`. The global prefers-reduced-motion
+ * rule in `index.css` collapses the durations and the delays, which lands every element
+ * directly on its final state.
  */
-const LETTERS = ["R", "e", "i", "n", "s", "m", "a", "n"];
-const LETTER_DELAY_MS = 180;
-const LETTER_STAGGER_MS = 55;
-/** The rein line starts once the last letter has landed. */
-const REIN_DELAY_MS = LETTER_DELAY_MS + (LETTERS.length - 1) * LETTER_STAGGER_MS + 420;
-const HINT_DELAY_MS = REIN_DELAY_MS + 380;
+const LETTER_ROWS = ["R", "e", "i", "n", "s", "m", "a", "n"].map((letter, offset) => ({
+  key: `brand-letter-${offset}`,
+  letter,
+  offset,
+}));
 
 export function BrandReveal() {
   return (
@@ -30,12 +30,12 @@ export function BrandReveal() {
         aria-label="Reinsman"
         className="font-display text-display leading-none tracking-display text-ink"
       >
-        {LETTERS.map((letter, index) => (
+        {LETTER_ROWS.map(({ key, letter, offset }) => (
           <span
-            key={index}
+            key={key}
             aria-hidden="true"
             className="inline-block animate-brand-letter"
-            style={{ animationDelay: `${LETTER_DELAY_MS + index * LETTER_STAGGER_MS}ms` }}
+            style={{ animationDelay: `calc(var(--brand-letter-delay) + ${offset} * var(--brand-letter-stagger))` }}
           >
             {letter}
           </span>
@@ -56,19 +56,19 @@ export function BrandReveal() {
           strokeLinecap="round"
           strokeDasharray="1"
           className="animate-brand-rein"
-          style={{ animationDelay: `${REIN_DELAY_MS}ms` }}
+          style={{ animationDelay: "var(--brand-rein-delay)" }}
         />
         <circle
           cx="222"
           cy="6"
           r="2.4"
           className="animate-brand-fade fill-accent"
-          style={{ animationDelay: `${REIN_DELAY_MS + 700}ms` }}
+          style={{ animationDelay: "var(--brand-knot-delay)" }}
         />
       </svg>
       <p
         className="brand-welcome-hint mt-4 max-w-sm animate-brand-fade text-body-sm text-muted"
-        style={{ animationDelay: `${HINT_DELAY_MS}ms` }}
+        style={{ animationDelay: "var(--brand-hint-delay)" }}
       >
         What are we working on today?
       </p>

@@ -46,19 +46,18 @@ export function serializeEditor(root: HTMLElement): string {
   return out;
 }
 
+const CHIP_KINDS = new Set<FileReference["kind"]>(["file", "dir", "skill", "image", "media"]);
+
+/** Normalize the `data-kind` attribute of a chip; unknown values fall back to `file`. */
+function chipKind(raw: string | undefined): FileReference["kind"] {
+  if (raw && CHIP_KINDS.has(raw as FileReference["kind"])) return raw as FileReference["kind"];
+  return "file";
+}
+
 /** Read all chips from the editor in DOM order (for reconciling references after a chip is deleted via the keyboard). */
 export function readChips(root: HTMLElement): FileReference[] {
   return Array.from(root.querySelectorAll<HTMLElement>("[data-chip='true']")).map((el) => {
-    const kind =
-      el.dataset.kind === "dir"
-        ? "dir"
-        : el.dataset.kind === "skill"
-          ? "skill"
-          : el.dataset.kind === "image"
-            ? "image"
-            : el.dataset.kind === "media"
-              ? "media"
-              : "file";
+    const kind = chipKind(el.dataset.kind);
     const reference: FileReference = {
       path: el.dataset.path ?? "",
       name: el.dataset.name ?? "",

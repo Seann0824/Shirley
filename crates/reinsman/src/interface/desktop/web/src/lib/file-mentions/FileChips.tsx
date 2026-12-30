@@ -3,15 +3,19 @@ import type { ReactNode } from "react";
 import { cn } from "@/ui/utils";
 import { CHIP_TOKEN } from "./editor-dom";
 import type { FileReference, ReferenceKind } from "./types";
+import { Button } from "@/ui/button";
 
 /** Chip leading icon: directory / file / skill (`/` entry). Both reference kinds share the same rendering. */
-function iconFor(reference: FileReference) {
-  if (reference.kind === "dir") return Folder;
-  if (reference.kind === "skill") return Sparkles;
+function FileChipIcon({ reference }: { reference: FileReference }) {
+  const iconClassName = "size-3 shrink-0 text-muted";
+  if (reference.kind === "dir") return <Folder className={iconClassName} data-icon="inline-start" />;
+  if (reference.kind === "skill") return <Sparkles className={iconClassName} data-icon="inline-start" />;
   // An uploaded library entry falls back to an icon only when it has no preview to show
   // (see `previewSrc`); non-image uploads always use the file icon.
-  if (reference.kind === "media" && (reference.mime ?? "").startsWith("image/")) return ImageIcon;
-  return File;
+  if (reference.kind === "media" && (reference.mime ?? "").startsWith("image/")) {
+    return <ImageIcon className={iconClassName} data-icon="inline-start" />;
+  }
+  return <File className={iconClassName} data-icon="inline-start" />;
 }
 
 /**
@@ -50,7 +54,6 @@ export function FileChip({
   onRemove?: (path: string) => void;
   className?: string;
 }) {
-  const Icon = iconFor(reference);
   const tooltip = reference.description
     ? `${reference.name} — ${reference.description}`
     : reference.path;
@@ -74,23 +77,21 @@ export function FileChip({
           data-icon="inline-start"
         />
       ) : (
-        <Icon className="size-3 shrink-0 text-muted" data-icon="inline-start" />
+        <FileChipIcon reference={reference} />
       )}
       <span className="min-w-0 max-w-40 truncate">
         {reference.kind === "skill" ? `/${reference.name}` : reference.name}
       </span>
       {onRemove && (
-        <button
-          type="button"
+        <Button variant="ghost" size="xs" type="button"
           aria-label={`Remove reference: ${reference.name}`}
           onClick={() => onRemove(reference.path)}
           className={cn(
             "shrink-0 rounded-control p-0.5 text-muted transition-colors",
             "hover:bg-selected hover:text-ink",
-          )}
-        >
+          )}>
           <X className="size-3" />
-        </button>
+        </Button>
       )}
     </span>
   );
@@ -113,14 +114,16 @@ export function InlineReferences({
   const nodes: ReactNode[] = [];
   const parts = content.split(CHIP_TOKEN);
   let refIndex = 0;
-  parts.forEach((part, index) => {
-    if (part) nodes.push(<span key={`t${index}`}>{part}</span>);
-    if (index < parts.length - 1) {
+  let offset = 0;
+  parts.forEach((part, position) => {
+    if (part) nodes.push(<span key={`text-${offset}`}>{part}</span>);
+    offset += part.length + 1;
+    if (position < parts.length - 1) {
       const reference = references[refIndex];
       refIndex += 1;
       // Consume legacy attachment tokens without duplicating the media gallery.
       if (reference && !isAttachmentReference(reference)) {
-        nodes.push(<FileChip key={`c${index}`} reference={reference} />);
+        nodes.push(<FileChip key={`chip-${offset}`} reference={reference} />);
       }
     }
   });

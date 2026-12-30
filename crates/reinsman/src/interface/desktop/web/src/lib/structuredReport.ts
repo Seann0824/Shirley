@@ -282,8 +282,8 @@ export function parseStructuredReport(text: string): StructuredReport | null {
   if (container.tag !== "summary") {
     const summaryEl = children.find((el) => el.tag === "summary");
     if (summaryEl) {
-      const text = ownText(summaryEl) || renderSection(summaryEl);
-      summary = text.trim() || null;
+      const summaryText = ownText(summaryEl) || renderSection(summaryEl);
+      summary = summaryText.trim() || null;
       sectionEls = children.filter((el) => el !== summaryEl);
     }
   }

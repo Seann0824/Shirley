@@ -84,59 +84,41 @@ export function ChatPage({
   transcriptViewportRef: RefObject<HTMLDivElement>;
   minimapFits: boolean;
 }) {
-  return (
-    <main ref={mainRef} aria-label="Conversation" className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-      {/* Session name bar. The window has no OS title bar, so the only grab surface used to be the
-          sidebar's top strip — this gives the conversation column its own, and keeps the session
-          name visible where the eye already is. No border: it is a drag surface, not a chrome band.
-          The column is `h-12` to match that strip. The name is pinned to the row's **left** end (not
-          centered on the 760px reading column): the column's left edge is the one stable anchor on
-          this row, so the name reads as the page's own title instead of a floating label. While the
-          sidebar is collapsed the shell's floating row (AppLayout) owns this row and carries the
-          name itself next to the two buttons, so the name does not disappear — the whole row stays
-          a drag region either way. */}
-      <header data-tauri-drag-region className="flex h-12 shrink-0 items-center select-none">
-        {!sidebarCollapsed && (
-          <div data-tauri-drag-region className="flex w-full min-w-0 items-center px-3">
-            <span data-tauri-drag-region className="min-w-0 truncate text-body-sm text-ink">
-              {sessionTitle}
-            </span>
-          </div>
-        )}
-      </header>
-      {/* Full-width column: the scroll viewport must span the whole right area so the
-          wheel works over the side gutters too. The reading column itself stays 760px
-          (`max-w-190`) and centered via the per-child wrappers below. */}
-      <section className="flex w-full min-h-0 flex-1 flex-col">
-      {view.loading ? (
-        // History snapshot not yet arrived: render a skeleton first, giving the user immediate "loading message history" feedback.
-        <div className="mx-auto w-full max-w-190 min-h-0 flex-1 overflow-hidden">
-          <AiConversationSkeleton />
+  let body: ReactNode;
+  if (view.loading) {
+    // History snapshot not yet arrived: render a skeleton first, giving the user immediate "loading message history" feedback.
+    body = (
+      <div className="mx-auto w-full max-w-190 min-h-0 flex-1 overflow-hidden">
+        <AiConversationSkeleton />
+      </div>
+    );
+  } else if (isNewChat) {
+    // Standalone new-chat (Codex-style empty session) flow: welcome content +
+    // centered input + Chat/Work and associated-project switching below. It
+    // automatically degrades to the normal session layout once the first message is sent.
+    body = (
+      <ScrollArea
+        className="min-h-0 flex-1"
+        // Radix's viewport has one `display: table` content wrapper (inline style). Turn it
+        // into a full-height row so the welcome column keeps centering vertically on md+.
+        viewportClassName="[&>div]:!flex [&>div]:!min-h-full [&>div]:!items-center"
+      >
+        <div className="mx-auto flex w-full max-w-190 flex-col items-center gap-2">
+          {hero}
+          {composer}
+          <NewChatControls
+            mode={mode}
+            projects={projects}
+            activeProject={activeProject}
+            onSelectMode={onSelectMode}
+            onSelectProject={onSelectProject}
+            onAddProject={onAddProject}
+          />
         </div>
-      ) : isNewChat ? (
-        // Standalone new-chat (Codex-style empty session) flow: welcome content +
-        // centered input + Chat/Work and associated-project switching below. It
-        // automatically degrades to the normal session layout once the first message is sent.
-        <ScrollArea
-          className="min-h-0 flex-1"
-          // Radix's viewport has one `display: table` content wrapper (inline style). Turn it
-          // into a full-height row so the welcome column keeps centering vertically on md+.
-          viewportClassName="[&>div]:!flex [&>div]:!min-h-full [&>div]:!items-center"
-        >
-          <div className="mx-auto flex w-full max-w-190 flex-col items-center gap-2">
-            {hero}
-            {composer}
-            <NewChatControls
-              mode={mode}
-              projects={projects}
-              activeProject={activeProject}
-              onSelectMode={onSelectMode}
-              onSelectProject={onSelectProject}
-              onAddProject={onAddProject}
-            />
-          </div>
-        </ScrollArea>
-      ) : (
+      </ScrollArea>
+    );
+  } else {
+    body = (
       <AssetUrlProvider project={activeProject}>
       <AiConversationTranscript
         messages={view.messages}
@@ -146,7 +128,7 @@ export function ChatPage({
         emptyContent={hero}
         editableMessageId={
           !busy && activeProject && sessionName
-            ? ([...view.messages].reverse().find((message) => message.role === "user")?.id ?? null)
+            ? (view.messages.toReversed().find((message) => message.role === "user")?.id ?? null)
             : null
         }
         onEditMessage={onEditMessage}
@@ -172,7 +154,34 @@ export function ChatPage({
         contentClassName="mx-auto w-full max-w-190"
       />
       </AssetUrlProvider>
-      )}
+    );
+  }
+
+  return (
+    <main ref={mainRef} aria-label="Conversation" className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+      {/* Session name bar. The window has no OS title bar, so the only grab surface used to be the
+          sidebar's top strip — this gives the conversation column its own, and keeps the session
+          name visible where the eye already is. No border: it is a drag surface, not a chrome band.
+          The column is `h-12` to match that strip. The name is pinned to the row's **left** end (not
+          centered on the 760px reading column): the column's left edge is the one stable anchor on
+          this row, so the name reads as the page's own title instead of a floating label. While the
+          sidebar is collapsed the shell's floating row (AppLayout) owns this row and carries the
+          name itself next to the two buttons, so the name does not disappear — the whole row stays
+          a drag region either way. */}
+      <header data-tauri-drag-region className="flex h-12 shrink-0 items-center select-none">
+        {!sidebarCollapsed && (
+          <div data-tauri-drag-region className="flex w-full min-w-0 items-center px-3">
+            <span data-tauri-drag-region className="min-w-0 truncate text-body-sm text-ink">
+              {sessionTitle}
+            </span>
+          </div>
+        )}
+      </header>
+      {/* Full-width column: the scroll viewport must span the whole right area so the
+          wheel works over the side gutters too. The reading column itself stays 760px
+          (`max-w-190`) and centered via the per-child wrappers below. */}
+      <section className="flex w-full min-h-0 flex-1 flex-col">
+      {body}
       {/* Bottom stack (subagents / status / task / pending / composer): stays pinned
           under the scroll viewport, centered at the same 760px reading width. */}
       <div className="mx-auto flex w-full max-w-190 shrink-0 flex-col">
