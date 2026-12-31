@@ -783,18 +783,56 @@ from the `runtimes` table), with on-disk data untouched, lazily loaded again nex
 
 ### 4.7 Window background color (**landed**)
 
-The app canvas is `--color-canvas: #131312` (`web/src/styles/theme.css`). The native window
-must be painted with that same color, otherwise resizing the window reveals a white edge and
-fast drag-resize flashes white. Three places are kept in sync (all `#131312`):
+The app canvas is `--color-canvas` (`web/src/styles/theme.css`): **light `#f7f7f6` / dark
+`#131312`**, because the desktop has two themes (`<html data-theme="light|dark">`, see
+§4.8). The native window must be painted with the active canvas color, otherwise resizing the
+window reveals a white edge and fast drag-resize flashes white. The places that must agree:
 
 - `crates/reinsman/tauri.conf.json` -> `app.windows[].backgroundColor` — reaches only the
   **window** layer (`tauri-runtime-wry` passes `config.background_color` to the window builder;
-  `WebviewBuilder::from_config` does not read it, so the webview keeps its default white).
-- `crates/reinsman/src/interface/desktop/shell.rs` -> `CANVAS_COLOR` + `set_background_color`
-  in `.setup` — this is what reaches the **webview** layer. On macOS wry sets
-  `drawsBackground=false` on the WKWebView and `underPageBackgroundColor` (macOS 12+), which is
-  the part that actually kills the white flash during resize.
-- `web/index.html` -> inline `style="background: #131312"` on `<html>` — paints the first frame
-  before any stylesheet is parsed.
+  `WebviewBuilder::from_config` does not read it, so the webview keeps its default white). It is
+  the startup color only: Rust cannot know the stored preference before the webview boots, so
+  it holds the **dark** canvas.
+- `crates/reinsman/src/interface/desktop/shell.rs` -> `CANVAS_DARK` / `CANVAS_LIGHT` +
+  `set_background_color` in `.setup` (dark) and in `#[tauri::command] agent_set_theme`
+  (whichever the frontend resolved) — this is what reaches the **webview** layer. On macOS wry
+  sets `drawsBackground=false` on the WKWebView and `underPageBackgroundColor` (macOS 12+),
+  which is the part that actually kills the white flash during resize.
+- `web/index.html` -> the inline boot script sets `data-theme` **and** the matching inline
+  `background` on `<html>` (`#131312` / `#f7f7f6`) — paints the first frame before any
+  stylesheet is parsed.
+- `web/src/lib/theme.ts` -> `applyTheme` calls `agent_set_theme` whenever the resolved theme
+  changes, so the three native layers follow the toggle.
 
-Changing the canvas token therefore means updating all three.
+Changing a canvas token therefore means updating all of these.
+
+### 4.8 Light / dark theme (**landed**)
+
+Two themes, one token vocabulary. `web/src/styles/theme.css` holds **light as the default**
+(the values in `@theme`, which Tailwind emits at `:root` inside `@layer theme`) and **dark as an
+override block** (`:root[data-theme="dark"]`) that re-declares the same primitives plus the six
+shadows. The override is unlayered plain CSS, so it wins over `@layer theme` without
+`!important`; alias tokens (`--color-panel: var(--color-overlay)`) resolve against the
+overridden primitive at runtime and are not repeated. `color-scheme` goes both ways, so native
+controls / scrollbars follow.
+
+- **State**: `<html data-theme="light|dark">`. `src/lib/theme.ts` owns `ThemeMode`
+  (`system` / `light` / `dark`), persists it in `localStorage` under
+  `reinsman.desktop.theme` ("system" = no stored value), resolves `system` through
+  `matchMedia`, and broadcasts `reinsman-theme-change`. `main.tsx` calls `initTheme()`, which
+  applies the stored preference and keeps following the OS while the mode is `system`.
+- **First frame**: the inline boot script in `web/index.html` resolves the same rule before any
+  stylesheet is parsed and writes both `data-theme` and the inline background (no white flash).
+- **Entries**: the sidebar's bottom row Sun/Moon button (`AppearanceButton`) and Settings →
+  General → Appearance (`SettingsSelect<ThemeMode>`). Both read/write the same module, so they
+  cannot disagree.
+- **Components do not branch on the theme.** They name role tokens (`bg-canvas` /
+  `text-muted` / `border-line`); the palette switches underneath. The one exception is the
+  `dark:` variant, bound to the attribute (`@custom-variant dark`) so that streamdown's shiki
+  output keeps working — in light mode `dark:` is off and highlighting falls back to the light
+  theme.
+- **Scrims** (`--color-scrim*`) are black in both themes; the page's own surfaces are what
+  switch. Foreground on a scrim therefore must not use `ink` (it flips) — `--color-on-scrim`
+  exists for that (full-screen image preview).
+- `tauri.conf.json`'s `backgroundColor` stays dark (startup only); the frontend repaints it via
+  `agent_set_theme`, see §4.7.

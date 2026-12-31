@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>conv-26 记忆召回瓶颈排查</title>
+<style>
+:root{--bg:#0f1115;--panel:#171a21;--line:#262b36;--fg:#e6e8ee;--dim:#8b93a3;--accent:#60a5fa}
+*{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif}
+main{max-width:900px;margin:0 auto;padding:32px 24px 64px}
+h1{font-size:22px;margin:0 0 4px} h2{font-size:16px;margin:36px 0 12px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+h3{font-size:14px;margin:20px 0 6px;color:#c9d0dd}
+.sub{color:var(--dim);font-size:13px}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:20px 0}
+.card{background:var(--panel);border-radius:8px;padding:14px 16px} .card .big{font-size:26px;font-weight:600}
+.card .lbl{color:var(--dim);font-size:12px;margin-top:2px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left} th{color:var(--dim);font-weight:500;font-size:12px}
+.matrix{display:grid;grid-template-columns:120px 1fr 1fr;gap:1px;background:var(--line);border-radius:8px;overflow:hidden;max-width:640px}
+.matrix div{background:var(--panel);padding:12px 14px} .matrix .h{color:var(--dim);font-size:12px;background:#141720}
+.mnum{font-size:20px;font-weight:600} .mdim{color:var(--dim);font-size:12px}
+.ex{background:var(--panel);border-radius:8px;padding:12px 14px;margin:8px 0;font-size:13px}
+.ex .q{font-weight:600;margin-bottom:6px} .kv{margin:3px 0} .kv span{display:inline-block;width:82px;color:var(--dim);font-size:12px;vertical-align:top}
+.note{background:#1b2230;border-left:3px solid var(--accent);padding:12px 16px;border-radius:0 8px 8px 0;margin:14px 0;font-size:14px}
+.quote{background:#141720;border-radius:8px;padding:12px 16px;font-size:12.5px;color:#c9d0dd;margin:12px 0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap}
+ul{margin:8px 0;padding-left:22px} li{margin:4px 0}
+.meta{color:var(--dim);font-size:12px;margin-top:8px}
+svg .sl{fill:#8b93a3;font:11px -apple-system,"PingFang SC",sans-serif}
+svg .sv{fill:#e6e8ee;font:11px ui-monospace,Menlo,monospace}
+code{font:12.5px ui-monospace,Menlo,monospace;background:#141720;padding:1px 5px;border-radius:4px}
+</style></head><body><main>
+<h1>LoCoMo conv-26 记忆召回瓶颈排查</h1>
+<div class="sub">152 道 cat 1–4 记忆问答只答对 57 道（37.5%）。卡点是 curator 漏抽，还是检索没命中？</div>
+<div class="meta">数据：<code>/tmp/eval-full/conv-26/report.json</code>（199 items）· <code>/tmp/eval-full/conv-26/store/memory/</code>（44 条 entry）· <code>/tmp/locomo-probe/data/locomo10.json</code>（conv-26：19 session / 419 turn / 77 含图片）· 模型 deepseek-flash（Responses）· injection off · compaction off</div>
+
+<div class="cards">
+  <div class="card"><div class="big">47.4%</div><div class="lbl">evidence 被 curator 覆盖 (72/152)</div></div>
+  <div class="card"><div class="big">34.2%</div><div class="lbl">evidence 被召回进 context (52/152)</div></div>
+  <div class="card"><div class="big">37.5%</div><div class="lbl">答对 (57/152)</div></div>
+  <div class="card"><div class="big">72</div><div class="lbl">错题中「从未覆盖」的（共 95 错）</div></div>
+</div>
+
+<div class="note"><b>结论：第一瓶颈是 curator 抽取覆盖，不是检索。</b>152 道题里只有 72 道的 evidence 被写进了任何一条记忆——44 条 entry 只引用了 419 轮对话中的 106 轮（25.3%）。95 道错题里 72 道（76%）的 evidence 轮从未被任何记忆引用，检索再准也没用。检索本身漏的是第二层：20 道题覆盖了但没召回（其中 11 道答错），主因是提问措辞与记忆正文词面不重叠。召回后答错只有 12 道。</div>
+
+<h2>1 · 证据漏斗</h2>
+<svg viewBox="0 0 680 120" width="100%" role="img" aria-label="证据漏斗">
+<text x="0" y="16" class="sl">152 道 cat 1–4 题</text><rect x="200" y="4" width="420" height="16" rx="4" fill="#222733"></rect><rect x="200" y="4" width="420.0" height="16" rx="4" fill="#3a4254"></rect><text x="628.0" y="16" class="sv">152 · 100.0%</text><text x="0" y="46" class="sl">curator 覆盖了 evidence</text><rect x="200" y="34" width="420" height="16" rx="4" fill="#222733"></rect><rect x="200" y="34" width="198.9" height="16" rx="4" fill="#60a5fa"></rect><text x="406.9" y="46" class="sv">72 · 47.4%</text><text x="0" y="76" class="sl">evidence 进了 context</text><rect x="200" y="64" width="420" height="16" rx="4" fill="#222733"></rect><rect x="200" y="64" width="143.7" height="16" rx="4" fill="#22c55e"></rect><text x="351.7" y="76" class="sv">52 · 34.2%</text><text x="0" y="106" class="sl">答对</text><rect x="200" y="94" width="420" height="16" rx="4" fill="#222733"></rect><rect x="200" y="94" width="110.5" height="16" rx="4" fill="#22c55e"></rect><text x="318.5" y="106" class="sv">40 · 26.3%</text>
+</svg>
+<div class="meta">每层以上一层留下的题集为准。「覆盖」= 某条 entry 的 <code>source</code>（<code>session_NN.jsonl#turn:K</code>）能映射回该题 evidence 里的任一 dia_id；「召回」= evidence 的 dia_id 出现在该题 <code>context</code> 里（确定性 top-3 + 模型 recall 工具命中的并集）。</div>
+
+<h3>错题归因（95 道）</h3>
+<svg viewBox="0 -20 570 60" width="100%" role="img">
+<rect x="0.0" y="0" width="424.4" height="22" fill="#ef4444"></rect><text x="212.2" y="38" class="sv" text-anchor="middle">72 · 76%</text><text x="212.2" y="-6" class="sl" text-anchor="middle">未覆盖</text><rect x="424.4" y="0" width="64.8" height="22" fill="#f59e0b"></rect><text x="456.8" y="38" class="sv" text-anchor="middle">11 · 12%</text><text x="456.8" y="-6" class="sl" text-anchor="middle">覆盖未召回</text><rect x="489.3" y="0" width="70.7" height="22" fill="#8b93a3"></rect><text x="524.6" y="38" class="sv" text-anchor="middle">12 · 13%</text><text x="524.6" y="-6" class="sl" text-anchor="middle">召回后答错</text>
+</svg>
+<div class="meta">「未覆盖」72 · 「覆盖了但没召回」11 · 「召回了但答错」12。另有 8 道题 evidence 未覆盖却答对（靠同主题的其他记忆蒙对）。</div>
+
+<h2>2 · 覆盖 × 召回 的交叉正确率</h2>
+<div class="matrix">
+  <div class="h"></div><div class="h">证据被召回</div><div class="h">证据没被召回</div>
+  <div class="h">curator 覆盖了</div>
+  <div><div class="mnum" style="color:#22c55e">76.9%</div><div class="mdim">40/52 题</div></div>
+  <div><div class="mnum" style="color:#f59e0b">45.0%</div><div class="mdim">9/20 题</div></div>
+  <div class="h">curator 没覆盖</div>
+  <div><div class="mnum" style="color:var(--dim)">–</div><div class="mdim">0 题（构造上恒为 0）</div></div>
+  <div><div class="mnum" style="color:#ef4444">10.0%</div><div class="mdim">8/80 题</div></div>
+</div>
+<div class="meta">「未覆盖 × 被召回」恒为 0 是定义使然：context 里的 dia_id 只能来自某条 entry 的 source，被召回就必然已被覆盖。这两层不是独立的——覆盖是召回的前置闸门。</div>
+<p>合起来看：覆盖是闸门（47.4% 的题过闸），过闸之后召回率 52/72 = 72%、答对率 40/52 = 77%。所以<b>先把覆盖做上去收益最大</b>；检索和答题各再扣掉约 1/4。</p>
+
+<h2>3 · 第一层：curator 覆盖（72 道错题的根因）</h2>
+<h3>产出稀疏到什么程度</h3>
+<ul>
+<li>19 个 session 共 419 轮对话 → 44 条 entry（2.3 条/session），只引用 106 轮（25.3%），每条 entry 平均引 2.48 轮。</li>
+<li>条目数与对话长度基本无关：session_08（39 轮，最长）只抽出 3 条，session_19（15 轮）只 1 条，最多的是 session_13 / 16（4 条）。</li>
+<li>44 条类型分布：episodic 17 / facts 16 / preferences 11 / procedures 0。</li>
+</ul>
+<svg viewBox="0 0 360 327" width="100%" role="img" aria-label="每个 session 的轮数与抽出条目数">
+<text x="0" y="12" class="sl">s01</text><rect x="34" y="1" width="106.2" height="6" rx="3" fill="#3a4254"></rect><text x="145.2" y="7" class="sv">18</text><rect x="34" y="9" width="115.0" height="6" rx="3" fill="#60a5fa"></rect><text x="154.0" y="15" class="sv">2</text><text x="0" y="29" class="sl">s02</text><rect x="34" y="18" width="100.3" height="6" rx="3" fill="#3a4254"></rect><text x="139.3" y="24" class="sv">17</text><rect x="34" y="26" width="57.5" height="6" rx="3" fill="#60a5fa"></rect><text x="96.5" y="32" class="sv">1</text><text x="0" y="46" class="sl">s03</text><rect x="34" y="35" width="135.6" height="6" rx="3" fill="#3a4254"></rect><text x="174.6" y="41" class="sv">23</text><rect x="34" y="43" width="172.5" height="6" rx="3" fill="#60a5fa"></rect><text x="211.5" y="49" class="sv">3</text><text x="0" y="63" class="sl">s04</text><rect x="34" y="52" width="106.2" height="6" rx="3" fill="#3a4254"></rect><text x="145.2" y="58" class="sv">18</text><rect x="34" y="60" width="172.5" height="6" rx="3" fill="#60a5fa"></rect><text x="211.5" y="66" class="sv">3</text><text x="0" y="80" class="sl">s05</text><rect x="34" y="69" width="94.4" height="6" rx="3" fill="#3a4254"></rect><text x="133.4" y="75" class="sv">16</text><rect x="34" y="77" width="57.5" height="6" rx="3" fill="#60a5fa"></rect><text x="96.5" y="83" class="sv">1</text><text x="0" y="97" class="sl">s06</text><rect x="34" y="86" width="94.4" height="6" rx="3" fill="#3a4254"></rect><text x="133.4" y="92" class="sv">16</text><rect x="34" y="94" width="115.0" height="6" rx="3" fill="#60a5fa"></rect><text x="154.0" y="100" class="sv">2</text><text x="0" y="114" class="sl">s07</text><rect x="34" y="103" width="159.2" height="6" rx="3" fill="#3a4254"></rect><text x="198.2" y="109" class="sv">27</text><rect x="34" y="111" width="172.5" height="6" rx="3" fill="#60a5fa"></rect><text x="211.5" y="117" class="sv">3</text><text x="0" y="131" class="sl">s08</text><rect x="34" y="120" width="230.0" height="6" rx="3" fill="#3a4254"></rect><text x="269.0" y="126" class="sv">39</text><rect x="34" y="128" width="172.5" height="6" rx="3" fill="#60a5fa"></rect><text x="211.5" y="134" class="sv">3</text><text x="0" y="148" class="sl">s09</text><rect x="34" y="137" width="100.3" height="6" rx="3" fill="#3a4254"></rect><text x="139.3" y="143" class="sv">17</text><rect x="34" y="145" width="115.0" height="6" rx="3" fill="#60a5fa"></rect><text x="154.0" y="151" class="sv">2</text><text x="0" y="165" class="sl">s10</text><rect x="34" y="154" width="141.5" height="6" rx="3" fill="#3a4254"></rect><text x="180.5" y="160" class="sv">24</text><rect x="34" y="162" width="57.5" height="6" rx="3" fill="#60a5fa"></rect><text x="96.5" y="168" class="sv">1</text><text x="0" y="182" class="sl">s11</text><rect x="34" y="171" width="100.3" height="6" rx="3" fill="#3a4254"></rect><text x="139.3" y="177" class="sv">17</text><rect x="34" y="179" width="115.0" height="6" rx="3" fill="#60a5fa"></rect><text x="154.0" y="185" class="sv">2</text><text x="0" y="199" class="sl">s12</text><rect x="34" y="188" width="123.8" height="6" rx="3" fill="#3a4254"></rect><text x="162.8" y="194" class="sv">21</text><rect x="34" y="196" width="115.0" height="6" rx="3" fill="#60a5fa"></rect><text x="154.0" y="202" class="sv">2</text><text x="0" y="216" class="sl">s13</text><rect x="34" y="205" width="106.2" height="6" rx="3" fill="#3a4254"></rect><text x="145.2" y="211" class="sv">18</text><rect x="34" y="213" width="230.0" height="6" rx="3" fill="#60a5fa"></rect><text x="269.0" y="219" class="sv">4</text><text x="0" y="233" class="sl">s14</text><rect x="34" y="222" width="206.4" height="6" rx="3" fill="#3a4254"></rect><text x="245.4" y="228" class="sv">35</text><rect x="34" y="230" width="172.5" height="6" rx="3" fill="#60a5fa"></rect><text x="211.5" y="236" class="sv">3</text><text x="0" y="250" class="sl">s15</text><rect x="34" y="239" width="165.1" height="6" rx="3" fill="#3a4254"></rect><text x="204.1" y="245" class="sv">28</text><rect x="34" y="247" width="115.0" height="6" rx="3" fill="#60a5fa"></rect><text x="154.0" y="253" class="sv">2</text><text x="0" y="267" class="sl">s16</text><rect x="34" y="256" width="117.9" height="6" rx="3" fill="#3a4254"></rect><text x="156.9" y="262" class="sv">20</text><rect x="34" y="264" width="230.0" height="6" rx="3" fill="#60a5fa"></rect><text x="269.0" y="270" class="sv">4</text><text x="0" y="284" class="sl">s17</text><rect x="34" y="273" width="153.3" height="6" rx="3" fill="#3a4254"></rect><text x="192.3" y="279" class="sv">26</text><rect x="34" y="281" width="172.5" height="6" rx="3" fill="#60a5fa"></rect><text x="211.5" y="287" class="sv">3</text><text x="0" y="301" class="sl">s18</text><rect x="34" y="290" width="141.5" height="6" rx="3" fill="#3a4254"></rect><text x="180.5" y="296" class="sv">24</text><rect x="34" y="298" width="115.0" height="6" rx="3" fill="#60a5fa"></rect><text x="154.0" y="304" class="sv">2</text><text x="0" y="318" class="sl">s19</text><rect x="34" y="307" width="88.5" height="6" rx="3" fill="#3a4254"></rect><text x="127.5" y="313" class="sv">15</text><rect x="34" y="315" width="57.5" height="6" rx="3" fill="#60a5fa"></rect><text x="96.5" y="321" class="sv">1</text>
+</svg>
+<div class="meta">灰条 = 该 session 的 turn 数（最长 39），蓝条 = 该 session 被 curator 写出的 entry 数（最长 4）。两条轴刻度独立，只看趋势。</div>
+
+<h3>原因 A：curator prompt 明确要求「宁少勿多」</h3>
+<div class="quote">produce **as few, as precise** memory entry increments as possible — few entries
+Only record user facts / preferences / events / procedures that **still hold across sessions**; if unsure, do not write it
+each one complete and able to independently support future retrieval</div>
+<div class="meta">出处：<code>crates/reinsman/prompts/curator_incremental.md</code>（21 行全文）。「少」排在「全」前面，加上「不确定就不写」，在 LoCoMo 这种闲聊语料上（大量寒暄、重复、吐槽）模型自然只留下最像「长期事实」的少数几条。</div>
+
+<h3>原因 B：偏记说话人 A，忘了对方</h3>
+<svg viewBox="0 0 560 56" width="100%" role="img">
+<text x="0" y="14" class="sl">Caroline</text><rect x="88" y="4" width="300" height="12" rx="6" fill="#222733"></rect><rect x="88" y="4" width="133.5" height="12" rx="6" fill="#60a5fa"></rect><text x="229.5" y="14" class="sv">94 / 211 轮 = 44.5%</text><text x="0" y="42" class="sl">Melanie</text><rect x="88" y="32" width="300" height="12" rx="6" fill="#222733"></rect><rect x="88" y="32" width="17.4" height="12" rx="6" fill="#ef4444"></rect><text x="113.4" y="42" class="sv">12 / 208 轮 = 5.8%</text>
+</svg>
+<div class="meta">conv-26 两位说话人：Caroline 211 轮、Melanie 208 轮。被 curator 引用的轮次里 Caroline 94 轮（44.5%）、Melanie 只 12 轮（5.8%）。</div>
+<p>原因在 <code>curator.rs::render_transcript</code>：它把第一个说话人渲染成 <code>## User</code>、第二个渲染成 <code>## Assistant</code>，而 prompt 写的是「record <b>user</b> facts」。模型照字面执行，把 Melanie 的话当背景而不是要记的事实。旁证：44 条 entry 的 subject 里带 melanie 的只有 4 条（<code>melanie-background</code> / <code>melanie-camping-family</code> / <code>melanie-family-roadtrip-accident</code> / <code>melanie-friendship-and-summer-plan</code>，最后一条讲的还是 Caroline 的事），其余 40 条都是 Caroline。归因到 Melanie 的轮（D9:1、D4:8、D15:28、D1:18…）因此几乎全落在「未覆盖」桶里。</p>
+
+<h3>原因 C：一条记忆装不下太多轮</h3>
+<p>prompt 让每条 body「no more than about 500 characters」，又要求每条独立可检索、可自证，结果就是主题级摘要——一条 entry 把同主题 2–3 轮揉一起（平均 2.48 轮/条）。419 轮里抛开寒暄仍有大量零散细节（谁喜欢什么颜色、谁做了个碗、哪次旅行去哪），主题级摘要会把这些细节压掉或根本不记：<code>pref-caroline-favorite-color-blue</code> 整条正文只有一句「favorite color is blue」。</p>
+
+<h3>排除掉的嫌疑</h3>
+<ul>
+<li><b>不是被截断</b>：<code>render_transcript</code> 把该 session 全部 message 都渲染进 prompt，无长度截断（全文只有 <code>evidence_snippet</code> 800 字与 <code>core.md</code> 2000 字两处截断）。session_08 的 39 轮完整进了 prompt，仍只写出 3 条。</li>
+<li><b>不是解析/写入失败</b>：44 条 entry 的 source 100% 能映射回 dia_id（0 条 unmapped），全程只 reject 2 条。</li>
+<li><b>不是按类别偏科</b>：四类题覆盖率差不多，不是某种题型才被漏。</li>
+</ul>
+<svg viewBox="0 0 560 112" width="100%" role="img">
+<text x="0" y="14" class="sl">cat 1</text><rect x="88" y="4" width="300" height="12" rx="6" fill="#222733"></rect><rect x="88" y="4" width="150.0" height="12" rx="6" fill="#f59e0b"></rect><text x="246.0" y="14" class="sv">16/32</text><text x="0" y="42" class="sl">cat 2</text><rect x="88" y="32" width="300" height="12" rx="6" fill="#222733"></rect><rect x="88" y="32" width="147.0" height="12" rx="6" fill="#f59e0b"></rect><text x="243.0" y="42" class="sv">18/37</text><text x="0" y="70" class="sl">cat 3</text><rect x="88" y="60" width="300" height="12" rx="6" fill="#222733"></rect><rect x="88" y="60" width="186.0" height="12" rx="6" fill="#22c55e"></rect><text x="282.0" y="70" class="sv">8/13</text><text x="0" y="98" class="sl">cat 4</text><rect x="88" y="88" width="300" height="12" rx="6" fill="#222733"></rect><rect x="88" y="88" width="129.0" height="12" rx="6" fill="#f59e0b"></rect><text x="225.0" y="98" class="sv">30/70</text>
+</svg>
+<div class="meta">按题类别看 evidence 覆盖率，分布均匀 → 不是「某类问题抽不出来」，而是整体抽得少。</div>
+
+<h3>样例：被多道题引用却从未写进记忆的轮</h3>
+<ul>
+<li><code>D8:6</code>（4 道题引用）Melanie：「We love painting together lately, especially nature-inspired ones」——偏好型陈述最容易被当闲聊丢掉。</li>
+<li><code>D1:12</code>（3 道题）图片轮，caption 写了落日画面；<code>D8:6</code>、<code>D5:4</code>、<code>D6:16</code> 同属图片轮。</li>
+<li><code>D9:1</code> / <code>D4:8</code> / <code>D15:28</code>（各 3 道题）都是 Melanie 的轮：露营、烤棉花糖、音乐口味。</li>
+<li>80 道「未覆盖」错题共引用 74 个不同的未覆盖轮，其中 33 道的 evidence 指向图片轮。</li>
+</ul>
+
+<h2>4 · 第二层：检索（覆盖了却没召回，11 道错题）</h2>
+<h3>词面不重叠是主因</h3>
+<svg viewBox="0 0 560 56" width="100%" role="img">
+<text x="0" y="14" class="sl">已召回 52 题</text><rect x="88" y="4" width="300" height="12" rx="6" fill="#222733"></rect><rect x="88" y="4" width="168.0" height="12" rx="6" fill="#22c55e"></rect><text x="264.0" y="14" class="sv">均值 0.56 · 0 题零重叠</text><text x="0" y="42" class="sl">未召回 20 题</text><rect x="88" y="32" width="300" height="12" rx="6" fill="#222733"></rect><rect x="88" y="32" width="57.0" height="12" rx="6" fill="#ef4444"></rect><text x="153.0" y="42" class="sv">均值 0.19 · 9 题零重叠</text>
+</svg>
+<div class="meta">对每题取「覆盖了它的 entry」，算问题实词（去停用词、去 Caroline/Melanie）在 entry 全文里的覆盖率。52 道已召回题均值 0.56（无一题零重叠）；20 道未召回题均值 0.19，其中 9 题完全不重叠。</div>
+<div class="ex">
+<div class="q">What do sunflowers represent according to Caroline?（gold: warmth and happiness）</div>
+<div class="kv"><span>覆盖条目</span><code>pref-caroline-favorite-color-blue.md</code> —— 正文整句：「Caroline's favorite color is blue, which makes her feel relaxed.」</div>
+<div class="kv"><span>为什么会漏</span>question 里的「sunflowers」在任何一条记忆里都不存在（该信息所在的 D8:11 被 curator 归进「喜欢蓝色」这条），BM25 词面检索无从命中。</div>
+<div class="kv"><span>模型</span>「I don't have that information in memory.」 · context 被 D15:19/21/23、D6:11/13 占满</div>
+</div>
+<div class="ex">
+<div class="q">What are Caroline's plans for the summer?（gold: researching adoption agencies）</div>
+<div class="kv"><span>覆盖条目</span><code>fact-caroline-adoption-plans.md</code>（讲收养，正文里没有 summer 这个词）</div>
+<div class="kv"><span>词面冲突</span>唯一含「summer」的条目是 <code>fact-caroline-melanie-friendship-outing-plan.md</code>（"plan a special summer outing"），靠词面把该命中的那条挤掉。</div>
+</div>
+<div class="ex">
+<div class="q">What fields would Caroline be likely to pursue in her education?（gold: Psychology, counseling certification）</div>
+<div class="kv"><span>覆盖条目</span><code>pref-career-counseling-mental-health.md</code>（正文不提 education / field / psychology）</div>
+<div class="kv"><span>context</span>D13:7, D15:19, D15:21, D15:23, D17:1 —— 全是别的 session 的轮</div>
+</div>
+<div class="ex">
+<div class="q">How many children does Melanie have?（gold: 3）</div>
+<div class="kv"><span>覆盖条目</span><code>event-melanie-son-car-accident-roadtrip-2023-10.md</code>（讲车祸，正文只说 "has children"，没写数量）</div>
+</div>
+
+<h3>机制上的原因：按条目打分 + top-3</h3>
+<ul>
+<li>召回走 hybrid BM25 + 向量、RRF(k=60) 融合，两路各取 <code>max(limit*4, 20)</code> 候选。</li>
+<li>QA 回合固定做一次确定性 <code>runtime.recall(question, 3)</code>（<code>RECALL_TOP_K = 3</code>），模型还能自己调 <code>recall</code>（默认 limit 5）。80 道「未覆盖」题平均调 6.2 次仍没命中（已召回题平均 2.1 次），说明是候选池里根本没有那个词，不是调用次数不够。</li>
+<li>条目正文短又泛，一旦某事实被塞进另一主题的条目，检索就无法用原问题的词面找到它：正文里根本没有那个词。</li>
+</ul>
+
+<h2>5 · 第三层：召回后仍答错（12 道）</h2>
+<p>不是瓶颈，只记形状：8 道是图片证据题（caption 信息本就不足），4 道文本题以日期粒度/推断为主（cat4 4 道、cat2 3 道、cat1 3 道、cat3 2 道）。例：「When did Caroline join a mentorship program?」gold 是「the weekend before 17 July 2023」，模型答「Mid-July 2023」——条目正文写的是「周末 2023-07-15/16」，粒度被答丢了一级。</p>
+
+<h2>6 · 修复建议（按预期收益排序）</h2>
+<table>
+<tr><th>优先级</th><th>改什么</th><th>打的是哪一层</th><th>预期</th></tr>
+<tr><td>P0</td><td>curator prompt 改成「宁多勿漏」：把「as few, as precise」换成「凡以后可能被问到的具体事实都要记，一条一事实、正文保留原话关键词」，去掉「if unsure, do not write it」</td><td>覆盖（72 道错题）</td><td>覆盖 25% → 60%+，最大头</td></tr>
+<tr><td>P0</td><td>让 curator 明确记<b>双方</b>说话人的事实（prompt 加「assistant 也是对话的一方，其陈述同样是事实来源」），或渲染 transcript 时用真实人名替代 User/Assistant</td><td>覆盖（Melanie 5.8% 偏向）</td><td>Melanie 相关错题几乎全在未覆盖桶</td></tr>
+<tr><td>P1</td><td>召回放宽：确定性 top-3 提到 8–10；把 entry 的 subject / 别名关键词也编进索引</td><td>检索（11 道错题）</td><td>词面有交集的那部分能救回</td></tr>
+<tr><td>P1</td><td>拼条：一条 entry 只承载一件事；正文保留可被问题词面命中的实体词（专名、颜色、地名、日期）</td><td>检索</td><td>「sunflowers → favorite-color-blue」不再发生</td></tr>
+<tr><td>P2</td><td>图片记忆：33/80 未覆盖题的 evidence 指向图片轮（95 道错题里 43 道含图片证据）；目前只存 caption，sunrise/sunset 这种 caption 没写到的细节必然丢</td><td>覆盖 + 检索</td><td>需你拍板：做，还是记为已知地板</td></tr>
+<tr><td>P2</td><td>相对日期归一化进 entry body（「weekend before 17 Jul」）、保留粒度</td><td>召回后答错（4 道）</td><td>小头，顺手</td></tr>
+</table>
+
+<h2>7 · 口径与可复现</h2>
+<ul>
+<li><b>覆盖</b>：把每条 entry frontmatter 的 <code>source</code> 里的 <code>session_NN.jsonl#turn:K</code> 按 <code>TurnMap</code> 映射成 dia_id（<code>D&lt;day&gt;:&lt;K&gt;</code>）得 covered 集合；某题 evidence 与它有交集即「覆盖」。</li>
+<li><b>召回</b>：<code>set(evidence) ∩ set(context)</code> 非空，<code>context</code> 取自 report.json 的 item 字段。</li>
+<li><b>词面重叠</b>：问题 token（去停用词、去 Caroline/Melanie）在「覆盖该题的 entry 全文」里的覆盖率，多条目取最大值。</li>
+<li><b>图片轮</b>：LoCoMo 里带 <code>img_url</code> 的 turn，conv-26 共 77 轮。</li>
+<li>所有数字来自本地文件（一份 report.json + 一个记忆目录 + 一份 locomo10.json），无外部引用；二手材料未参与本次判定。</li>
+</ul>
+<div class="meta">生成于 2026-12-31 · <code>reports/locomo-conv26-bottleneck/index.html</code> · 同批报告 <code>reports/locomo-full-conv26/index.html</code></div>
+
+</main></body></html>

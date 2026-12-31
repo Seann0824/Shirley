@@ -6,7 +6,9 @@ use reinsman_sdk::{ToolContext, ToolError, tool};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncSeekExt, BufReader};
 
 /// Default line count. Used when the model does not specify, to avoid "reading the whole file by the way".
-const DEFAULT_LINE_COUNT: usize = 200;
+/// 150 covers 77% of the historical `line_count` requests at ~25% fewer tokens than 200
+/// (`reports/read-write-tool-api-design.html` 3.2).
+const DEFAULT_LINE_COUNT: usize = 150;
 
 /// Hard cap on lines per read. Even if the model explicitly asks for more, it will not flood the context in one go.
 const MAX_LINE_COUNT: usize = 2000;
@@ -16,7 +18,14 @@ const MAX_LINE_COUNT: usize = 2000;
 const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 
 /// Binary sniff window: if a NUL appears in this many leading bytes, treat it as a binary file and reject.
-const BINARY_SNIFF_BYTES: usize = 8 * 1024;
+pub(crate) const BINARY_SNIFF_BYTES: usize = 8 * 1024;
+
+/// How far past the excerpt the read keeps scanning, only to count the file's total lines.
+///
+/// The header reports the total so the model never has to ask with a separate `wc -l` (767 of those
+/// in the historical sessions), but a 100-line read of a huge file must not become a full-file scan:
+/// past this budget the total is simply left out.
+const MAX_TOTAL_LINE_SCAN_BYTES: usize = 4 * 1024 * 1024;
 
 /// Workspace root: reads the `REINSMAN_WORKSPACE` env var first, otherwise falls back to the current directory.
 /// Kept consistent with the `bash` tool to avoid drift between the two.
@@ -146,7 +155,7 @@ pub(crate) fn clip_to_budget(text: &str, budget: usize) -> &str {
 /// Returning plain text rather than structured JSON is deliberate -- directly readable by the model, and the line numbers make it easy to
 /// continue reading with `start_line`.
 #[tool(
-    description = "Read a file inside the workspace. Text is returned as line-numbered text; an image or a document (PDF, office, media) is attached to the chat so the human can see it, and you get a short description back instead of bytes. Reads have line and byte caps; when content is truncated, a hint on how to continue is shown at the end. For large files, first locate content with the grep tool, then use this tool to read the relevant range; do not read the whole file with cat."
+    description = "Read a file inside the workspace line by line, returning a line-numbered excerpt. The header states the file's total line count; reaching the end of the excerpt prints how many lines remain and which start_line continues, so a long file is read in a few follow-up calls instead of one big dump. An image or a document (PDF, office, media) is attached to the chat instead, and you only get a short description. For large files, locate the area with the grep tool first, then read the relevant range with this tool; do not cat the whole file."
 )]
 pub async fn read(
     ctx: &ToolContext,
@@ -155,7 +164,7 @@ pub async fn read(
     )]
     path: String,
     #[param(description = "start line, 1-based; defaults to line 1")] start_line: Option<usize>,
-    #[param(description = "maximum number of lines to read, defaults to 200, hard cap 2000")]
+    #[param(description = "maximum number of lines to read, defaults to 150, hard cap 2000")]
     line_count: Option<usize>,
 ) -> Result<serde_json::Value, ToolError> {
     let roots = resolve_workspace_roots(ctx)
@@ -342,32 +351,27 @@ pub(crate) async fn read_text_range(
                 ToolError::ExecutionError(format!("failed to read file {display}: {error}"))
             })?;
         if read == 0 {
+            // The file is shorter than `start_line`: report its real length so the model can aim
+            // at the tail instead of guessing (the old `tail -N` habit).
+            let total = line_no - 1;
             return Ok(format!(
-                "[{display} ended before line {start_line}; nothing to read]"
+                "[{display} has {total} lines; nothing to read at line {start_line}]"
             ));
         }
         line_no += 1;
     }
 
-    // 6. Read line by line, bounded by both the line count and byte caps.
+    // 6. Read line by line, bounded by both the line count and byte caps. Past the excerpt the
+    //    reader keeps going -- up to `MAX_TOTAL_LINE_SCAN_BYTES` -- only to count the file's total
+    //    lines, which the header reports.
     let mut out = String::new();
     let mut emitted = 0usize;
     let mut truncated = false;
-    let mut more_lines = false;
+    // The skip loop above already proved lines `1..start_line` exist.
+    let mut total_lines = start_line - 1;
+    let mut counted_bytes = 0usize;
+    let mut total_complete = true;
     loop {
-        if emitted >= count {
-            // Line count reached; probe whether there is more content to decide whether to hint continuation.
-            buffer.clear();
-            let read = reader
-                .read_until(b'\n', &mut buffer)
-                .await
-                .map_err(|error| {
-                    ToolError::ExecutionError(format!("failed to read file {display}: {error}"))
-                })?;
-            more_lines = read > 0;
-            break;
-        }
-
         buffer.clear();
         let read = reader
             .read_until(b'\n', &mut buffer)
@@ -378,16 +382,29 @@ pub(crate) async fn read_text_range(
         if read == 0 {
             break;
         }
+        total_lines += 1;
+
+        if emitted >= count || truncated {
+            // Past the excerpt: a line still to come means the read stopped early, and the rest is
+            // only counted for the total -- give up on the total when the remainder is huge.
+            truncated = true;
+            counted_bytes += read;
+            if counted_bytes > MAX_TOTAL_LINE_SCAN_BYTES {
+                total_complete = false;
+                break;
+            }
+            continue;
+        }
 
         let text = String::from_utf8_lossy(&buffer);
         let text = text.trim_end_matches(['\n', '\r']);
-        let prefix = format!("{line_no:>6} | ");
+        let prefix = format!("{:>6} | ", start_line + emitted);
 
         let remaining = MAX_OUTPUT_BYTES.saturating_sub(out.len());
         // Leave at least room for the prefix and newline; otherwise this line does not fit, truncate directly.
         if remaining <= prefix.len() + 1 {
             truncated = true;
-            break;
+            continue;
         }
         out.push_str(&prefix);
 
@@ -400,31 +417,65 @@ pub(crate) async fn read_text_range(
         if clipped.len() < text.len() {
             // A single line exceeds the remaining byte budget; this line was truncated.
             truncated = true;
-            break;
         }
-        line_no += 1;
     }
 
-    if more_lines {
-        truncated = true;
-    }
+    let total = total_complete.then_some(total_lines);
 
     if emitted == 0 {
-        return Ok(format!(
-            "[{display} ended before line {start_line}; nothing to read]"
-        ));
+        return Ok(match total {
+            Some(total) => {
+                format!("[{display} has {total} lines; nothing to read at line {start_line}]")
+            }
+            None => format!("[{display} ended before line {start_line}; nothing to read]"),
+        });
     }
 
     let last_line = start_line + emitted - 1;
-    let mut result = format!("# {display} (lines {start_line}-{last_line})\n{out}");
+    let mut result = match total {
+        Some(total) => format!("# {display} (lines {start_line}-{last_line} of {total})\n{out}"),
+        None => format!("# {display} (lines {start_line}-{last_line})\n{out}"),
+    };
     if truncated {
         let next = last_line + 1;
-        let _ = writeln!(
-            result,
-            "[content truncated; to continue, use start_line={next}]"
-        );
+        match total {
+            Some(total) => {
+                let remaining = total.saturating_sub(last_line);
+                let _ = writeln!(
+                    result,
+                    "[content truncated; {remaining} more lines; to continue, use start_line={next}]"
+                );
+            }
+            None => {
+                let _ = writeln!(
+                    result,
+                    "[content truncated; to continue, use start_line={next}]"
+                );
+            }
+        }
     }
     Ok(result)
+}
+
+/// Number of lines in `text`: a trailing newline does not open an extra empty line, and an empty
+/// text has zero lines.
+pub(crate) fn count_lines(text: &str) -> usize {
+    if text.is_empty() {
+        0
+    } else {
+        text.matches('\n').count() + usize::from(!text.ends_with('\n'))
+    }
+}
+
+/// Classify a boundary violation the way `read` does: an out-of-workspace or unusable path is an
+/// argument problem (the model can fix it by writing the path differently), not an execution one.
+pub(crate) fn path_error(error: &WorkspaceError) -> ToolError {
+    match error {
+        WorkspaceError::OutsideRoot(_) | WorkspaceError::InvalidPath(_) => {
+            ToolError::ArgumentsError(error.to_string())
+        }
+        WorkspaceError::Io(_) => ToolError::ExecutionError(error.to_string()),
+    }
 }
 
 #[cfg(test)]
@@ -433,7 +484,7 @@ mod tests {
 
     // Tests mutate the process-level workspace env var; run serially to avoid interference.
     // Use tokio's Mutex: the guard may be held across await, std's would be flagged by clippy.
-    static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    use crate::test_env::ENV_LOCK;
 
     /// Read a path and project it to the text the model sees (`read` now returns a JSON object
     /// when the file is an artifact-backed image, a plain string otherwise).
@@ -777,5 +828,66 @@ mod tests {
             "should hint there is more: {out}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn reports_total_lines_and_remaining_when_truncated() {
+        use std::fmt::Write as _;
+        let _guard = ENV_LOCK.lock().await;
+        let dir = temp_workspace("total");
+        let body: String = (1..=300).fold(String::new(), |mut acc, n| {
+            writeln!(acc, "line{n}").unwrap();
+            acc
+        });
+        std::fs::write(dir.join("big.txt"), body).unwrap();
+        // SAFETY: test-only env mutation; the test holds ENV_LOCK for its whole duration, so no other env-mutating test runs concurrently.
+        unsafe { std::env::set_var("REINSMAN_WORKSPACE", &dir) };
+
+        // The header carries the file's total, so no separate `wc -l` is needed to see where it ends.
+        let out = read_text(&ToolContext::new(), "big.txt", Some(1), Some(10))
+            .await
+            .unwrap();
+        assert!(out.starts_with("# big.txt (lines 1-10 of 300)\n"), "{out}");
+        assert!(out.contains("290 more lines"), "{out}");
+        assert!(out.contains("start_line=11"), "{out}");
+
+        // The default window is 150 lines, not 200.
+        let out = read_text(&ToolContext::new(), "big.txt", None, None)
+            .await
+            .unwrap();
+        assert!(out.contains("(lines 1-150 of 300)"), "{out}");
+        assert_eq!(out.lines().filter(|line| line.contains(" | ")).count(), 150);
+
+        // Reading right up to the end stays silent about continuing.
+        let out = read_text(&ToolContext::new(), "big.txt", Some(295), Some(150))
+            .await
+            .unwrap();
+        assert!(out.contains("(lines 295-300 of 300)"), "{out}");
+        assert!(!out.contains("truncated"), "{out}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn reports_the_real_length_when_start_line_is_past_the_end() {
+        let _guard = ENV_LOCK.lock().await;
+        let dir = temp_workspace("pastend");
+        std::fs::write(dir.join("short.txt"), "a\nb\nc\n").unwrap();
+        // SAFETY: test-only env mutation; the test holds ENV_LOCK for its whole duration, so no other env-mutating test runs concurrently.
+        unsafe { std::env::set_var("REINSMAN_WORKSPACE", &dir) };
+
+        let out = read_text(&ToolContext::new(), "short.txt", Some(500), None)
+            .await
+            .unwrap();
+        assert_eq!(out, "[short.txt has 3 lines; nothing to read at line 500]");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn count_lines_matches_the_line_numbering() {
+        assert_eq!(count_lines(""), 0);
+        assert_eq!(count_lines("a"), 1);
+        assert_eq!(count_lines("a\n"), 1);
+        assert_eq!(count_lines("a\nb"), 2);
+        assert_eq!(count_lines("a\nb\n"), 2);
     }
 }

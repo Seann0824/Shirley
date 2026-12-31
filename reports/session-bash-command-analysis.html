@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>历史会话里 AI 实际执行的 bash 命令分析</title>
+<style>
+  :root {
+    --bg:#fbfaf8; --panel:#ffffff; --ink:#1b1a17; --ink2:#5c584f; --ink3:#8d8a80;
+    --line:#e7e3db; --accent:#3a6ea5; --accent2:#a8642a; --ok:#2f7d5d;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink);
+    font: 15px/1.65 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; }
+  .wrap { max-width: 940px; margin: 0 auto; padding: 56px 28px 96px; }
+  h1 { font-size: 30px; line-height:1.25; margin: 0 0 8px; letter-spacing:-.4px; }
+  .sub { color: var(--ink2); font-size: 15px; margin: 0 0 36px; }
+  h2 { font-size: 20px; margin: 56px 0 6px; letter-spacing:-.2px; }
+  h2 .n { color: var(--ink3); font-weight:400; font-family:var(--mono); font-size:15px; margin-right:10px; }
+  h3 { font-size: 16px; margin: 28px 0 8px; }
+  h4 { font-size: 13px; margin: 18px 0 6px; color: var(--ink2); font-weight:600;
+        text-transform: uppercase; letter-spacing:.06em; }
+  p.lede { color: var(--ink2); margin: 0 0 18px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+           padding: 20px 22px; margin: 14px 0 8px; }
+  .kpis { display:grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 0 0 8px; }
+  .kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .kpi .num { font-size: 24px; font-weight: 650; letter-spacing:-.5px; }
+  .kpi .lab { font-size: 12px; color: var(--ink3); margin-top: 2px; }
+  .row { display:grid; grid-template-columns: 168px 1fr 132px; gap: 12px; align-items:center;
+          padding: 3px 0; font-size: 13px; }
+  .row .k { font-family: var(--mono); font-size: 12.5px; color: var(--ink);
+             overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .row .track { background: #f0ece5; border-radius: 3px; height: 16px; overflow:hidden; }
+  .row .fill { height:100%; background: var(--accent); border-radius: 3px;
+                background-image: linear-gradient(90deg, rgba(255,255,255,.28), rgba(255,255,255,0)); }
+  .row .v { font-family: var(--mono); font-size: 12px; color: var(--ink2); text-align:right; white-space:nowrap; }
+  .row .v .p { color: var(--ink3); }
+  .warm .fill { background-color: var(--accent2); }
+  table { width:100%; border-collapse: collapse; font-size: 13.5px; margin: 6px 0 4px; }
+  th { text-align:left; font-weight:600; color: var(--ink2); font-size:12px;
+        text-transform:uppercase; letter-spacing:.05em; border-bottom:1px solid var(--line); padding: 7px 8px; }
+  td { padding: 7px 8px; border-bottom: 1px solid #f2efe9; font-family: var(--mono); font-size: 12.5px; }
+  td:first-child { font-family: inherit; font-size: 13.5px; }
+  .grid2 { display:grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  pre { background:#1e1c19; color:#eae6de; border-radius: 8px; padding: 12px 14px;
+         overflow-x:auto; font-family: var(--mono); font-size: 12.2px; line-height:1.55; margin: 6px 0 14px; }
+  .exlabel { font-size: 12.5px; color: var(--accent); font-weight:600; margin-top: 14px; }
+  ul { margin: 8px 0 8px 20px; padding:0; }
+  li { margin: 6px 0; }
+  code { font-family: var(--mono); font-size: 12.5px; background:#f1ede6; padding: 1px 5px; border-radius: 4px; }
+  .note { background:#fdf8ee; border:1px solid #efe0c2; border-radius:8px; padding:12px 16px;
+           font-size:13px; color:var(--ink2); }
+  .note b { color: var(--ink); }
+  .src { color: var(--ink3); font-size: 12.5px; }
+  footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line);
+            color: var(--ink3); font-size: 12.5px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>历史会话里 AI 实际执行的 bash 命令分析</h1>
+<p class="sub">样本：Reinsman 本机 294 个会话 JSONL 文件、40,353 条消息 · 时间跨度 2026-10-03 → 2027-01-01（31 个活跃日）</p>
+
+<div class="kpis">
+  <div class="kpi"><div class="num">21,286</div><div class="lab">工具调用总数</div></div>
+  <div class="kpi"><div class="num">13,896</div><div class="lab">bash 调用（65.3%）</div></div>
+  <div class="kpi"><div class="num">234</div><div class="lab">发起过 bash 的会话</div></div>
+  <div class="kpi"><div class="num">59.4</div><div class="lab">每会话均值（中位数 20）</div></div>
+</div>
+
+<h2><span class="n">01</span>口径：这些数字是怎么数出来的</h2>
+<p class="lede">先写清口径，后面每个数都能自己复算。</p>
+<div class="card">
+<ul>
+  <li><b>数据源</b>：<code>~/.reinsman/workspaces/&lt;uuid&gt;/sessions/*.jsonl</code>（289 个）＋ <code>~/.reinsman/bots/*/sessions/*.jsonl</code>，共 <b>294</b> 个文件；逐行 <code>json.loads</code>，<b>0 行解析失败</b>。</li>
+  <li><b>抽取</b>：取 <code>role:"assistant"</code> 消息里 <code>tool_calls[]</code> 中 <code>name == "bash"</code> 的 <code>arguments.command</code>，得 <b>13,896</b> 条原始命令字符串。</li>
+  <li><b>命令词频</b>：先剥掉 heredoc 正文（否则内联 python 代码会污染词频），再按 <code>&amp;&amp;  ||  |  ;  换行</code> 切段，取每段首个 token，并用 <code>PATH</code> 可执行性 + shell 内建名单过滤，剔除 <code>pub / fn / const / print / warning</code> 等约 18,166 个代码噪声行，剩 <b>69,294</b> 个真实命令段。</li>
+  <li><b>形态特征</b>：对原始 13,896 条命令做正则匹配，分母固定为 13,896，所以比例可横向相加比较（同一条命令可能命中多个特征）。</li>
+</ul>
+</div>
+
+<h2><span class="n">02</span>广度：工具调用里，bash 一家占了三分之二</h2>
+<p class="lede">13,896 / 21,286 = 65.3%。也就是说 AI 干活的主要通道不是 read / grep 这类专用工具，而是 shell。</p>
+<div class="card">
+<div class="row"><div class="k">bash</div><div class="track"><div class="fill" style="width:100.0%"></div></div><div class="v">13,896<span class="p"> / 65.3%</span></div></div>
+<div class="row"><div class="k">todo</div><div class="track"><div class="fill" style="width:19.9%"></div></div><div class="v">2,760<span class="p"> / 13.0%</span></div></div>
+<div class="row"><div class="k">read</div><div class="track"><div class="fill" style="width:13.2%"></div></div><div class="v">1,829<span class="p"> / 8.6%</span></div></div>
+<div class="row"><div class="k">read_file</div><div class="track"><div class="fill" style="width:12.8%"></div></div><div class="v">1,779<span class="p"> / 8.4%</span></div></div>
+<div class="row"><div class="k">web_search</div><div class="track"><div class="fill" style="width:2.8%"></div></div><div class="v">384<span class="p"> / 1.8%</span></div></div>
+<div class="row"><div class="k">grep</div><div class="track"><div class="fill" style="width:2.3%"></div></div><div class="v">323<span class="p"> / 1.5%</span></div></div>
+<div class="row"><div class="k">recall</div><div class="track"><div class="fill" style="width:0.9%"></div></div><div class="v">127<span class="p"> / 0.6%</span></div></div>
+<div class="row"><div class="k">media</div><div class="track"><div class="fill" style="width:0.6%"></div></div><div class="v">89<span class="p"> / 0.4%</span></div></div>
+<div class="row"><div class="k">subagent</div><div class="track"><div class="fill" style="width:0.6%"></div></div><div class="v">50<span class="p"> / 0.2%</span></div></div>
+<div class="row"><div class="k">activate_skill</div><div class="track"><div class="fill" style="width:0.6%"></div></div><div class="v">16<span class="p"> / 0.1%</span></div></div>
+<div class="row"><div class="k">computer_snapshot</div><div class="track"><div class="fill" style="width:0.6%"></div></div><div class="v">11<span class="p"> / 0.1%</span></div></div>
+<div class="row"><div class="k">read_skill_file</div><div class="track"><div class="fill" style="width:0.6%"></div></div><div class="v">9<span class="p"> / 0.0%</span></div></div>
+<div class="row"><div class="k">computer_apps</div><div class="track"><div class="fill" style="width:0.6%"></div></div><div class="v">6<span class="p"> / 0.0%</span></div></div>
+<div class="row"><div class="k">dispatch_task</div><div class="track"><div class="fill" style="width:0.6%"></div></div><div class="v">4<span class="p"> / 0.0%</span></div></div>
+<div class="row"><div class="k">create_bot</div><div class="track"><div class="fill" style="width:0.6%"></div></div><div class="v">2<span class="p"> / 0.0%</span></div></div>
+</div>
+<div class="note">
+  <b>值得注意</b>：<code>read</code>（1,829）＋ <code>read_file</code>（1,779）合计 3,608，而 <code>sed -n</code> 一种用法就出现 3,537 次 —— 专用读文件工具和 shell 里的读文件习惯几乎 1:1 并存。<code>grep</code> 工具（323）更少，因为搜索几乎都在 <code>bash</code> 里用 <code>grep/rg</code> 完成（8,263 + 1,094 段）。
+</div>
+
+<h2><span class="n">03</span>常用命令排行：echo / cd / grep / head / sed 五件套</h2>
+<p class="lede">按“命令段”（一次 bash 调用里被 <code>&amp;&amp;</code>、<code>|</code>、<code>;</code> 切开的每段）统计。shell 关键字（for / do / done / if）已排除。分母 69,294 段。</p>
+<div class="card">
+<div class="row"><div class="k">echo</div><div class="track"><div class="fill" style="width:100.0%"></div></div><div class="v">13,760<span class="p"> / 19.9%</span></div></div>
+<div class="row"><div class="k">cd</div><div class="track"><div class="fill" style="width:95.0%"></div></div><div class="v">13,076<span class="p"> / 18.9%</span></div></div>
+<div class="row"><div class="k">grep</div><div class="track"><div class="fill" style="width:60.1%"></div></div><div class="v">8,263<span class="p"> / 11.9%</span></div></div>
+<div class="row"><div class="k">head</div><div class="track"><div class="fill" style="width:52.7%"></div></div><div class="v">7,257<span class="p"> / 10.5%</span></div></div>
+<div class="row"><div class="k">sed</div><div class="track"><div class="fill" style="width:36.8%"></div></div><div class="v">5,060<span class="p"> / 7.3%</span></div></div>
+<div class="row"><div class="k">python3</div><div class="track"><div class="fill" style="width:19.9%"></div></div><div class="v">2,739<span class="p"> / 4.0%</span></div></div>
+<div class="row"><div class="k">ls</div><div class="track"><div class="fill" style="width:14.6%"></div></div><div class="v">2,004<span class="p"> / 2.9%</span></div></div>
+<div class="row"><div class="k">tail</div><div class="track"><div class="fill" style="width:13.2%"></div></div><div class="v">1,814<span class="p"> / 2.6%</span></div></div>
+<div class="row"><div class="k">cargo</div><div class="track"><div class="fill" style="width:12.7%"></div></div><div class="v">1,742<span class="p"> / 2.5%</span></div></div>
+<div class="row"><div class="k">cat</div><div class="track"><div class="fill" style="width:11.8%"></div></div><div class="v">1,618<span class="p"> / 2.3%</span></div></div>
+<div class="row"><div class="k">git</div><div class="track"><div class="fill" style="width:10.5%"></div></div><div class="v">1,443<span class="p"> / 2.1%</span></div></div>
+<div class="row"><div class="k">rg</div><div class="track"><div class="fill" style="width:8.0%"></div></div><div class="v">1,094<span class="p"> / 1.6%</span></div></div>
+<div class="row"><div class="k">wc</div><div class="track"><div class="fill" style="width:6.1%"></div></div><div class="v">834<span class="p"> / 1.2%</span></div></div>
+<div class="row"><div class="k">curl</div><div class="track"><div class="fill" style="width:5.8%"></div></div><div class="v">798<span class="p"> / 1.2%</span></div></div>
+<div class="row"><div class="k">find</div><div class="track"><div class="fill" style="width:4.5%"></div></div><div class="v">615<span class="p"> / 0.9%</span></div></div>
+<div class="row"><div class="k">sort</div><div class="track"><div class="fill" style="width:3.4%"></div></div><div class="v">473<span class="p"> / 0.7%</span></div></div>
+<div class="row"><div class="k">npm</div><div class="track"><div class="fill" style="width:3.3%"></div></div><div class="v">450<span class="p"> / 0.6%</span></div></div>
+<div class="row"><div class="k">awk</div><div class="track"><div class="fill" style="width:2.5%"></div></div><div class="v">342<span class="p"> / 0.5%</span></div></div>
+<div class="row"><div class="k">node</div><div class="track"><div class="fill" style="width:2.0%"></div></div><div class="v">276<span class="p"> / 0.4%</span></div></div>
+<div class="row"><div class="k">npx</div><div class="track"><div class="fill" style="width:2.0%"></div></div><div class="v">271<span class="p"> / 0.4%</span></div></div>
+<div class="row"><div class="k">ssh</div><div class="track"><div class="fill" style="width:1.9%"></div></div><div class="v">265<span class="p"> / 0.4%</span></div></div>
+<div class="row"><div class="k">sleep</div><div class="track"><div class="fill" style="width:1.5%"></div></div><div class="v">210<span class="p"> / 0.3%</span></div></div>
+<div class="row"><div class="k">pgrep</div><div class="track"><div class="fill" style="width:1.2%"></div></div><div class="v">171<span class="p"> / 0.2%</span></div></div>
+<div class="row"><div class="k">cut</div><div class="track"><div class="fill" style="width:1.2%"></div></div><div class="v">170<span class="p"> / 0.2%</span></div></div>
+<div class="row"><div class="k">uniq</div><div class="track"><div class="fill" style="width:1.2%"></div></div><div class="v">159<span class="p"> / 0.2%</span></div></div>
+<div class="row"><div class="k">mkdir</div><div class="track"><div class="fill" style="width:1.0%"></div></div><div class="v">137<span class="p"> / 0.2%</span></div></div>
+<div class="row"><div class="k">du</div><div class="track"><div class="fill" style="width:0.9%"></div></div><div class="v">130<span class="p"> / 0.2%</span></div></div>
+<div class="row"><div class="k">rm</div><div class="track"><div class="fill" style="width:0.9%"></div></div><div class="v">126<span class="p"> / 0.2%</span></div></div>
+<div class="row"><div class="k">cp</div><div class="track"><div class="fill" style="width:0.8%"></div></div><div class="v">115<span class="p"> / 0.2%</span></div></div>
+<div class="row"><div class="k">tr</div><div class="track"><div class="fill" style="width:0.8%"></div></div><div class="v">105<span class="p"> / 0.2%</span></div></div>
+</div>
+
+<h2><span class="n">04</span>形态：93% 的命令是「先 cd，再 && 串几段，最后 head 截断」</h2>
+<p class="lede">这是这批日志里最稳定的一条“肌肉记忆”。分母 13,896 条 bash 调用。</p>
+<div class="card warm">
+<div class="row"><div class="k">命令里带 cd 先切目录</div><div class="track"><div class="fill" style="width:100.0%"></div></div><div class="v">12,975<span class="p"> / 93.4%</span></div></div>
+<div class="row"><div class="k">用 &amp;&amp; 串联多段</div><div class="track"><div class="fill" style="width:98.4%"></div></div><div class="v">12,767<span class="p"> / 91.9%</span></div></div>
+<div class="row"><div class="k">管道接 head 截断</div><div class="track"><div class="fill" style="width:43.7%"></div></div><div class="v">5,670<span class="p"> / 40.8%</span></div></div>
+<div class="row"><div class="k">有 heredoc（写文件/脚本）</div><div class="track"><div class="fill" style="width:20.4%"></div></div><div class="v">2,652<span class="p"> / 19.1%</span></div></div>
+<div class="row"><div class="k">python3 heredoc 内联脚本</div><div class="track"><div class="fill" style="width:17.6%"></div></div><div class="v">2,289<span class="p"> / 16.5%</span></div></div>
+<div class="row"><div class="k">管道接 grep 过滤</div><div class="track"><div class="fill" style="width:13.7%"></div></div><div class="v">1,772<span class="p"> / 12.8%</span></div></div>
+<div class="row"><div class="k">用到 cargo</div><div class="track"><div class="fill" style="width:11.8%"></div></div><div class="v">1,529<span class="p"> / 11.0%</span></div></div>
+<div class="row"><div class="k">用 for 循环批量跑</div><div class="track"><div class="fill" style="width:9.5%"></div></div><div class="v">1,229<span class="p"> / 8.8%</span></div></div>
+<div class="row"><div class="k">用 || 做失败兜底</div><div class="track"><div class="fill" style="width:7.9%"></div></div><div class="v">1,020<span class="p"> / 7.3%</span></div></div>
+<div class="row"><div class="k">用到 git</div><div class="track"><div class="fill" style="width:6.6%"></div></div><div class="v">855<span class="p"> / 6.2%</span></div></div>
+<div class="row"><div class="k">用 curl 发请求</div><div class="track"><div class="fill" style="width:4.4%"></div></div><div class="v">569<span class="p"> / 4.1%</span></div></div>
+<div class="row"><div class="k">用 &gt; 重定向写入</div><div class="track"><div class="fill" style="width:4.1%"></div></div><div class="v">529<span class="p"> / 3.8%</span></div></div>
+<div class="row"><div class="k">用到 npm</div><div class="track"><div class="fill" style="width:3.6%"></div></div><div class="v">465<span class="p"> / 3.3%</span></div></div>
+<div class="row"><div class="k">用到 node -e / npx</div><div class="track"><div class="fill" style="width:2.9%"></div></div><div class="v">377<span class="p"> / 2.7%</span></div></div>
+<div class="row"><div class="k">管道接 sed 改写</div><div class="track"><div class="fill" style="width:2.9%"></div></div><div class="v">375<span class="p"> / 2.7%</span></div></div>
+<div class="row"><div class="k">用 python3 -c</div><div class="track"><div class="fill" style="width:2.9%"></div></div><div class="v">371<span class="p"> / 2.7%</span></div></div>
+<div class="row"><div class="k">用 ssh 远程执行</div><div class="track"><div class="fill" style="width:2.1%"></div></div><div class="v">273<span class="p"> / 2.0%</span></div></div>
+<div class="row"><div class="k">管道接 wc 计数</div><div class="track"><div class="fill" style="width:1.8%"></div></div><div class="v">231<span class="p"> / 1.7%</span></div></div>
+<div class="row"><div class="k">用 open 打开产物</div><div class="track"><div class="fill" style="width:1.2%"></div></div><div class="v">152<span class="p"> / 1.1%</span></div></div>
+<div class="row"><div class="k">用 sed -i 就地改文件</div><div class="track"><div class="fill" style="width:0.6%"></div></div><div class="v">18<span class="p"> / 0.1%</span></div></div>
+</div>
+<div class="note">
+  <b>为什么会这样</b>：<code>cd</code> 出现在 93.4% 的命令里，因为 sandbox 只把 workspace 当 cwd，AI 每次都要显式切到目标项目/子目录；<code>&amp;&amp;</code> 串联 91.9%，因为它更愿意在一个 tool call 里把「cd → 搜 → 看」一次做完，省往返轮次。
+</div>
+
+<h2><span class="n">05</span>具体用法：每个工具都在被当什么用</h2>
+<div class="card">
+<div class="row"><div class="k">grep -n 带行号搜</div><div class="track"><div class="fill" style="width:86.7%"></div></div><div class="v">4,183<span class="p"> / 30.1%</span></div></div>
+<div class="row"><div class="k">head -n N 看前 N 行</div><div class="track"><div class="fill" style="width:100.0%"></div></div><div class="v">4,822<span class="p"> / 34.7%</span></div></div>
+<div class="row"><div class="k">sed -n &#x27;A,Bp&#x27; 看片段</div><div class="track"><div class="fill" style="width:73.4%"></div></div><div class="v">3,537<span class="p"> / 25.5%</span></div></div>
+<div class="row"><div class="k">python3 heredoc 打补丁</div><div class="track"><div class="fill" style="width:47.5%"></div></div><div class="v">2,289<span class="p"> / 16.5%</span></div></div>
+<div class="row"><div class="k">tail -n N 看尾部</div><div class="track"><div class="fill" style="width:33.2%"></div></div><div class="v">1,602<span class="p"> / 11.5%</span></div></div>
+<div class="row"><div class="k">grep -r 递归搜</div><div class="track"><div class="fill" style="width:31.1%"></div></div><div class="v">1,500<span class="p"> / 10.8%</span></div></div>
+<div class="row"><div class="k">for 循环批量处理</div><div class="track"><div class="fill" style="width:25.5%"></div></div><div class="v">1,229<span class="p"> / 8.8%</span></div></div>
+<div class="row"><div class="k">rg 搜索</div><div class="track"><div class="fill" style="width:17.3%"></div></div><div class="v">834<span class="p"> / 6.0%</span></div></div>
+<div class="row"><div class="k">wc -l 数行</div><div class="track"><div class="fill" style="width:15.9%"></div></div><div class="v">767<span class="p"> / 5.5%</span></div></div>
+<div class="row"><div class="k">find 查找文件</div><div class="track"><div class="fill" style="width:12.6%"></div></div><div class="v">608<span class="p"> / 4.4%</span></div></div>
+<div class="row"><div class="k">cargo test</div><div class="track"><div class="fill" style="width:11.7%"></div></div><div class="v">563<span class="p"> / 4.1%</span></div></div>
+<div class="row"><div class="k">curl -s 静默请求</div><div class="track"><div class="fill" style="width:11.5%"></div></div><div class="v">553<span class="p"> / 4.0%</span></div></div>
+<div class="row"><div class="k">cargo clippy</div><div class="track"><div class="fill" style="width:7.3%"></div></div><div class="v">353<span class="p"> / 2.5%</span></div></div>
+<div class="row"><div class="k">cargo build</div><div class="track"><div class="fill" style="width:6.8%"></div></div><div class="v">330<span class="p"> / 2.4%</span></div></div>
+<div class="row"><div class="k">npm run build</div><div class="track"><div class="fill" style="width:6.1%"></div></div><div class="v">292<span class="p"> / 2.1%</span></div></div>
+<div class="row"><div class="k">进程管理 pgrep/pkill/lsof/ps</div><div class="track"><div class="fill" style="width:5.9%"></div></div><div class="v">283<span class="p"> / 2.0%</span></div></div>
+<div class="row"><div class="k">ssh 远程执行</div><div class="track"><div class="fill" style="width:5.7%"></div></div><div class="v">273<span class="p"> / 2.0%</span></div></div>
+<div class="row"><div class="k">sleep 等待</div><div class="track"><div class="fill" style="width:4.6%"></div></div><div class="v">223<span class="p"> / 1.6%</span></div></div>
+<div class="row"><div class="k">open 打开产物</div><div class="track"><div class="fill" style="width:3.2%"></div></div><div class="v">152<span class="p"> / 1.1%</span></div></div>
+<div class="row"><div class="k">curl 打 localhost</div><div class="track"><div class="fill" style="width:2.7%"></div></div><div class="v">132<span class="p"> / 0.9%</span></div></div>
+</div>
+<p class="src">计数口径：命中该正则的 bash 调用条数（同一条命令可命中多项）。</p>
+
+<h2><span class="n">06</span>子命令分布：cargo 是测试/门禁，git 是只读侦察</h2>
+<div class="card">
+<div class="grid2">
+  <div><h4>cargo 子命令分布</h4><table><thead><tr><th>命令</th><th>次数</th><th>占比</th></tr></thead><tbody><tr><td>cargo test</td><td>620</td><td>30.8%</td></tr>
+<tr><td>cargo clippy</td><td>407</td><td>20.2%</td></tr>
+<tr><td>cargo build</td><td>374</td><td>18.6%</td></tr>
+<tr><td>cargo fmt</td><td>271</td><td>13.5%</td></tr>
+<tr><td>cargo check</td><td>233</td><td>11.6%</td></tr>
+<tr><td>cargo run</td><td>43</td><td>2.1%</td></tr>
+<tr><td>cargo desktop</td><td>24</td><td>1.2%</td></tr>
+<tr><td>cargo zigbuild</td><td>19</td><td>0.9%</td></tr>
+<tr><td>cargo publish</td><td>11</td><td>0.5%</td></tr>
+<tr><td>cargo add</td><td>11</td><td>0.5%</td></tr></tbody></table></div>
+  <div><h4>git 子命令分布</h4><table><thead><tr><th>命令</th><th>次数</th><th>占比</th></tr></thead><tbody><tr><td>git status</td><td>390</td><td>27.5%</td></tr>
+<tr><td>git diff</td><td>312</td><td>22.0%</td></tr>
+<tr><td>git log</td><td>307</td><td>21.7%</td></tr>
+<tr><td>git show</td><td>102</td><td>7.2%</td></tr>
+<tr><td>git add</td><td>58</td><td>4.1%</td></tr>
+<tr><td>git stash</td><td>57</td><td>4.0%</td></tr>
+<tr><td>git commit</td><td>44</td><td>3.1%</td></tr>
+<tr><td>git config</td><td>37</td><td>2.6%</td></tr>
+<tr><td>git branch</td><td>32</td><td>2.3%</td></tr>
+<tr><td>git ls-files</td><td>27</td><td>1.9%</td></tr>
+<tr><td>git mv</td><td>27</td><td>1.9%</td></tr>
+<tr><td>git push</td><td>23</td><td>1.6%</td></tr></tbody></table></div>
+</div>
+<div class="grid2">
+  <div><h4>npm 子命令分布</h4><table><thead><tr><th>命令</th><th>次数</th><th>占比</th></tr></thead><tbody><tr><td>npm run &lt;script&gt;</td><td>489</td><td>88.6%</td></tr>
+<tr><td>npm install</td><td>25</td><td>4.5%</td></tr>
+<tr><td>npm test</td><td>17</td><td>3.1%</td></tr>
+<tr><td>npm view</td><td>14</td><td>2.5%</td></tr>
+<tr><td>npm ci</td><td>7</td><td>1.3%</td></tr></tbody></table></div>
+  <div><h4>npm run 的脚本名</h4><table><thead><tr><th>脚本</th><th>次数</th><th></th></tr></thead><tbody><tr><td>npm run build</td><td>311</td><td></td></tr>
+<tr><td>npm run typecheck</td><td>62</td><td></td></tr>
+<tr><td>npm run lint:tokens</td><td>32</td><td></td></tr>
+<tr><td>npm run dev</td><td>25</td><td></td></tr>
+<tr><td>npm run lint:all</td><td>20</td><td></td></tr>
+<tr><td>npm run sync</td><td>19</td><td></td></tr>
+<tr><td>npm run lint</td><td>14</td><td></td></tr></tbody></table></div>
+</div>
+</div>
+<p class="src">cargo 是「验证闭环」：test 620 / clippy 407 / build 374 / fmt 271 / check 233，几乎全是“改完就跑一遍门禁”。<br>
+git 是「只读侦察」：status/diff/log/show 合计 1,111 次，而真正写操作 add 58 / commit 44 / push 23 少得多 —— AI 基本不自己提交，交给用户。</p>
+
+<h2><span class="n">07</span>发出去的请求：本地回环与 GitHub 是两大目的地</h2>
+<div class="card">
+<div class="row"><div class="k">127.0.0.1</div><div class="track"><div class="fill" style="width:100.0%"></div></div><div class="v">292</div></div>
+<div class="row"><div class="k">raw.githubusercontent.com</div><div class="track"><div class="fill" style="width:39.4%"></div></div><div class="v">115</div></div>
+<div class="row"><div class="k">github.com</div><div class="track"><div class="fill" style="width:36.6%"></div></div><div class="v">107</div></div>
+<div class="row"><div class="k">api.github.com</div><div class="track"><div class="fill" style="width:28.1%"></div></div><div class="v">82</div></div>
+<div class="row"><div class="k">sean.englife.space</div><div class="track"><div class="fill" style="width:26.4%"></div></div><div class="v">77</div></div>
+<div class="row"><div class="k">shirley.englife.space</div><div class="track"><div class="fill" style="width:25.7%"></div></div><div class="v">75</div></div>
+<div class="row"><div class="k">api.deepseek.com</div><div class="track"><div class="fill" style="width:19.2%"></div></div><div class="v">56</div></div>
+<div class="row"><div class="k">172.18.0.1</div><div class="track"><div class="fill" style="width:17.1%"></div></div><div class="v">50</div></div>
+<div class="row"><div class="k">localhost</div><div class="track"><div class="fill" style="width:15.1%"></div></div><div class="v">44</div></div>
+<div class="row"><div class="k">arxiv.org</div><div class="track"><div class="fill" style="width:12.0%"></div></div><div class="v">35</div></div>
+<div class="row"><div class="k">webapi.ctfile.com</div><div class="track"><div class="fill" style="width:12.0%"></div></div><div class="v">35</div></div>
+<div class="row"><div class="k">crates.io</div><div class="track"><div class="fill" style="width:5.8%"></div></div><div class="v">17</div></div>
+</div>
+<p class="src">从命令里正则抽取 <code>http(s)://host</code>。127.0.0.1 + localhost + 172.18.0.1 合计 386，说明 curl 主要用来打本地起的服务（自测前端/API）；对外的三个主角是 GitHub（raw/api/页面合计约 304）、Sean 自己的域名（152）和 DeepSeek API（56）。</p>
+
+<h2><span class="n">08</span>分布：一半会话很轻，少数会话把 bash 用到上千次</h2>
+<div class="card">
+<div class="row"><div class="k">&lt;20</div><div class="track"><div class="fill" style="width:100.0%"></div></div><div class="v">113</div></div>
+<div class="row"><div class="k">20-39</div><div class="track"><div class="fill" style="width:29.2%"></div></div><div class="v">33</div></div>
+<div class="row"><div class="k">40-59</div><div class="track"><div class="fill" style="width:19.5%"></div></div><div class="v">22</div></div>
+<div class="row"><div class="k">60-79</div><div class="track"><div class="fill" style="width:13.3%"></div></div><div class="v">15</div></div>
+<div class="row"><div class="k">80-99</div><div class="track"><div class="fill" style="width:8.0%"></div></div><div class="v">9</div></div>
+<div class="row"><div class="k">100-119</div><div class="track"><div class="fill" style="width:5.3%"></div></div><div class="v">6</div></div>
+<div class="row"><div class="k">120-139</div><div class="track"><div class="fill" style="width:5.3%"></div></div><div class="v">6</div></div>
+<div class="row"><div class="k">140-159</div><div class="track"><div class="fill" style="width:3.5%"></div></div><div class="v">4</div></div>
+<div class="row"><div class="k">160-179</div><div class="track"><div class="fill" style="width:0.6%"></div></div><div class="v">0</div></div>
+<div class="row"><div class="k">180-199</div><div class="track"><div class="fill" style="width:6.2%"></div></div><div class="v">7</div></div>
+<div class="row"><div class="k">200+</div><div class="track"><div class="fill" style="width:16.8%"></div></div><div class="v">19</div></div>
+</div>
+<p class="src">234 个会话里 113 个（48%）不到 20 次 bash；但最长的一个会话跑了 648 次，19 个会话超过 200 次 —— 重活集中在少数长任务会话上。</p>
+
+<h2><span class="n">09</span>原样样例：真实命令长什么样</h2>
+<div class="exlabel">读文件片段</div><pre>cd /Users/sean/Desktop/repo/master-web &amp;&amp; sed -n 1,80p apps/web/src/styles/variables/theme.scss</pre><div class="exlabel">带行号搜 + 截断</div><pre>cd /Users/sean/Desktop/repo/Shirley/crates/shirley/src/interface/desktop/web &amp;&amp; grep -rn &quot;SessionEntry&quot; src/types/*.ts | head -20</pre><div class="exlabel">用 python3 heredoc 直接改文件</div><pre>cd .../web &amp;&amp; python3 - &lt;&lt;&#x27;PY&#x27;
+p=&#x27;src/App.tsx&#x27;
+s=open(p).read()
+old=&#x27;...&#x27;
+new=&#x27;...&#x27;
+assert old in s
+open(p,&#x27;w&#x27;).write(s.replace(old,new))
+PY</pre><div class="exlabel">跑测试 + 过滤输出</div><pre>cd /Users/sean/Desktop/repo/Shirley &amp;&amp; cargo test --features server -p Shirley --lib skills 2&gt;&amp;1 | grep -E &quot;stdout ----&quot; -A 12 | head -60</pre><div class="exlabel">fmt 闸门</div><pre>cd /Users/sean/Desktop/repo/Shirley &amp;&amp; cargo fmt --all -- --check 2&gt;&amp;1 | tail -5; echo &quot;fmt exit=$?&quot;</pre><div class="exlabel">看 git 状态</div><pre>cd /Users/sean/Desktop/repo/Shirley &amp;&amp; git status --short | head -20; echo &quot;===&quot;; git stash list | head</pre><div class="exlabel">前端构建</div><pre>cd .../interface/desktop/web &amp;&amp; npm run build 2&gt;&amp;1 | tail -20</pre><div class="exlabel">批量循环</div><pre>cd /tmp &amp;&amp; for f in W_*.md; do echo &quot;##### $f&quot;; grep -m 25 -E &quot;^#{1,3} &quot; &quot;$f&quot; | head -25; echo; done 2&gt;&amp;1 | head -120</pre><div class="exlabel">远程检查</div><pre>timeout 15 ssh -o BatchMode=yes -o ConnectTimeout=8 root@122.51.48.29 &#x27;echo OK; hostname; uname -a&#x27; 2&gt;&amp;1 | head</pre><div class="exlabel">打开产物给用户看</div><pre>open -a &quot;Google Chrome&quot; &quot;http://127.0.0.1:8791/newtab.html&quot; &amp;&amp; sleep 6 &amp;&amp; echo opened</pre>
+
+<h2><span class="n">10</span>结论与可改进点</h2>
+<div class="card">
+<ul>
+  <li><b>bash 是唯一的主角通道</b>（65.3%），专用工具（read/grep/read_file）没有替代掉 shell 习惯 —— 尤其是 <code>sed -n 'A,Bp'</code>（3,537 次）和 <code>head -n</code>（4,822 次）承担了“读文件”这件事。</li>
+  <li><b>没有 apply_patch / edit 工具，AI 只能拿 <code>python3 &lt;&lt;'PY'</code> 打补丁</b>：2,652 条命令含 heredoc，其中 2,289 条是 python3 heredoc（1,930 条里带 <code>replace</code>/<code>write</code>），而 <code>sed -i</code> 只有 18 次。这 16.5% 的命令量是「缺一个结构化改文件工具」的直接代价，也是最值得补的洞。</li>
+  <li><b>每次都在重敲 <code>cd &lt;绝对路径&gt; &amp;&amp;</code></b>（12,880 条命令以 cd 起手，92.7%）。这是 sandbox 只把 workspace 当 cwd 的副作用，等于每条命令白烧十几个 token，且让前缀不可复用。</li>
+  <li><b>输出止血是刚需</b>：40.8% 的命令管道接 <code>head</code>、12.8% 接 <code>grep</code>、7.3% 带 <code>||</code> 兜底。AI 自己已经形成“不截断就爆上下文”的防御姿势。</li>
+  <li><b>验证闭环很克制</b>：cargo test/clippy/build/fmt/check 合计 1,995 次，git 写操作只有 125 次。AI 自己跑门禁、不自己提交 —— 符合预期分工。</li>
+</ul>
+</div>
+
+<footer>
+抽取脚本一次性运行（scan / agg / report），数据源为本机 <code>~/.reinsman</code> 只读扫描，未修改任何会话文件。<br>
+所有表格与条形图的计数均可由上述口径从 294 个 JSONL 复算。
+</footer>
+
+</div>
+</body>
+</html>

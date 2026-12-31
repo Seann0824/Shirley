@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AlertCircle, BookOpen, Globe, ListChecks, LoaderCircle, Terminal, Wrench } from "lucide-react";
+import { AlertCircle, BookOpen, Globe, ListChecks, LoaderCircle, Pencil, Terminal, Wrench } from "lucide-react";
 import type { AiToolExecution } from "@/types/ai";
 import { TextDisclosure } from "./TextDisclosure";
 import { ScrollArea } from "@/ui/scroll-area";
@@ -12,6 +12,8 @@ const TOOL_LABELS: Record<string, string> = {
   // Legacy name remains displayable in persisted session history.
   read_file: "Read file",
   read_skill_file: "Read skill file",
+  edit: "Edit file",
+  write: "Write file",
   web_search: "Search the web",
   todo: "Update tasks",
   activate_skill: "Activate skill",
@@ -63,6 +65,12 @@ export function AiToolActivityDisclosure({
 }
 
 const READ_TOOLS = new Set(["read", "read_file", "read_skill_file"]);
+/** Tools whose subject is a single workspace file, shown as "verb + file name". */
+const FILE_WRITE_VERBS: Record<string, string> = { edit: "Edit", write: "Write" };
+
+function fileBaseName(path: string): string {
+  return path.replaceAll("\\", "/").split("/").findLast((segment) => segment.length > 0) ?? path;
+}
 
 function ToolIcon({ execution }: { execution: AiToolExecution }) {
   const iconClass = `shrink-0${execution.status === "running" ? " animate-spin-soft" : ""}${execution.status === "error" ? " text-danger-ink" : ""}`;
@@ -72,6 +80,7 @@ function ToolIcon({ execution }: { execution: AiToolExecution }) {
   if (execution.tool_name === "web_search") return <Globe size={14} aria-hidden="true" className={iconClass} />;
   if (execution.tool_name === "todo") return <ListChecks size={14} aria-hidden="true" className={iconClass} />;
   if (READ_TOOLS.has(execution.tool_name)) return <BookOpen size={14} aria-hidden="true" className={iconClass} />;
+  if (execution.tool_name in FILE_WRITE_VERBS) return <Pencil size={14} aria-hidden="true" className={iconClass} />;
   return <Wrench size={14} aria-hidden="true" className={iconClass} />;
 }
 
@@ -79,7 +88,10 @@ function activityLabel(execution: AiToolExecution): string {
   const input = execution.input;
   const path = input?.path ?? input?.file_path;
   if (READ_TOOLS.has(execution.tool_name) && typeof path === "string") {
-    return `Read ${path.replaceAll("\\", "/").split("/").findLast((segment) => segment.length > 0) ?? path}`;
+    return `Read ${fileBaseName(path)}`;
+  }
+  if (execution.tool_name in FILE_WRITE_VERBS && typeof path === "string") {
+    return `${FILE_WRITE_VERBS[execution.tool_name]} ${fileBaseName(path)}`;
   }
   let detail: string | undefined;
   if (execution.tool_name === "bash" && typeof input?.command === "string") detail = input.command;

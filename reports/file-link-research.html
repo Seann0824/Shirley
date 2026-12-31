@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>调研：聊天里的文件链接 —— 开源 harness 一手拆解</title>
+<style>
+  :root {
+    --ink: #1c1c1a; --muted: #6b6b66; --line: #e3e2dd; --paper: #ffffff;
+    --canvas: #f7f7f6; --accent: #2f5d50; --warn: #8a5a1f; --code: #f2f1ee;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--canvas); color: var(--ink);
+    font: 15px/1.7 -apple-system, "SF Pro Text", "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased; }
+  main { max-width: 900px; margin: 0 auto; padding: 56px 28px 96px; }
+  h1 { font-size: 27px; line-height: 1.35; margin: 0 0 6px; font-weight: 600; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); font-size: 13px; margin: 0 0 34px; }
+  h2 { font-size: 19px; margin: 52px 0 14px; padding-top: 22px; border-top: 1px solid var(--line); font-weight: 600; }
+  h3 { font-size: 15.5px; margin: 26px 0 8px; font-weight: 600; }
+  h4 { font-size: 14px; margin: 18px 0 6px; font-weight: 600; color: var(--accent); }
+  p { margin: 10px 0; }
+  ul, ol { margin: 10px 0; padding-left: 22px; }
+  li { margin: 5px 0; }
+  code, pre { font-family: "SF Mono", ui-monospace, Menlo, Consolas, monospace; }
+  code { background: var(--code); padding: 1px 5px; border-radius: 4px; font-size: 12.5px; }
+  pre { background: var(--code); padding: 14px 16px; border-radius: 10px; overflow-x: auto; font-size: 12.5px; line-height: 1.65; }
+  pre code { background: none; padding: 0; }
+  table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: 13.5px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+  .card { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; margin: 18px 0; }
+  .tldr { border-left: 3px solid var(--accent); }
+  .flag { border-left: 3px solid var(--warn); background: #fdf9f2; }
+  .tag { display: inline-block; font-size: 11.5px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); background: var(--canvas); white-space: nowrap; }
+  .tag.ok { color: var(--accent); border-color: #c3d6cf; background: #f1f7f4; }
+  .tag.new { color: #7a4a11; border-color: #e6d3b6; background: #fdf6ea; }
+  .tag.p1 { color: #4a4a6b; border-color: #cfcfe0; background: #f4f4fa; }
+  .fig { margin: 20px 0; }
+  .fig figcaption { font-size: 12.5px; color: var(--muted); margin-top: 8px; }
+  .fig svg { display: block; width: 100%; height: auto; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 720px) { .two { grid-template-columns: 1fr; } }
+  svg text { font-family: -apple-system, "PingFang SC", sans-serif; }
+  .src { font-size: 13px; color: var(--muted); }
+  .src li { margin: 3px 0; }
+</style>
+</head>
+<body>
+<main>
+
+  <h1>聊天里的文件链接：开源 harness 是怎么做的</h1>
+  <p class="sub">调研报告 · 证据分两类：<span class="tag ok">一手</span> 指本机源码或 PR diff 实读；<span class="tag new">二手</span> 指检索到的网页/issue。调研对象：Cline、Roo Code、OpenHands、Claude Code</p>
+
+  <div class="card tldr">
+    <p><strong>三句话：</strong></p>
+    <ol>
+      <li><strong>识别</strong>：两条路都有人走过，而且都活着 —— <strong>约定派</strong>（Roo / Cline 把「必须写 <code>[文件名](相对路径)</code>」写进系统提示词，前端只在 <code>&lt;a&gt;</code> 上拦截）和<strong>代码派</strong>（OpenHands 认行内代码与粗体，但要过一次「这个文件真的存在吗」的校验）。<strong>没有一家靠猜</strong>：每一处可点击的路径，背后要么是模型显式写的链接，要么是「文件清单里有它」。</li>
+      <li><strong>路径重复</strong>：三家<strong>都不用文件名当身份</strong>。身份一律是完整相对路径（或绝对路径），文件名只是显示文本；消歧靠 <code>title</code> 悬停出全路径 + 一处统一的归一化函数。</li>
+      <li><strong>流式</strong>：三家<strong>都不在「半截 token」上识别</strong> —— 全部只在已经闭合的 markdown 元素（<code>&lt;a&gt;</code> / 闭合的反引号 / <code>&lt;strong&gt;</code>）上接管点击。所以流式里半截的 <code>[foo](src/ba</code> 天然不可点，不需要特殊处理。真正的流式麻烦是别的事（见 §3.3）。</li>
+    </ol>
+  </div>
+
+  <h2>1. 一张表：四家一览</h2>
+
+  <table>
+    <thead>
+      <tr><th>项目</th><th>识别方式</th><th>身份（带什么）</th><th>显示什么</th><th>消歧</th><th>解析在哪</th><th>点开去哪</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Cline</strong><br><span class="tag ok">merged</span> #5422</td>
+        <td>约定：模型写 markdown 链接</td>
+        <td>相对或绝对路径（可带 <code>:行号</code>）</td>
+        <td>链接的文字（模型写的）</td>
+        <td>未做（无 tooltip、无重名提示）</td>
+        <td><strong>后端</strong>：<code>path.resolve(workspacePath, 相对)</code></td>
+        <td>VS Code 编辑器</td>
+      </tr>
+      <tr>
+        <td><strong>Roo Code</strong><br><span class="tag ok">merged</span> #3087</td>
+        <td>约定：<strong>系统提示词强制</strong></td>
+        <td>相对路径 + 必需的 <code>:行号</code></td>
+        <td><code>`文件名`</code>（模型写多少显示多少）</td>
+        <td><code>title={href}</code> 悬停出完整链接</td>
+        <td>前端拆行号 → 后端开文件</td>
+        <td>VS Code 编辑器并跳到该行</td>
+      </tr>
+      <tr>
+        <td><strong>OpenHands</strong><br><span class="tag ok">merged</span> #16181</td>
+        <td><strong>代码</strong>：行内代码 + 粗体，且要存在</td>
+        <td>归一化后的相对路径</td>
+        <td>代码里写的原文（<strong>不改写</strong>）</td>
+        <td><code>title={path}</code> 悬停出归一化路径</td>
+        <td>前端：归一化 + <code>files.includes</code> 查清单</td>
+        <td>右侧 <strong>Files drawer</strong></td>
+      </tr>
+      <tr>
+        <td><strong>Claude Code</strong><br><span class="tag p1">终端</span></td>
+        <td>不识别正文文本；只在结构化消息里给链接</td>
+        <td>绝对 <code>file://</code> URL（本地渲染）</td>
+        <td>文件名 / 相对路径（资源更新消息注释：只显示文件名）</td>
+        <td>—（终端悬停由 OS 处理）</td>
+        <td>OSC 8 超链接，终端负责打开</td>
+        <td>系统默认编辑器</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <figure class="fig">
+    <svg viewBox="0 0 860 360" role="img" aria-label="三家识别链路对比">
+      <defs>
+        <marker id="ar" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" fill="#9a9993" /></marker>
+        <marker id="ar2" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" fill="#2f5d50" /></marker>
+      </defs>
+
+      <text x="24" y="26" font-size="12" fill="#6b6b66">模型输出 / 事件</text>
+      <text x="316" y="26" font-size="12" fill="#6b6b66">前端判定</text>
+      <text x="566" y="26" font-size="12" fill="#6b6b66">解析（谁算路径）</text>
+      <text x="742" y="26" font-size="12" fill="#6b6b66">落地</text>
+      <line x1="16" y1="36" x2="844" y2="36" stroke="#e3e2dd" />
+
+      <!-- Lane 1: 约定派 -->
+      <text x="24" y="66" font-size="12.5" font-weight="600" fill="#1c1c1a">约定派 · Roo #3087 / Cline #5422</text>
+      <rect x="24" y="80" width="230" height="52" rx="8" fill="#fff" stroke="#c9c8c3" />
+      <text x="38" y="102" font-size="12" fill="#1c1c1a">[`index.ts`](src/index.ts:12)</text>
+      <text x="38" y="120" font-size="11" fill="#6b6b66">模型必须按提示词写这种链接</text>
+      <line x1="256" y1="106" x2="306" y2="106" stroke="#9a9993" stroke-width="1.4" marker-end="url(#ar)" />
+
+      <rect x="310" y="80" width="230" height="52" rx="8" fill="#fff" stroke="#c9c8c3" />
+      <text x="324" y="102" font-size="12" fill="#1c1c1a">拦截 &lt;a&gt; 的点击</text>
+      <text x="324" y="120" font-size="11" fill="#6b6b66">剥 file:// · 拆 :行号 · 判本地</text>
+      <line x1="542" y1="106" x2="592" y2="106" stroke="#9a9993" stroke-width="1.4" marker-end="url(#ar)" />
+
+      <rect x="596" y="80" width="140" height="52" rx="8" fill="#fff" stroke="#c9c8c3" />
+      <text x="610" y="100" font-size="12" fill="#1c1c1a">后端 resolve</text>
+      <text x="610" y="118" font-size="11" fill="#6b6b66">workspace + 相对</text>
+      <line x1="738" y1="106" x2="764" y2="106" stroke="#9a9993" stroke-width="1.4" marker-end="url(#ar)" />
+      <rect x="768" y="80" width="76" height="52" rx="8" fill="#f1f7f4" stroke="#c3d6cf" />
+      <text x="780" y="106" font-size="12" fill="#2f5d50">编辑器</text>
+
+      <!-- Lane 2: 代码派 -->
+      <text x="24" y="172" font-size="12.5" font-weight="600" fill="#1c1c1a">代码派 · OpenHands #16181</text>
+      <rect x="24" y="186" width="230" height="56" rx="8" fill="#fff" stroke="#c9c8c3" />
+      <text x="38" y="206" font-size="12" fill="#1c1c1a">正文里的 `src/index.ts`</text>
+      <text x="38" y="222" font-size="11" fill="#6b6b66">或 **src/index.ts** 粗体</text>
+      <text x="38" y="236" font-size="11" fill="#6b6b66">模型不用被要求怎么写</text>
+      <line x1="256" y1="214" x2="306" y2="214" stroke="#9a9993" stroke-width="1.4" marker-end="url(#ar)" />
+
+      <rect x="310" y="186" width="230" height="56" rx="8" fill="#fff" stroke="#c9c8c3" />
+      <text x="324" y="206" font-size="12" fill="#1c1c1a">像路径？ → 归一化</text>
+      <text x="324" y="222" font-size="11" fill="#6b6b66">toFilesTabPath(路径, workingDir)</text>
+      <text x="324" y="236" font-size="11" fill="#6b6b66">再查 files.includes(归一化)</text>
+      <line x1="542" y1="214" x2="592" y2="214" stroke="#9a9993" stroke-width="1.4" marker-end="url(#ar)" />
+
+      <rect x="596" y="186" width="140" height="56" rx="8" fill="#fff" stroke="#c9c8c3" />
+      <text x="610" y="208" font-size="12" fill="#1c1c1a">不在清单？</text>
+      <text x="610" y="226" font-size="11" fill="#6b6b66">就当普通 code</text>
+      <line x1="738" y1="214" x2="764" y2="214" stroke="#9a9993" stroke-width="1.4" marker-end="url(#ar)" />
+      <rect x="768" y="186" width="76" height="56" rx="8" fill="#f1f7f4" stroke="#c3d6cf" />
+      <text x="776" y="206" font-size="12" fill="#2f5d50">右侧</text>
+      <text x="776" y="224" font-size="12" fill="#2f5d50">抽屉</text>
+
+      <!-- Lane 3: 我们 -->
+      <text x="24" y="284" font-size="12.5" font-weight="600" fill="#2f5d50">我们（Reinsman）· D 通道 = 工具回执</text>
+      <rect x="24" y="298" width="230" height="46" rx="8" fill="#fff" stroke="#c9c8c3" />
+      <text x="38" y="318" font-size="12" fill="#1c1c1a">tool_finished{ parts.file }</text>
+      <text x="38" y="334" font-size="11" fill="#6b6b66">write/edit 已经算好相对路径</text>
+      <line x1="256" y1="321" x2="306" y2="321" stroke="#2f5d50" stroke-width="1.4" marker-end="url(#ar2)" />
+
+      <rect x="310" y="298" width="230" height="46" rx="8" fill="#f1f7f4" stroke="#c3d6cf" />
+      <text x="324" y="318" font-size="12" fill="#1c1c1a">不需要「识别」</text>
+      <text x="324" y="334" font-size="11" fill="#6b6b66">路径来自被信任的工具，不是猜的</text>
+      <line x1="542" y1="321" x2="592" y2="321" stroke="#2f5d50" stroke-width="1.4" marker-end="url(#ar2)" />
+
+      <rect x="596" y="298" width="140" height="46" rx="8" fill="#fff" stroke="#c9c8c3" />
+      <text x="610" y="318" font-size="12" fill="#1c1c1a">读文件 / 铸 URL</text>
+      <text x="610" y="334" font-size="11" fill="#6b6b66">复用 read 内核</text>
+      <line x1="738" y1="321" x2="764" y2="321" stroke="#2f5d50" stroke-width="1.4" marker-end="url(#ar2)" />
+      <rect x="768" y="298" width="76" height="46" rx="8" fill="#f1f7f4" stroke="#c3d6cf" />
+      <text x="780" y="326" font-size="12" fill="#2f5d50">侧边栏</text>
+    </svg>
+    <figcaption>图 1：三家怎么把「一段文字」变成「一个能点开的文件」，以及我们 D 通道在其中的位置。</figcaption>
+  </figure>
+
+  <h2>2. 逐家拆解（一手）</h2>
+
+  <h3>2.1 Cline #5422 <span class="tag ok">merged 2025-08-09</span></h3>
+  <p>标题就是需求原文：<em>Click from a file name in chat to editor</em>。做法是「前端拦链接 + 后端算路径」：</p>
+  <ul>
+    <li>新增两个 RPC：<code>openFileRelativePath(StringRequest) → Empty</code> 和 <code>ifFileExistsRelativePath(StringRequest) → BooleanResponse</code>。</li>
+    <li>webview 里覆盖 markdown 的 <code>a</code> 组件：<code>isLocalPath = href.startsWith("file://") || href.startsWith("/") || !href.includes("://")</code>，是本地路径就 <code>preventDefault()</code>。</li>
+    <li>拆行号：<code>filePath.match(/(.*):(\d+)(-\d+)?$/)</code>。</li>
+    <li>后端解析：<code>const absolutePath = path.resolve(workspacePath, request.value); openFileIntegration(absolutePath)</code>。</li>
+  </ul>
+  <pre><code>// src/core/controller/file/openFileRelativePath.ts
+if (request.value) {
+  const absolutePath = path.resolve(workspacePath, request.value)
+  openFileIntegration(absolutePath)
+}</code></pre>
+  <p>值得抄的一点：<strong>解析放在后端</strong>，前端只传相对路径 —— 和我们「前端不许猜路径、必须过 <code>WorkSpace::resolve</code>」是同一个判断。</p>
+
+  <h3>2.2 Roo Code #3087 <span class="tag ok">merged 2025-05-05</span></h3>
+  <p>把「必须可点击」写进系统提示词，这是最硬的一条约定：</p>
+  <pre><code>ALL responses MUST show ANY `language construct` OR filename reference as clickable,
+exactly as [`filename OR language.declaration()`](relative/file/path.ext:line);
+line is required for `syntax` and optional for filename links.
+This applies to ALL markdown responses and ALSO those in &lt;attempt_completion&gt;</code></pre>
+  <p>前端和 Cline 几乎一样：<code>a</code> 组件拦点击、正则拆 <code>:行号</code>、<code>!filePath.startsWith("/") &amp;&amp; !filePath.startsWith("./")</code> 时补 <code>./</code>，然后 <code>postMessage({type:"openFile", text, values:{line}})</code>。</p>
+  <div class="card flag">
+    <p><strong>这就是「只显示文件名」的原始解法</strong>：链接的<strong>显示文本</strong>是 <code>`文件名`</code>，<strong>路径在 href 里</strong>。重名的两个 <code>index.ts</code> 显示上是一样的，但 href 分别是 <code>src/index.ts</code> 与 <code>test/index.ts</code> —— <strong>显示可以重，身份不能重</strong>。它没解决的是：「用户看到的两个同名链接长得一样」这件事，只能靠 <code>title</code> 悬停。</p>
+  </div>
+
+  <h3>2.3 OpenHands #16181 <span class="tag ok">merged 2026-08-24</span></h3>
+  <p>唯一一家把识别做在<strong>代码</strong>里，而且做得最完整：</p>
+  <ul>
+    <li><code>ChatCode</code>（markdown 行内代码组件）：要求不是围栏代码（无 <code>language-*</code> class）、不是多行、不在链接内部，才把 <code>codeString</code> 拿去问。</li>
+    <li><code>ChatStrong</code>（<code>&lt;strong&gt;</code>）：注释写得很实在 —— <em>Agents often emphasize paths with <code>**file.md**</code> instead of backticks</em>。</li>
+    <li><code>ChatAnchor</code>：用一个 context 标记「已经在链接里」，避免产出链接里套链接。</li>
+    <li>命中后渲染成 <code>&lt;button title={path}&gt;</code>，点击 <code>openWorkspaceFile(path, conversationId)</code> → 右侧 Files drawer。</li>
+  </ul>
+  <pre><code>function useExistingWorkspacePath(candidate: string): string | null {
+  const files = useContext(WorkspaceFilesForChatContext);
+  if (!files?.length || !looksLikeWorkspaceFilePath(candidate)) return null;
+  const workingDir = ConversationService.getCurrentConversation()?.workspace?.working_dir;
+  const normalized = toFilesTabPath(candidate, workingDir);
+  if (!normalized) return null;
+  return files.includes(normalized) ? normalized : null;
+}</code></pre>
+  <p>三个细节都是我们该照抄的：</p>
+  <ol>
+    <li><strong>存在性校验靠「把 workspace 文件清单下发到前端」</strong>（<code>WorkspaceFilesForChatContext</code>），<em>不是</em>给每段行内代码发一次 IPC —— 那是 O(n) 次往返，流式下每来一个 delta 还要重跑。</li>
+    <li><strong>不改写显示文本</strong>：<code>&lt;button&gt;{children}&lt;/button&gt;</code>，模型写的什么就显示什么；完整路径放在 <code>title</code> 里当 tooltip。同名文件也不会被它「改成显示父目录」。</li>
+    <li>归一化只有一个函数（<code>toFilesTabPath</code>），原来的 <code>workspace-relative-path.ts</code> 退化成别名 —— 多根 fallback 在旧版里写着 <code>[workingDir, DEFAULT_WORKING_DIR]</code>，和我们 <code>WorkspaceRoots</code>（primary + sources）几乎同构。</li>
+  </ol>
+
+  <h3>2.4 Claude Code <span class="tag p1">本机解包源码</span></h3>
+  <ul>
+    <li>终端里点击靠 <strong>OSC 8 超链接</strong>：<code>ink/components/Link.tsx</code> 在 <code>supportsHyperlinks()</code> 为真时输出 <code>&lt;ink-link href={url}&gt;</code>，否则退回纯文本；<code>supports-hyperlinks.ts</code> 在通用库之上补了 ghostty / Hyper / kitty / alacritty / iTerm 白名单（同时看 <code>TERM_PROGRAM</code> 与 <code>LC_TERMINAL</code>）。</li>
+    <li><code>UserImageMessage.tsx</code>：<code>&lt;Link url={pathToFileURL(imagePath).href}&gt;{label}&lt;/Link&gt;</code> —— 用真正的 <code>file://</code> 绝对 URL，<strong>只在本地终端渲染</strong>，不出网。</li>
+    <li><code>DiagnosticsDisplay.tsx</code>：<code>relative(getCwd(), uri.replace("file://","").replace("_claude_fs_right:",""))</code> —— <strong>显示相对、链接绝对</strong>。</li>
+    <li>有意思的一条：Claude Code 自己就有一套内部 scheme —— <code>_claude_fs_right:</code> / <code>_claude_fs_left:</code>（见 <code>services/diagnosticTracking.ts</code>），用来指代 IDE 右侧/左侧面板里的那份文件。也就是说<strong>「用一个虚拟 scheme 指代某个面板里的文件」不是我们发明的</strong>，Claude Code 已经在用。</li>
+    <li>但正文里的普通路径它并不都给链接：feature request #13008「OSC 8 Hyperlinks for Clickable File Paths」就是在要求补这个，目前 state = closed。</li>
+  </ul>
+  <p>对我们的意义：OSC 8 那条「点击由终端处理」的出口 <strong>桌面端 webview 里没有</strong> —— 终端能把链接交给 OS，webview 不行。所以这一层必须我们自己实现（也就是我们方案里的 <code>FileRef</code> + 侧边栏）。</p>
+
+  <h2>3. 回到你点的三个环节</h2>
+
+  <h3>3.1 识别文件：证据说明「纯约定」和「纯扫描」都不用单独上</h3>
+
+  <figure class="fig">
+    <svg viewBox="0 0 860 300" role="img" aria-label="三条识别路径与各自的校验">
+      <defs>
+        <marker id="b1" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" fill="#9a9993" /></marker>
+      </defs>
+      <rect x="24" y="40" width="150" height="60" rx="8" fill="#fff" stroke="#c9c8c3" />
+      <text x="40" y="66" font-size="12.5" fill="#1c1c1a">模型的一轮回复</text>
+      <text x="40" y="84" font-size="11" fill="#6b6b66">文字 + 工具调用</text>
+
+      <line x1="24" y1="118" x2="840" y2="118" stroke="#e3e2dd" stroke-dasharray="4 4" />
+      <text x="24" y="140" font-size="12" fill="#6b6b66">三条能拿到「路径」的路</text>
+
+      <!-- path 1 -->
+      <rect x="24" y="156" width="236" height="52" rx="8" fill="#fff" stroke="#c9c8c3" />
+      <text x="38" y="176" font-size="12" fill="#1c1c1a">① 工具回执（我们 D）</text>
+      <text x="38" y="194" font-size="11" fill="#6b6b66">write/edit 已经算好了路径</text>
+      <line x1="262" y1="182" x2="316" y2="182" stroke="#9a9993" marker-end="url(#b1)" />
+      <rect x="320" y="156" width="180" height="52" rx="8" fill="#f1f7f4" stroke="#c3d6cf" />
+      <text x="334" y="176" font-size="12" fill="#2f5d50">不需要校验</text>
+      <text x="334" y="194" font-size="11" fill="#6b6b66">文件此刻已落盘</text>
+
+      <!-- path 2 -->
+      <rect x="24" y="220" width="236" height="52" rx="8" fill="#fff" stroke="#c9c8c3" />
+      <text x="38" y="240" font-size="12" fill="#1c1c1a">② 约定链接（Roo / Cline）</text>
+      <text x="38" y="258" font-size="11" fill="#6b6b66">[文件名](relative/path:line)</text>
+      <line x1="262" y1="246" x2="316" y2="246" stroke="#9a9993" marker-end="url(#b1)" />
+      <rect x="320" y="220" width="180" height="52" rx="8" fill="#fff" stroke="#c9c8c3" />
+      <text x="334" y="240" font-size="12" fill="#1c1c1a">要过一次 resolve</text>
+      <text x="334" y="258" font-size="11" fill="#6b6b66">Cline：ifFileExists 先问</text>
+
+      <!-- path 3 -->
+      <rect x="24" y="284" width="236" height="0" height="52" rx="8" fill="none" stroke="none" />
+      <line x1="524" y1="222" x2="524" y2="222" stroke="none" />
+      <rect x="528" y="156" width="312" height="116" rx="10" fill="#fdf9f2" stroke="#e6d3b6" />
+      <text x="546" y="182" font-size="12.5" font-weight="600" fill="#8a5a1f">③ 代码扫描（OpenHands）</text>
+      <text x="546" y="204" font-size="11.5" fill="#1c1c1a">行内代码 / 粗体 → 看起来像路径？</text>
+      <text x="546" y="224" font-size="11.5" fill="#1c1c1a">→ 归一化 → 在 workspace 文件清单里？</text>
+      <text x="546" y="246" font-size="11.5" fill="#8a5a1f">必须同时满足两条，否则就是普通 code</text>
+      <text x="546" y="264" font-size="11" fill="#6b6b66">这条路的成本 = 把文件清单下发到前端</text>
+    </svg>
+    <figcaption>图 2：三条路，两种校验。<strong>没有校验的扫描</strong>会把正文里的 <code>read.rs</code>、<code>src/main.rs</code> 全渲染成死链 —— 三家都避开了这个坑。</figcaption>
+  </figure>
+
+  <p>落到我们的方案上（对应 <code>docs/file-preview-sidebar.html</code> §2.1）：</p>
+  <ul>
+    <li><strong>D 通道（工具回执）</strong>是主通道，因为它同时解决了识别和校验两件事 —— 路径由 <code>resolve_target</code> 算出、文件由工具写完，前端一个字都不用猜。</li>
+    <li><strong>B 通道（正文约定链接）</strong>照 Roo：把约定写进 <code>prompts/system.md</code> 一句，成本很低，模型大多数时候会听话。</li>
+    <li><strong>C 通道（行内代码扫描）</strong>我之前写的是「暂不做」；看完 OpenHands，我建议把它改成「P1 与 B 并列，但**必须**走文件清单校验」：
+      <ul>
+        <li>新增一条命令 <code>agent_workspace_files</code>，返回当前项目归一化后的相对路径清单（可直接复用 <code>resolve_workspace_roots</code> 的遍历结果 / <code>search_files</code> 已有的遍历）。</li>
+        <li>清单在前端缓存，<code>files.includes(normalized)</code> 是纯内存操作，流式下不产生 IPC。</li>
+        <li>归一化必须调后端同款逻辑（<code>toFilesTabPath</code> ↔ 我们的 <code>relative_to_root</code>），否则「模型写了绝对路径」就查不到。</li>
+      </ul>
+    </li>
+    <li>OpenHands 的三个「不做」也抄：不认多行、不认围栏代码、不认已在链接里的内容。</li>
+  </ul>
+
+  <h3>3.2 路径重复：三层分工，三家都不拿文件名当身份</h3>
+
+  <table>
+    <thead><tr><th>层</th><th>用什么</th><th>证据</th><th>我们的做法</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><strong>身份</strong>（点开哪个文件、tab 是哪个）</td>
+        <td>完整相对路径（+ 根）</td>
+        <td>Cline 传相对路径给 <code>path.resolve</code>；Roo href 是 <code>relative/file/path.ext</code>；OpenHands 用 <code>files.includes(normalized)</code></td>
+        <td><code>path:&lt;根&gt;/&lt;相对路径&gt;</code>（已有），多根下不撞 key</td>
+      </tr>
+      <tr>
+        <td><strong>显示</strong></td>
+        <td>模型写的原文 / 文件名</td>
+        <td>Roo 让模型写 <code>`文件名`</code>；OpenHands <strong>不改写</strong> children</td>
+        <td>D 通道 chip 我们渲染成 basename；B/C 通道保留原文</td>
+      </tr>
+      <tr>
+        <td><strong>消歧</strong>（两个同名）</td>
+        <td>悬停显示完整路径</td>
+        <td>OpenHands <code>title={path}</code>（两处）；Roo <code>title={href}</code>；Cline 没有 → 是它的短板</td>
+        <td>chip <code>title</code> = 相对路径；<strong>同一回合里出现同名不同路径时，chip 直接显示 <code>父目录/文件名</code></strong>（比悬停更主动，是最小增量的改进）</td>
+      </tr>
+      <tr>
+        <td><strong>去重</strong>（同一个文件被引用多次）</td>
+        <td>OpenHands 只有一个 <code>selectedPath</code> → 天然只开一个</td>
+        <td>PR 里是单一 Files drawer 深链</td>
+        <td>tab 按 <code>viewKey + refKey</code> 复用，再点就切到已有 tab，不新开</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="card flag">
+    <p><strong>一个具体的坑（别照抄）：</strong>Roo / Cline 的行号解析是 <code>/(.*):(\d+)(-\d+)?$/</code>，而且相对路径要补 <code>./</code> 前缀（<code>!startsWith("/") &amp;&amp; !startsWith("./")</code>）。这套写法：
+      <br>① Windows 盘符 <code>C:/a/b.ts</code> 不匹配 <code>startsWith("/")</code>，会被补成 <code>./C:/a/b.ts</code>；
+      <br>② 路径本身带冒号（极少数文件名）会误拆。
+      <br>我们有自己的 roots 解析，<strong>不要</strong>那条 <code>./</code> hack；行号拆之前先看冒号后面确实是数字且整串不在文件清单里（先查清单再拆行号，顺序反了就会把带冒号的文件名拆坏）。</p>
+  </div>
+
+  <h3>3.3 流式输出：三家都不在「半截 token」上做识别</h3>
+
+  <figure class="fig">
+    <svg viewBox="0 0 860 260" role="img" aria-label="流式时间轴">
+      <defs>
+        <marker id="c1" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" fill="#6b6b66" /></marker>
+      </defs>
+      <line x1="40" y1="120" x2="820" y2="120" stroke="#c9c8c3" stroke-width="2" marker-end="url(#c1)" />
+
+      <g font-size="11.5">
+        <circle cx="90" cy="120" r="5" fill="#fff" stroke="#9a9993" />
+        <text x="60" y="98" fill="#6b6b66">delta 1</text>
+        <text x="42" y="146" fill="#1c1c1a">在 `report</text>
+
+        <circle cx="250" cy="120" r="5" fill="#fff" stroke="#9a9993" />
+        <text x="212" y="98" fill="#6b6b66">delta 2</text>
+        <text x="212" y="146" fill="#1c1c1a">s/report.md` 闭合</text>
+
+        <circle cx="430" cy="120" r="5" fill="#fff" stroke="#9a9993" />
+        <text x="392" y="98" fill="#6b6b66">delta 3</text>
+        <text x="382" y="146" fill="#1c1c1a">[report.md](reports/…)</text>
+
+        <circle cx="600" cy="120" r="6" fill="#2f5d50" />
+        <text x="556" y="98" fill="#6b6b66">tool_finished</text>
+        <text x="546" y="146" fill="#1c1c1a">write 回执带 path</text>
+
+        <circle cx="760" cy="120" r="5" fill="#8a5a1f" />
+        <text x="712" y="98" fill="#6b6b66">再被 edit</text>
+        <text x="706" y="146" fill="#8a5a1f">侧栏要重读</text>
+      </g>
+
+      <g font-size="11.5" fill="#6b6b66">
+        <rect x="60" y="26" width="240" height="46" rx="8" fill="#fff" stroke="#e3e2dd" />
+        <text x="74" y="46" fill="#6b6b66">这一段之前的「半截路径」</text>
+        <text x="74" y="62" fill="#6b6b66">不是 markdown 链接 / 不是 code → 纯文本</text>
+
+        <rect x="330" y="26" width="250" height="46" rx="8" fill="#f1f7f4" stroke="#c3d6cf" />
+        <text x="344" y="46" fill="#2f5d50">闭合的瞬间才成为可点元素</text>
+        <text x="344" y="62" fill="#6b6b66">走 checklist / 走 resolve</text>
+      </g>
+    </svg>
+    <figcaption>图 3：流式时间轴。半截路径在闭合前不会变成任何可点元素，这是「用已闭合语法做识别」免费得到的保护。</figcaption>
+  </figure>
+
+  <p>流式下真正要处理的是这四件事（前三件是三家共同的，第四件是我们特有的）：</p>
+  <ol>
+    <li><strong>只认闭合单元</strong>：三家都是在 markdown 渲染出来的组件上接管（<code>a</code> / <code>code</code> / <code>strong</code>），流式 markdown 在语法没闭合前产出的就是纯文本。所以「<code>[report.md](reports/re</code> 还差一个括号」这种中间态天然不可点。<strong>规则：不要在纯文本上跑正则，只挂在组件上。</strong></li>
+    <li><strong>重排 / FOUC</strong>：闭合的一瞬间，原本是文本的一段会变成链接元素，可能造成跳动（对标 Streak 那篇「Preventing Flash of Incomplete Markdown when streaming AI responses」和 Mozilla 的「忽略空目标链接」D317160）。我们的规避办法是保持 <code>key</code> 稳定、不重写显示文本。</li>
+    <li><strong>「点了但文件还不存在」</strong>：OpenHands 靠 <code>files.includes</code>，清单还没刷新时新文件会「先不可点、下一帧才可点」。我们的 D 通道在这个问题上<strong>免疫</strong> —— 回执到达（<code>tool_finished</code>）时文件已经落盘。</li>
+    <li><strong>同一个文件在正文和回执各出现一次</strong>（我们特有的交集）：模型常常先在正文里说「我已经写了 <code>docs/x.md</code>」，<code>tool_finished</code> 的 <code>parts.file</code> 随后才到。如果两边都渲染成 chip，用户会看到两个入口，还可能开两个 tab。<strong>所以必须按 <code>refKey</code> 合并</strong>：同一回合里，正文先出现的那一处等回执到了再「点亮」（或直接以回执为准、正文那处不重复渲染）。</li>
+  </ol>
+
+  <div class="card tldr">
+    <p><strong>对「流式」的一句话结论：</strong>识别不要跑在 token 上，要跑在<strong>组件</strong>上；路径身份不要用<strong>位置</strong>（第几条消息）而要用 <code>refKey</code>；侧边栏的缓存要在文件被再次写后<strong>失效重读</strong>（图 3 最右边那个点，三家都没显式处理，我们要做）。</p>
+  </div>
+
+  <h2>4. 看完之后：对我们方案的三条修订</h2>
+  <dl>
+    <dt>修订 1（<code>docs/file-preview-sidebar.html</code> §2.1）</dt>
+    <dd>C 通道（行内代码扫描）从「暂不做」改成「P1 与 B 并列」，但硬性要求走 <strong>workspace 文件清单</strong>校验（照 OpenHands），不接受「看起来像路径就变可点」。</dd>
+
+    <dt>修订 2（新增命令）</dt>
+    <dd>新增 <code>agent_workspace_files { project }</code>，返回当前项目归一化后的相对路径清单；前端缓存，流式下纯内存查表。这条命令同时也能给「@ 引用」和「/ 命令」复用（<code>search_files</code> 已有遍历逻辑，可复用）。</dd>
+
+    <dt>修订 3（显示与消歧）</dt>
+    <dd>· B/C 通道<strong>不改写</strong>模型写的显示文本（OpenHands 的做法）；<br>· D 通道的 chip 用 basename；<br>· 同一回合出现同名不同路径时，chip 升级显示 <code>父目录/文件名</code>，其余场景靠 <code>title</code> 悬停；<br>· 行号统一成 <code>path:line</code> 的「收」形态（P2 再做定位），拆行号<strong>先查文件清单再拆</strong>。</dd>
+  </dl>
+
+  <h2>5. 证据清单</h2>
+  <p class="src"><strong>一手（本机源码 / PR diff 实读，可复现）</strong></p>
+  <ul class="src">
+    <li>cline/cline PR #5422，merged 2025-08-09 —— 新增 <code>openFileRelativePath</code> / <code>ifFileExistsRelativePath</code>，webview 覆盖 markdown <code>a</code> 组件。</li>
+    <li>RooCodeInc/Roo-Code PR #3087，merged 2025-05-05 —— <code>src/core/prompts/sections/markdown-formatting.ts</code> 的 MUST 约定；<code>MarkdownBlock.tsx</code> 的 <code>a</code> 拦截与 <code>:line</code> 解析。</li>
+    <li>OpenHands/OpenHands PR #16181，merged 2026-08-24 —— <code>chat-markdown-path-code.tsx</code>（<code>ChatCode</code> / <code>ChatStrong</code> / <code>ChatAnchor</code> / <code>useExistingWorkspacePath</code>）、<code>path-utils</code> 的 <code>toFilesTabPath</code>、<code>WorkspaceFilesForChatContext</code>。</li>
+    <li>Claude Code 解包源码（<code>ink/components/Link.tsx</code>、<code>ink/supports-hyperlinks.ts</code>、<code>components/messages/UserImageMessage.tsx</code>、<code>components/DiagnosticsDisplay.tsx</code>、<code>services/diagnosticTracking.ts</code>）。</li>
+    <li>PR 状态用 GitHub API 核实（<code>state</code> / <code>merged_at</code>）。</li>
+  </ul>
+  <p class="src"><strong>二手（检索线索，未逐条打开验证）</strong></p>
+  <ul class="src">
+    <li>anthropics/claude-code issue #13008「OSC 8 Hyperlinks for Clickable File Paths」，state = closed（API 核实）。</li>
+    <li>Streak Engineering《Preventing Flash of Incomplete Markdown when streaming AI responses》；Mozilla Phabricator D317160「ignore links with empty destinations」。</li>
+    <li>t3code PR #60769「inline-code file chips keep the path as written」（同类判断的第二来源，未细读）。</li>
+  </ul>
+
+  <p class="sub" style="margin-top:40px">本文只做调研与方案修订建议，没有改动任何代码。</p>
+
+</main>
+</body>
+</html>

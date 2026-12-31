@@ -45,9 +45,13 @@ const STATUS_EVENT_NAME: &str = "status://event";
 /// Label of the single window declared in `tauri.conf.json` (`app.windows[0].label`).
 const MAIN_WINDOW: &str = "main";
 
-/// The app canvas color (`--color-canvas` in `web/src/styles/tokens.css`). The native window
-/// and the webview are painted with it so that resizing the window never reveals a white edge.
-const CANVAS_COLOR: tauri::window::Color = tauri::window::Color(0x13, 0x13, 0x12, 0xff);
+/// The app canvas colors — the two resolved themes of `--color-canvas`
+/// (`web/src/styles/theme.css`, light `#f7f7f6` / dark `#131312`). The native window and the
+/// webview are painted with the active one so that resizing the window never reveals a white
+/// edge. Dark is the startup value (it matches `tauri.conf.json`'s `backgroundColor`); the
+/// frontend corrects it through `agent_set_theme` as soon as it resolves the stored preference.
+const CANVAS_DARK: tauri::window::Color = tauri::window::Color(0x13, 0x13, 0x12, 0xff);
+const CANVAS_LIGHT: tauri::window::Color = tauri::window::Color(0xf7, 0xf7, 0xf6, 0xff);
 
 /// Chat mode workspace root: `~/.reinsman/chat`.
 fn chat_root() -> PathBuf {
@@ -63,6 +67,24 @@ fn chat_root() -> PathBuf {
 struct DesktopState {
     manager: Arc<ProjectRuntimeManager>,
     pumps: Arc<Mutex<HashMap<String, tauri::async_runtime::JoinHandle<()>>>>,
+}
+
+/// Repaint the native window / webview with the canvas color of the resolved theme
+/// (`web/src/lib/theme.ts` calls this whenever `data-theme` changes). Without it a light-theme
+/// window would show the dark startup color at its edges while resizing.
+#[tauri::command]
+fn agent_set_theme(app: AppHandle, theme: String) -> Result<(), String> {
+    let color = match theme.as_str() {
+        "light" => CANVAS_LIGHT,
+        "dark" => CANVAS_DARK,
+        other => return Err(format!("unknown theme: {other}")),
+    };
+    let window = app
+        .get_webview_window(MAIN_WINDOW)
+        .ok_or_else(|| "main window is not available".to_string())?;
+    window
+        .set_background_color(Some(color))
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -676,7 +698,7 @@ pub fn run(factory: crate::bootstrap::AgentFactory) -> std::io::Result<()> {
             // WKWebView, which is what stops the white flash while the window is resized
             // quickly (the webview used to show its own white surface before the page repainted).
             if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
-                let _ = window.set_background_color(Some(CANVAS_COLOR));
+                let _ = window.set_background_color(Some(CANVAS_DARK));
             }
             Ok(())
         })
@@ -685,6 +707,7 @@ pub fn run(factory: crate::bootstrap::AgentFactory) -> std::io::Result<()> {
         })
         .manage(state)
         .invoke_handler(tauri::generate_handler![
+            agent_set_theme,
             agent_model_providers,
             agent_list_projects,
             agent_add_project,

@@ -1,10 +1,13 @@
 /*
  * Reinsman desktop 设计系统 —— 唯一的 token 来源（single source of truth）。
  *
- * 桌面端是**深色唯一主题**（`<html data-theme="dark">`，见 web/index.html）。
+ * 主题有两态：亮色是**默认**（`:root`，也是 `@theme` 里的值），深色由文件下方的
+ * `:root[data-theme="dark"]` 覆盖同一批 token；`<html data-theme="light|dark">` 由
+ * `src/lib/theme.ts` 与 index.html 的首帧脚本写入（见 web/index.html）。
  * 这里的 `@theme` 是全部设计 token：角色色 / 描边 / 圆角 / 间距 / 字体 / 字号 /
  * 投影 / 动效（时长·缓动·关键帧）。组件只允许命名 token（`bg-surface` /
- * `rounded-card` / `shadow-overlay` / `duration-quick` …），不得再写裸色值或魔法数字。
+ * `rounded-card` / `shadow-overlay` / `duration-quick` …），不得再写裸色值或魔法数字，
+ * 也不得在 JS 里判主题分支 —— 一套 token 名同时服务两态。
  * 圆角与间距两族的契约（scale + alias 两层）见 docs/design-tokens.md。
  *
  * 结构（参照 Organic 设计系统的 theme.css）：
@@ -42,40 +45,42 @@
   --leading-card: 1.28;
   --leading-detail: 1.16;
 
-  --color-canvas: #131312;
-  --color-surface: #191918;
-  --color-inset: #20201e;
-  --color-quiet: rgb(241 241 237 / 5%);
-  --color-selected: rgb(241 241 237 / 9%);
-  --color-overlay: #222220;
+  --color-canvas: #f7f7f6;
+  --color-surface: #fdfdfc;
+  --color-inset: #f1f1f0;
+  --color-quiet: rgb(23 23 21 / 4%);
+  --color-selected: rgb(23 23 21 / 7%);
+  --color-overlay: #fdfdfc;
   --color-panel: var(--color-overlay);
-  --color-ink: #f1f1ed;
+  --color-ink: #171715;
   /* streamdown draws code blocks / table containers as bg-sidebar with border-sidebar.
      Reinsman's original tokens lacked this entry; without it those classes resolve to
      nothing -> the containers had no background and no border. */
-  --color-sidebar: #20201e;
+  --color-sidebar: #f1f1f0;
   /* Dedicated background for the outermost frame (top title bar + left sidebar): a step below
      canvas so the frame and the content area stay distinguishable at a glance, decoupled from
-     --color-sidebar (used by markdown code blocks). Dark mode is the only mode (see the top of
-     this file): the frame is a neutral step above canvas, not a hue shift. */
-  --color-frame: #1c1c1e;
-  --color-muted: #aaa9a2;
-  --color-line: rgb(241 241 237 / 10%);
-  --color-line-strong: rgb(241 241 237 / 18%);
+     --color-sidebar (used by markdown code blocks). Light: the same warm-neutral hue axis as
+     canvas (L* -2.4, dE ~2.4) instead of a cool gray — a cold gray next to a warm canvas made
+     the content read yellow and the frame read dirty. Dark: a neutral step above canvas, not a
+     hue shift (see the dark palette block below). */
+  --color-frame: #f0f0ef;
+  --color-muted: #676763;
+  --color-line: rgb(23 23 21 / 9%);
+  --color-line-strong: rgb(23 23 21 / 16%);
   /* The focus / active edge. A focused field drops its hairline border to transparent and
      draws this as a 2px box-shadow ring instead (Tailwind's ring-* compiles to box-shadow,
      so it composes with shadow-snapshot rather than replacing it). Never keep both a border
      and a ring on the same state — that is two outlines around one control. */
   --color-line-focus: rgb(23 23 21 / 25%);
-  --color-accent: #cbd65c;
-  --color-link: #60a5fa;
-  --color-danger: #e07365;
-  --color-danger-soft: #422824;
-  --color-danger-ink: #f2a397;
-  --color-detail: #0f0f0e;
-  --color-dark: #0f0f0e;
+  --color-accent: #dbe66a;
+  --color-link: #2563eb;
+  --color-danger: #b94436;
+  --color-danger-soft: #f8e2dd;
+  --color-danger-ink: #8f3025;
+  --color-detail: #1c1c1c;
+  --color-dark: #20201e;
   --color-subtle: var(--color-selected);
-  --color-shimmer: #292927;
+  --color-shimmer: #eaeae9;
 
   /* 遮罩（对话框 backdrop / 图片与 HTML 产物的全屏查看器）。
      三档：常规对话框 40%，产物灯箱 70%，全屏图片 90%。 */
@@ -83,13 +88,17 @@
   --color-scrim-strong: rgb(0 0 0 / 70%);
   --color-scrim-max: rgb(0 0 0 / 90%);
 
-  /* 内容纸面：iframe / HTML 产物预览渲染的是它自己的白色文档，不是主题表面。 */
+  /* 内容纸面：iframe / HTML 产物预览渲染的是它自己的白色文档，不是主题表面。两态同值。 */
   --color-paper: #ffffff;
+
+  /* 压在遮罩（scrim*）上的前景：全屏图片查看器等黑底浮层里的图标与说明文字。
+     两态同值 —— 它跟随的是**遮罩**，不是主题表面，所以不能用会反色的 `ink`。 */
+  --color-on-scrim: #f1f1ed;
 
   /* 滚动条滑块 —— 一处取值，两种实现共用：Radix ScrollArea（bg-scrollbar-thumb）
      和 index.css 里的 CSS fallback（.reinsman-scrollbar）。 */
-  --color-scrollbar-thumb: rgb(241 241 237 / 22%);
-  --color-scrollbar-thumb-hover: rgb(241 241 237 / 35%);
+  --color-scrollbar-thumb: rgb(23 23 21 / 22%);
+  --color-scrollbar-thumb-hover: rgb(23 23 21 / 35%);
 
   --color-background: var(--color-canvas);
   --color-foreground: var(--color-ink);
@@ -149,12 +158,12 @@
   --padding-traffic-inset: 88px; /* macOS traffic lights — titlebar lead */
   --padding-rail-indent: 1.625rem; /* 26px — row text under a sidebar icon */
 
-  --shadow-nav: 0 1px 2px rgb(0 0 0 / 30%), 0 12px 32px rgb(0 0 0 / 22%);
-  --shadow-sheet: 0 18px 50px rgb(0 0 0 / 42%);
-  --shadow-overlay: 0 12px 36px rgb(0 0 0 / 38%), 0 2px 8px rgb(0 0 0 / 28%);
-  --shadow-card: 0 1px 2px rgb(0 0 0 / 18%);
-  --shadow-detail: 0 4px 36px rgb(0 0 0 / 46%);
-  --shadow-snapshot: 0 6px 24px rgb(0 0 0 / 24%);
+  --shadow-nav: 0 1px 2px rgb(0 0 0 / 4%), 0 10px 30px rgb(0 0 0 / 6%);
+  --shadow-sheet: 0 18px 50px rgb(0 0 0 / 14%);
+  --shadow-overlay: 0 12px 36px rgb(0 0 0 / 10%), 0 2px 8px rgb(0 0 0 / 5%);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 3%);
+  --shadow-detail: 0 4px 36px rgb(0 0 0 / 24%);
+  --shadow-snapshot: 0 6px 24px rgb(0 0 0 / 7%);
 
   /* ------------------------------------------------------------------ */
   /* Motion scale. Component code picks a **role**, never a millisecond value, so
@@ -344,11 +353,59 @@
   --color-red-800: var(--color-danger-ink);
 }
 
-/* Dark variant. The app is dark-only: `<html>` carries a static `data-theme="dark"` (see
-   index.html) and the `@theme` above is a single dark palette. Tailwind 4's default `dark:`
-   variant keys off `prefers-color-scheme`, so shiki's dark-mode utilities emitted by
-   streamdown (`dark:text-[var(--shiki-dark)]`, `dark:bg-[var(--shiki-dark-bg)]`) would
-   never activate; binding `dark:` to the attribute keeps them on unconditionally. */
+/* ------------------------------------------------------------------ */
+/* 深色调色板：覆盖 `@theme` 里同一批 token。亮色是默认值，所以只有 `dark` 这一块
+   （没有 `[data-theme="light"]`），`<html data-theme>` 由 `src/lib/theme.ts` 与
+   index.html 的首帧脚本写入。
+
+   为什么本块能压过 `@theme`：Tailwind 把 `@theme` 的变量输出在 `@layer theme` 里，
+   而这里是**未分层**的普通 CSS —— 未分层声明永远赢过分层声明，不需要 `!important`，
+   也不需要更重的选择器。`@theme` 里的别名（`--color-panel: var(--color-overlay)`）
+   不需要在这里重复：它们引用的是被覆盖后的原语，运行时自动跟随。
+
+   只写**原语**（底色 / 墨色 / 描边 / 强调 / 语义色）与投影；两态共用的 token
+   （`--color-paper` / `--color-on-scrim` / `--color-scrim*`）留在 `@theme` 里。 */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-canvas: #131312;
+  --color-surface: #191918;
+  --color-inset: #20201e;
+  --color-quiet: rgb(241 241 237 / 5%);
+  --color-selected: rgb(241 241 237 / 9%);
+  --color-overlay: #222220;
+  --color-ink: #f1f1ed;
+  --color-sidebar: #20201e;
+  /* 深色下 frame 不用色相偏移，而是在 canvas 之上取一级中性灰。 */
+  --color-frame: #1c1c1e;
+  --color-muted: #aaa9a2;
+  --color-line: rgb(241 241 237 / 10%);
+  --color-line-strong: rgb(241 241 237 / 18%);
+  --color-line-focus: rgb(241 241 237 / 30%);
+  --color-accent: #cbd65c;
+  --color-link: #60a5fa;
+  --color-danger: #e07365;
+  --color-danger-soft: #422824;
+  --color-danger-ink: #f2a397;
+  --color-detail: #0f0f0e;
+  --color-dark: #0f0f0e;
+  --color-shimmer: #292927;
+  --color-scrollbar-thumb: rgb(241 241 237 / 22%);
+  --color-scrollbar-thumb-hover: rgb(241 241 237 / 35%);
+  --shadow-nav: 0 1px 2px rgb(0 0 0 / 30%), 0 12px 32px rgb(0 0 0 / 22%);
+  --shadow-sheet: 0 18px 50px rgb(0 0 0 / 42%);
+  --shadow-overlay: 0 12px 36px rgb(0 0 0 / 38%), 0 2px 8px rgb(0 0 0 / 28%);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 18%);
+  --shadow-detail: 0 4px 36px rgb(0 0 0 / 46%);
+  --shadow-snapshot: 0 6px 24px rgb(0 0 0 / 24%);
+}
+
+/* Dark variant. Tailwind 4's default `dark:` variant keys off `prefers-color-scheme`, which
+   would disagree with the explicit theme the app resolved (`data-theme` on `<html>`, written
+   by src/lib/theme.ts). Binding `dark:` to that attribute keeps the two in step: in light mode
+   `dark:` is off, so streamdown's shiki dark utilities (`dark:text-[var(--shiki-dark)]`,
+   `dark:bg-[var(--shiki-dark-bg)]`) fall back to the light highlighting, and in dark mode they
+   are on. Component code itself has no reason to use `dark:` — the token layer already
+   carries both themes. */
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 /* ------------------------------------------------------------------ */
@@ -391,8 +448,8 @@
   :root {
     color: var(--color-ink);
     background: var(--color-canvas);
-    /* Dark-only app: native form controls / scrollbars render dark too. */
-    color-scheme: dark;
+    /* 让原生控件 / 滚动条跟随主题；深色块里写回 `dark`。 */
+    color-scheme: light;
     font-family: var(--font-sans);
     font-synthesis: none;
   }

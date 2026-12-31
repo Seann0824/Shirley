@@ -286,6 +286,7 @@ mod tests {
 
     #[test]
     fn init_expands_to_prompt_when_guide_missing() {
+        let _guard = crate::test_env::ENV_LOCK.blocking_lock();
         // Use a temp directory as the workspace, ensuring there is no Agent.md there.
         let dir = std::env::temp_dir().join(format!("reinsman_cmd_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
@@ -352,6 +353,7 @@ mod tests {
 
     #[test]
     fn init_reports_present_when_guide_exists() {
+        let _guard = crate::test_env::ENV_LOCK.blocking_lock();
         let dir = std::env::temp_dir().join(format!("reinsman_cmd_exist_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         std::fs::write(dir.join(GUIDE_FILE_NAME), "# Project notes\n").unwrap();

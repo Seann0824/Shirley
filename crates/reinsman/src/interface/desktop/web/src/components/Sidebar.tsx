@@ -12,6 +12,8 @@ import {
   Pencil,
   Pin,
   Settings2,
+  Moon,
+  Sun,
   PinOff,
   Plus,
   Trash2,
@@ -28,6 +30,7 @@ import { SidebarToggle } from "@/components/ShellControls";
 import { useTrafficLightsInset } from "@/lib/window-chrome";
 import type { agentBridge, ProjectEntry, SessionEntry } from "@/lib/bridge";
 import { SESSIONS_CHANGED_EVENT } from "@/lib/session-events";
+import { getThemeMode, resolveTheme, setThemeMode, THEME_CHANGE_EVENT, type ThemeMode } from "@/lib/theme";
 import { Button } from "@/ui/button";
 import { Input } from "@/ui/input";
 
@@ -58,6 +61,28 @@ function NavButton({
       )}>
       {children}
     </Button>
+  );
+}
+
+/**
+ * Appearance toggle. Reads the shared theme module the settings dialog writes, so switching
+ * here and switching there can never disagree.
+ */
+function AppearanceButton() {
+  const [mode, setMode] = useState<ThemeMode>(() => getThemeMode());
+  useEffect(() => {
+    const sync = () => setMode(getThemeMode());
+    window.addEventListener(THEME_CHANGE_EVENT, sync);
+    return () => window.removeEventListener(THEME_CHANGE_EVENT, sync);
+  }, []);
+  const dark = resolveTheme(mode) === "dark";
+  return (
+    <NavButton
+      label={dark ? "Switch to light appearance" : "Switch to dark appearance"}
+      onClick={() => setThemeMode(dark ? "light" : "dark")}
+    >
+      {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
+    </NavButton>
   );
 }
 
@@ -961,8 +986,7 @@ export function Sidebar({
         </div>
       )}
       </div>
-      {/* Bottom row: Settings — one compact icon button, not a full-width navigation
-          bar. The app is dark-only, so there is no appearance toggle. */}
+      {/* Bottom row: compact icon buttons, not a full-width navigation bar. */}
       <div className="flex shrink-0 items-center gap-1 px-2 pb-2 pt-1">
         <NavButton
           label="记忆"
@@ -977,6 +1001,7 @@ export function Sidebar({
         >
           <Settings2 className="size-4" />
         </NavButton>
+        <AppearanceButton />
       </div>
     </aside>
     {/* Resize handle: an invisible strip filling the sidebar's last 8px, plus a short vertical

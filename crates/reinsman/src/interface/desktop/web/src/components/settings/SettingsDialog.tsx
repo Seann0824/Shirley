@@ -5,8 +5,9 @@ import { Button } from "@/ui/button";
 import { Dialog } from "@/ui/dialog";
 import { Input } from "@/ui/input";
 import { ScrollArea } from "@/ui/scroll-area";
-import { SettingsRow, SettingsSection } from "@/components/settings/controls";
+import { SettingsRow, SettingsSection, SettingsSelect } from "@/components/settings/controls";
 import { ProviderSettingsPanel } from "@/components/settings/ProviderSettingsPanel";
+import { getThemeMode, setThemeMode, THEME_CHANGE_EVENT, type ThemeMode } from "@/lib/theme";
 
 export type SettingsPage = "general" | "models" | "about";
 const OPEN_EVENT = "reinsman-open-settings";
@@ -18,16 +19,42 @@ export function openSettings(page: SettingsPage = "general") {
 
 type NavItem = { id: SettingsPage; label: string; icon: ReactNode; group: string; keywords: string };
 const NAV: NavItem[] = [
-  { id: "general", label: "General", icon: <Settings2 className="size-4" />, group: "Personal", keywords: "general appearance interface" },
+  { id: "general", label: "General", icon: <Settings2 className="size-4" />, group: "Personal", keywords: "general appearance theme dark light interface" },
   { id: "models", label: "Model Providers", icon: <Sparkles className="size-4" />, group: "Models", keywords: "models provider api key endpoint context" },
   { id: "about", label: "About", icon: <Info className="size-4" />, group: "Other", keywords: "about version info" },
 ];
 
 function GeneralPage() {
+  const [mode, setMode] = useState<ThemeMode>(() => getThemeMode());
+  useEffect(() => {
+    const sync = () => setMode(getThemeMode());
+    window.addEventListener(THEME_CHANGE_EVENT, sync);
+    return () => window.removeEventListener(THEME_CHANGE_EVENT, sync);
+  }, []);
+  const change = (next: ThemeMode) => {
+    setMode(next);
+    setThemeMode(next);
+  };
   return (
-    <SettingsSection title="Chat">
-      <SettingsRow title="Model selection" description="Switch anytime from the model selector next to the input; manage providers and model catalogs here." />
-    </SettingsSection>
+    <>
+      <SettingsSection title="Appearance">
+        <SettingsRow title="Theme" description="Follow the system, or pin light / dark.">
+          <SettingsSelect<ThemeMode>
+            label="Theme"
+            value={mode}
+            onChange={change}
+            options={[
+              { value: "system", label: "System" },
+              { value: "light", label: "Light" },
+              { value: "dark", label: "Dark" },
+            ]}
+          />
+        </SettingsRow>
+      </SettingsSection>
+      <SettingsSection title="Chat">
+        <SettingsRow title="Model selection" description="Switch anytime from the model selector next to the input; manage providers and model catalogs here." />
+      </SettingsSection>
+    </>
   );
 }
 

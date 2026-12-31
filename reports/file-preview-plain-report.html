@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>大白话读本：这个项目现在什么样 · 双栏看文件难在哪</title>
+<style>
+  :root {
+    --ink: #1c1c1a;
+    --muted: #6b6b66;
+    --line: #e3e2dd;
+    --paper: #ffffff;
+    --canvas: #f7f7f6;
+    --accent: #2f5d50;
+    --warn: #8a5a1f;
+    --code: #f2f1ee;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--canvas);
+    color: var(--ink);
+    font: 15px/1.7 -apple-system, "SF Pro Text", "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 56px 28px 96px; }
+  h1 { font-size: 27px; line-height: 1.35; margin: 0 0 6px; font-weight: 600; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); font-size: 13px; margin: 0 0 34px; }
+  h2 { font-size: 19px; margin: 52px 0 14px; padding-top: 22px; border-top: 1px solid var(--line); font-weight: 600; }
+  h3 { font-size: 15.5px; margin: 26px 0 8px; font-weight: 600; }
+  h4 { font-size: 14px; margin: 18px 0 6px; font-weight: 600; color: var(--accent); }
+  p { margin: 10px 0; }
+  ul, ol { margin: 10px 0; padding-left: 22px; }
+  li { margin: 5px 0; }
+  code, pre { font-family: "SF Mono", ui-monospace, Menlo, Consolas, monospace; }
+  code { background: var(--code); padding: 1px 5px; border-radius: 4px; font-size: 12.5px; }
+  pre { background: var(--code); padding: 14px 16px; border-radius: 10px; overflow-x: auto; font-size: 12.5px; line-height: 1.65; }
+  pre code { background: none; padding: 0; }
+  table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: 13.5px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+  .card { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; margin: 18px 0; }
+  .tldr { border-left: 3px solid var(--accent); }
+  .flag { border-left: 3px solid var(--warn); background: #fdf9f2; }
+  .tag { display: inline-block; font-size: 11.5px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); background: var(--canvas); white-space: nowrap; }
+  .tag.ok { color: var(--accent); border-color: #c3d6cf; background: #f1f7f4; }
+  .tag.new { color: #7a4a11; border-color: #e6d3b6; background: #fdf6ea; }
+  .fig { margin: 20px 0; }
+  .fig figcaption { font-size: 12.5px; color: var(--muted); margin-top: 8px; }
+  .fig svg { display: block; width: 100%; height: auto; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 720px) { .two { grid-template-columns: 1fr; } }
+  svg text { font-family: -apple-system, "PingFang SC", sans-serif; }
+
+  body { font-size: 16px; line-height: 1.85; }
+  .metaphor { background: #f4f8f6; border: 1px dashed #b9d0c8; border-radius: 12px; padding: 14px 18px; margin: 14px 0; }
+  .metaphor b { color: var(--accent); }
+  .big3 { counter-reset: c; }
+  .big3 li { margin: 12px 0; }
+  .hard { display: inline-block; font-size: 12px; padding: 2px 9px; border-radius: 999px; background: #fdf6ea; border: 1px solid #e6d3b6; color: #8a5a1f; }
+  .easy { display: inline-block; font-size: 12px; padding: 2px 9px; border-radius: 999px; background: #f1f7f4; border: 1px solid #c3d6cf; color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+
+  <h1>大白话读本：这个项目现在什么样，双栏看文件到底难在哪</h1>
+  <p class="sub">给 12 岁的人看 · 不是方案文档（方案在 <code>docs/file-preview-sidebar.html</code>），这是一份「先把地图看懂」的东西</p>
+
+  <div class="card tldr">
+    <p><strong>如果你只记三件事：</strong></p>
+    <ol>
+      <li>这个项目现在是<strong>一个会干活的助手</strong>：一个大脑（会想、会调工具）、一双手（读文件写文件…）、两张脸（终端里的文字脸 + 桌面窗口脸）。它还有一本<strong>记录本</strong>，发生什么写一行。</li>
+      <li>你想加的「点文件名 → 右边开栏看内容」，不是从零造东西：<strong>「给聊天挂东西」和「按种类挑画法」这两个零件，项目里已经有了</strong>。真正缺的是三样：<em>怎么知道 AI 给了哪个文件</em>、<em>怎么把名字变成真文件</em>、<em>右边没地方</em>。</li>
+      <li>难点排名：<strong>① 认清文件是哪个（最硬）② 网页不许直接摸硬盘 ③ 布局要腾地方</strong>。其余都是小活。</li>
+    </ol>
+  </div>
+
+  <h2>1. 先看清这个项目长什么样</h2>
+
+  <p>别被目录吓到。整个项目就是四块东西，像一个人。</p>
+
+  <figure class="fig">
+    <svg viewBox="0 0 860 330" role="img" aria-label="项目四块东西">
+      <rect x="290" y="20" width="280" height="56" rx="10" fill="#fff" stroke="#c9c8c3" />
+      <text x="430" y="42" font-size="12.5" fill="#1c1c1a" text-anchor="middle">脸 · 界面</text>
+      <text x="430" y="60" font-size="11" fill="#6b6b66" text-anchor="middle">桌面窗口（React） / 终端里的文字界面</text>
+
+      <rect x="290" y="112" width="280" height="64" rx="10" fill="#eaf3ef" stroke="#2f5d50" />
+      <text x="430" y="136" font-size="12.5" fill="#2f5d50" text-anchor="middle">大脑 · SDK</text>
+      <text x="430" y="155" font-size="11" fill="#4a6b60" text-anchor="middle">想事情 · 调工具 · 记住聊过什么</text>
+
+      <rect x="20" y="112" width="240" height="64" rx="10" fill="#fff" stroke="#c9c8c3" />
+      <text x="140" y="136" font-size="12.5" fill="#1c1c1a" text-anchor="middle">手 · 工具</text>
+      <text x="140" y="155" font-size="11" fill="#6b6b66" text-anchor="middle">read / write / edit / grep / bash</text>
+
+      <rect x="610" y="112" width="230" height="64" rx="10" fill="#fff" stroke="#c9c8c3" />
+      <text x="725" y="136" font-size="12.5" fill="#1c1c1a" text-anchor="middle">记录本 · session JSONL</text>
+      <text x="725" y="155" font-size="11" fill="#6b6b66" text-anchor="middle">发生一件事，就写一行</text>
+
+      <rect x="20" y="222" width="820" height="76" rx="10" fill="#fff" stroke="#c9c8c3" />
+      <text x="34" y="246" font-size="12.5" fill="#1c1c1a">桌面窗口里面的骨架（这才是你要动的地方）</text>
+      <text x="34" y="266" font-size="11" fill="#6b6b66">左边一个栏：放「项目」和「会话」　|　中间一列：聊天气泡，宽度固定 760 像素、居中</text>
+      <text x="34" y="286" font-size="11.5" fill="#8a5a1f">右边？—— 是空的。没有第三个位置。</text>
+
+      <path d="M430,76 L430,110" stroke="#6b6b66" stroke-width="1.4" marker-end="url(#a)" />
+      <path d="M288,144 L262,144" stroke="#6b6b66" stroke-width="1.4" marker-end="url(#a)" />
+      <path d="M572,144 L608,144" stroke="#6b6b66" stroke-width="1.4" marker-end="url(#a)" />
+      <path d="M610,160 C520,196 420,196 430,178" stroke="#6b6b66" stroke-width="1.2" stroke-dasharray="4 4" fill="none" marker-end="url(#a)" />
+      <defs>
+        <marker id="a" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto">
+          <path d="M0,0 L9,4.5 L0,9 z" fill="#6b6b66" />
+        </marker>
+      </defs>
+    </svg>
+    <figcaption>图 1 · 四块东西：脸（能看到的部分）、大脑（会想的）、手（会干的）、记录本（写下的）。这张图记牢，后面就都好懂。</figcaption>
+  </figure>
+
+  <h3>为什么「两张脸」这件事很重要</h3>
+  <p>这个项目有两张脸：一个是在终端里用键盘操作的文字界面（叫 TUI），一个是能点鼠标的桌面窗口（就是你现在看的这个）。<strong>它们共用同一个大脑，也共用同一本记录本。</strong>所以同一个会话，你既能在终端里打开，也能在桌面窗口里打开，聊的内容是一模一样的。</p>
+  <p>这也解释了一件你会碰到的事：<strong>界面上的东西要放在「两张脸都能用」的地方</strong>，不能让某一张脸私藏。比如「我现在在看哪个文件」「我开了几个标签页」，这些得放在两边都能拿到的地方（现在放在一个叫 <code>Session</code> 的记账本里，按「哪个项目 + 哪个会话」分别记）。</p>
+
+  <h2>2. 聊天里的字，现在是怎么变成屏幕上的东西的</h2>
+
+  <p>聊天里的内容，其实是<strong>两种盒子</strong>，不是一种。这一点是整件事的关键。</p>
+
+  <div class="metaphor">
+    <p><b>比喻：</b>聊天像一本作业本。上面写的<strong>字</strong>是一回事（段落、标题、加粗、代码块）；而老师夹在里面的<strong>实物</strong>是另一回事（一张照片、一份文件、一个链接）。<br>字归「字」的画出法，实物归「实物」的画出法。两套是分开的。</p>
+  </div>
+
+  <figure class="fig">
+    <svg viewBox="0 0 860 300" role="img" aria-label="两种盒子">
+      <rect x="20" y="30" width="240" height="52" rx="9" fill="#fff" stroke="#c9c8c3" />
+      <text x="140" y="52" font-size="12.5" fill="#1c1c1a" text-anchor="middle">AI 写的一段字</text>
+      <text x="140" y="70" font-size="11" fill="#6b6b66" text-anchor="middle">markdown 格式</text>
+
+      <rect x="290" y="30" width="250" height="52" rx="9" fill="#fff" stroke="#c9c8c3" />
+      <text x="415" y="52" font-size="12.5" fill="#1c1c1a" text-anchor="middle">Streamdown 翻译成网页</text>
+      <text x="415" y="70" font-size="11" fill="#6b6b66" text-anchor="middle">标题 / 表格 / 代码块 / 链接</text>
+
+      <rect x="570" y="30" width="270" height="52" rx="9" fill="#fff" stroke="#c9c8c3" />
+      <text x="705" y="52" font-size="12.5" fill="#1c1c1a" text-anchor="middle">屏幕上的气泡</text>
+      <text x="705" y="70" font-size="11" fill="#6b6b66" text-anchor="middle">这一段是「字」的世界</text>
+
+      <rect x="20" y="118" width="240" height="58" rx="9" fill="#fff" stroke="#c9c8c3" />
+      <text x="140" y="140" font-size="12.5" fill="#1c1c1a" text-anchor="middle">工具干完活的回执</text>
+      <text x="140" y="159" font-size="11" fill="#6b6b66" text-anchor="middle">「写好了」「跑了什么命令」…</text>
+
+      <rect x="290" y="118" width="250" height="58" rx="9" fill="#fff" stroke="#c9c8c3" />
+      <text x="415" y="140" font-size="12.5" fill="#1c1c1a" text-anchor="middle">回执旁边可以挂「零件」</text>
+      <text x="415" y="159" font-size="11" fill="#6b6b66" text-anchor="middle">代码里叫 parts</text>
+
+      <rect x="570" y="118" width="270" height="58" rx="9" fill="#eaf3ef" stroke="#2f5d50" />
+      <text x="705" y="140" font-size="12.5" fill="#2f5d50" text-anchor="middle">前端按「零件种类」挑画法</text>
+      <text x="705" y="159" font-size="11" fill="#4a6b60" text-anchor="middle">text / image / file / link / data</text>
+
+      <rect x="20" y="208" width="820" height="72" rx="9" fill="#fdf6ea" stroke="#e6d3b6" />
+      <text x="34" y="232" font-size="12.5" fill="#1c1c1a">坑在这里：今天的「文件零件」只给<b>非文字文件</b>用（图片、PDF、视频这些）。</text>
+      <text x="34" y="252" font-size="11" fill="#8a5a1f">AI 写的 .md、.ts、.json 属于「文字文件」，故意不长零件（为了省一样东西，见下面第 5 节）。</text>
+      <text x="34" y="270" font-size="11" fill="#8a5a1f">结果就是：你每天最想要的那些文件，现在在聊天里连「能被点」的机会都没有。</text>
+
+      <path d="M260,56 L288,56" stroke="#6b6b66" stroke-width="1.4" marker-end="url(#b)" />
+      <path d="M540,56 L568,56" stroke="#6b6b66" stroke-width="1.4" marker-end="url(#b)" />
+      <path d="M260,147 L288,147" stroke="#6b6b66" stroke-width="1.4" marker-end="url(#b)" />
+      <path d="M540,147 L568,147" stroke="#6b6b66" stroke-width="1.4" marker-end="url(#b)" />
+      <defs>
+        <marker id="b" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto">
+          <path d="M0,0 L9,4.5 L0,9 z" fill="#6b6b66" />
+        </marker>
+      </defs>
+    </svg>
+    <figcaption>图 2 · 两个盒子：字走一套，零件走另一套。我们要加的「可点的文件」，是往<strong>零件</strong>那一套里加东西。</figcaption>
+  </figure>
+
+  <h3>现在已经有的、能直接用的东西</h3>
+  <ul>
+    <li><strong>「按种类挑画法」这件事已经有了</strong>：项目里有两张空着的登记表（一张管文件、一张管数据），谁想加一种新画法就往上登记。现在这两张表是空的，因为还没什么东西要这么画。<strong>你说的「策略模式」，在这个项目里已经是既成事实，不用重新论证。</strong></li>
+    <li><strong>一个弹窗预览已经有了</strong>：现在点图片、PDF 会弹出一个大窗（叫 <code>FilePreviewDialog</code>），它自己会按文件类型分：图片用图片框、PDF 用 PDF 框、网页用沙盒框、文字用文字框。</li>
+    <li><strong>「本轮产出」列表已经有了</strong>：每轮回答的末尾，会把这一轮产出的东西列出来，点了也是开那个弹窗。</li>
+    <li>缺的那一样很朴素：<strong>上面这两个东西都只能显示「图片 / PDF」这类非文字文件</strong>，文字文件没有零件。</li>
+  </ul>
+
+  <h2>3. 你要做的东西长什么样</h2>
+
+  <figure class="fig">
+    <svg viewBox="0 0 860 330" role="img" aria-label="布局对比">
+      <text x="20" y="22" font-size="12" fill="#6b6b66">现在</text>
+      <rect x="20" y="32" width="400" height="196" rx="10" fill="#fff" stroke="#c9c8c3" />
+      <rect x="30" y="42" width="74" height="176" rx="6" fill="#f2f1ee" stroke="#e3e2dd" />
+      <text x="67" y="132" font-size="11" fill="#6b6b66" text-anchor="middle">左栏</text>
+      <rect x="114" y="42" width="196" height="176" rx="6" fill="#f7f7f6" stroke="#e3e2dd" />
+      <text x="212" y="126" font-size="11" fill="#6b6b66" text-anchor="middle">聊天列</text>
+      <text x="212" y="146" font-size="11" fill="#6b6b66" text-anchor="middle">固定 760 居中</text>
+      <text x="362" y="126" font-size="11" fill="#a8a8a2" text-anchor="middle">空</text>
+      <text x="362" y="146" font-size="11" fill="#a8a8a2" text-anchor="middle">着</text>
+
+      <text x="460" y="22" font-size="12" fill="#6b6b66">之后（双栏）</text>
+      <rect x="460" y="32" width="380" height="196" rx="10" fill="#fff" stroke="#c9c8c3" />
+      <rect x="470" y="42" width="60" height="176" rx="6" fill="#f2f1ee" stroke="#e3e2dd" />
+      <text x="500" y="132" font-size="11" fill="#6b6b66" text-anchor="middle">左栏</text>
+      <rect x="540" y="42" width="150" height="176" rx="6" fill="#f7f7f6" stroke="#e3e2dd" />
+      <text x="615" y="132" font-size="11" fill="#6b6b66" text-anchor="middle">聊天列</text>
+      <rect x="700" y="42" width="130" height="176" rx="6" fill="#eaf3ef" stroke="#2f5d50" />
+      <text x="765" y="62" font-size="10.5" fill="#2f5d50" text-anchor="middle">report.md  ✕</text>
+      <text x="765" y="76" font-size="10.5" fill="#2f5d50" text-anchor="middle">notes.ts  ✕</text>
+      <path d="M700,42 L700,218" stroke="#2f5d50" stroke-width="3" opacity="0.25" />
+      <text x="765" y="140" font-size="11" fill="#4a6b60" text-anchor="middle">文件内容</text>
+      <text x="765" y="206" font-size="10" fill="#4a6b60" text-anchor="middle">可以拖宽</text>
+      <text x="560" y="248" font-size="11" fill="#6b6b66">同一个栏里开多个标签，全部关掉就自动收起来</text>
+
+      <rect x="20" y="256" width="820" height="58" rx="9" fill="#fdf6ea" stroke="#e6d3b6" />
+      <text x="34" y="278" font-size="12" fill="#1c1c1a">窗口变窄的时候不能硬挤：右边这一栏改成「盖在聊天上面的一层」，聊天的宽度一点不动。</text>
+      <text x="34" y="298" font-size="11" fill="#8a5a1f">再窄就干脆整屏铺开（像手机一样）。这是这一块唯一的麻烦，不难，但必须做。</text>
+    </svg>
+    <figcaption>图 3 · 三栏：左栏（项目/会话）· 中间聊天 · 右边新开的文件栏。窗口窄的时候右边变成覆盖层。</figcaption>
+  </figure>
+
+  <h2>4. 三个最难的坎（这是你问的「设计难点」）</h2>
+
+  <div class="metaphor">
+    <p><b>先给个总的说：</b>这件事听起来像「点一下开个窗」，但它其实要解决的是<strong>「怎么知道 AI 说的是哪个文件」</strong>。知道了这件事，剩下的都是画界面。</p>
+  </div>
+
+  <h3>坎 1　「AI 给你的是哪个文件」—— 靠猜还是靠收据 <span class="hard">最难</span></h3>
+  <p>AI 只说「我把报告写好了，在 <code>docs/report.md</code>」——它是从<strong>一堆字</strong>里说出来的。可是「一堆字」这件事本身不可靠：它可能说错、可能忘了写、可能写了路径但那个文件根本不存在。所以有两条路：</p>
+  <ul>
+    <li><strong>路 A（靠约定）</strong>：跟 AI 约好，「以后你提到文件，必须按这个格式写，比如 <code>[名字](reinsman-file:docs/report.md)</code>」。好处是灵活、能表达「随手提一下旧文件」。坏处是<strong>它可能不听话</strong>，一不听话就白等。</li>
+    <li><strong>路 B（靠收据）</strong>：AI 说话我们不管，但<strong>它用工具干活的时候，我们的人就在旁边</strong>。写文件用的是 <code>write</code> 工具，那个工具的回执里<strong>已经写着「我写的是 docs/report.md，写了几行」</strong>。那我们就从回执上抓，不用猜。</li>
+  </ul>
+  <div class="metaphor">
+    <p><b>比喻：</b>路 A 是「等你回家自己说买了什么」；路 B 是「让收银员把纸条塞给我」。<strong>收银员的纸条不会忘。</strong></p>
+  </div>
+  <p><strong>所以我们选 B 为主、A 为辅。</strong>这条路有个隐形成本，是它唯一的代价：要往 <code>write</code> / <code>edit</code> 的回执里加一个「零件」，同时<em>不能改回执上给 AI 看的那段字</em> —— 那一段一动，整个对话的「记忆」就乱了，AI 越聊越贵越慢（项目里叫「前缀缓存」，是个很在意的东西）。好消息是：只加零件、不动文字，就能同时满足两边。</p>
+  <p>还有个具体的小麻烦：路径这段知识现在<strong>只在工具手里</strong>（工具运行的时候才知道「工作区在哪个目录」）。桌面窗口那边要去开文件的时候，手里只有「哪个项目」，拿不到这份知识。所以得把这份知识<strong>从工具手里挪到一个两边都能拿到的地方</strong>。这是整件事里唯一一处「改结构」而不是「加东西」的地方。</p>
+
+  <h3>坎 2　「名字」不是「地址」 <span class="hard">中等偏硬</span></h3>
+  <p><code>docs/report.md</code> 不是一个能直接打开的东西，它只是<strong>半个地址</strong>。真正的地址是 <code>/Users/sean/…/docs/report.md</code>。要把半个地址拼成真地址，还要检查「有没有拼出去」（比如 AI 写了 <code>../../.ssh/id_rsa</code>，那就是想偷摸跑出院子，必须挡住）。</p>
+  <div class="metaphor">
+    <p><b>比喻：</b>「3 号楼 502」不是地址，得先知道「哪个小区」。而且还得防着有人说「我去隔壁小区拿一下」。</p>
+  </div>
+  <p>好消息：这套拼地址、查越界的活儿<strong>已经写好了</strong>，就在 <code>read</code> 那个工具里面（它还会额外处理一些坑：软链接、苹果电脑上两条长得不一样的同一个目录、文件还不存在时怎么办）。<strong>坏消息是它长在工具里面</strong>，桌面窗口那侧用不了 —— 所以接着坎 1 说的，要把它挪出来给两边共用，绝对不能在前端自己再写一份「猜路径」的逻辑（两份逻辑一旦不一样，就会出现「AI 刚写好，你点开说找不到」这种最气人的 bug）。</p>
+  <p>另外一件事：<strong>AI 可能给你两个都叫 <code>index.ts</code> 的文件</strong>（一个在 <code>src/</code>，一个在 <code>tests/</code>）。聊天里只显示文件名的话，你得靠「点了谁」来区分，所以背后记的必须是「哪个目录里的那个」，不能让两个同名文件在界面上变成同一个。</p>
+
+  <h3>坎 3　网页不许自己摸硬盘 <span class="hard">中等偏硬</span></h3>
+  <p>桌面窗口其实是一个网页。网页<strong>不能</strong>直接打开电脑上的文件。这不是我们小气，是故意这么设计的：一旦网页能直接读硬盘，任何一段坏程序都能把你电脑上的东西发到网上去。</p>
+  <div class="metaphor">
+    <p><b>比喻：</b>网页是坐在会客室里的客人。要看书，得让管家（后端）去书架上拿。而且管家给你的不是书架的地址，是一张<strong>一次性的号牌</strong>：拿着号牌能看这一本，看不见书架在哪。</p>
+  </div>
+  <p>所以「点开一个文件」实际上要多走一趟：<code>前端 → 管家（后端）→ 拿到号牌 → 拿内容</code>。项目里已经有一套这个号牌机制（叫 <code>reinsman-asset://localhost/&lt;号牌&gt;</code>），只是它现在<strong>只认「仓库里的东西」，不认「工作区里的路径」</strong>。所以这一步是「照着现有的样子再加一条门」，不是发明新东西。</p>
+  <p>顺带两个小规矩：预览网页文件（HTML）要关在沙盒里，不许它偷偷跟外面联系；<code>.env</code> 这种存密钥的文件，工具能写但读不到 —— 那侧边栏也会碰上它，得给一句明白话（「这个文件是涉密的，我不展示」），不能给一个空白框。</p>
+
+  <h3>还有两个「不难但必须做」的</h3>
+  <ul>
+    <li><strong>挤地方</strong>：聊天列现在固定 760 像素还居中，左右都是空白。加一栏不难，难在窄窗口（得让右边变成盖在上面的层）。</li>
+    <li><strong>各聊各的</strong>：你在 A 会话开着 <code>report.md</code>，切到 B 会话不该还挂着它。所以「开了哪些标签」这个记忆要<strong>按「项目 + 会话」分开</strong>存（项目里已经有现成的记法，抄一遍就行）。</li>
+  </ul>
+
+  <h2>5. 需要权衡的地方（trade-off），一条一条说</h2>
+
+  <p>「权衡」就是：两条路都能走，选哪条，代价是啥。这张表你把「我们选」和「代价」两列看完就懂了。</p>
+
+  <table>
+    <tr><th>要选的事</th><th>另一条路</th><th>我们选</th><th>代价是什么</th></tr>
+    <tr>
+      <td>怎么知道 AI 给了哪个文件</td>
+      <td>靠 AI 自己按约定写字里的暗号</td>
+      <td><strong>靠工具的收据</strong>（约定只当辅助）</td>
+      <td>得给 <code>write</code>/<code>edit</code> 的回执加东西；得把「工作区在哪」这份知识拿出来共享</td>
+    </tr>
+    <tr>
+      <td>文件在正文里怎么写</td>
+      <td><code>file://</code> 开头（像真的网页链接）</td>
+      <td><strong>相对路径</strong>（<code>reinsman-file:docs/report.md</code>）</td>
+      <td>得自己定一个开头的写法（scheme）。<code>file://</code> 只「认吃亏」：别人递给我们 <code>file://</code> 我们照样认，但我们自己不写它 —— 因为真链接会把你的电脑目录暴露在屏幕上</td>
+    </tr>
+    <tr>
+      <td>文件地址是不是假的（虚拟路径）</td>
+      <td>给 AI 一套假目录，像 <code>/workspace/docs/a.md</code></td>
+      <td><strong>就用真的相对路径</strong></td>
+      <td>没代价 —— 反过来，做假的才要代价：四个工具都得学一套新写法，等于白干活</td>
+    </tr>
+    <tr>
+      <td>那个「文件仓库」还要不要</td>
+      <td>所有产出的文件都复制一份进仓库</td>
+      <td><strong>工作区里的不复制；只有「用户拖进来的、没有路径的东西」才进仓库</strong></td>
+      <td><strong>没了「当时的版本」</strong>：文件后来被改了、被删了，点开会看到新的 / 看到「文件已不存在」。想要「我当时交付的那一版」得另做一个「存档」功能</td>
+    </tr>
+    <tr>
+      <td>前端怎么拿文件内容</td>
+      <td>直接写文件路径让网页读</td>
+      <td><strong>用一次性号牌</strong></td>
+      <td>每开一个文件多走一趟；不能图省事直接 <code>&lt;img src=路径&gt;</code></td>
+    </tr>
+    <tr>
+      <td>打开文件的窗放哪</td>
+      <td>跟现在一样弹出一个大窗</td>
+      <td><strong>右侧栏（现有的弹窗就退场）</strong></td>
+      <td>要动布局（外面那层原来是「左栏 + 中间」两列）；窄窗口要写降级做法；聊天列会变窄</td>
+    </tr>
+    <tr>
+      <td>不同文件怎么画</td>
+      <td>一长串「如果是 md 就…如果是图就…」的判断</td>
+      <td><strong>一张打分表</strong>，谁最匹配用谁</td>
+      <td>要把现成的两张登记表从「数组」改成「表」，还得判断文件类型（看后缀、也看内容）</td>
+    </tr>
+    <tr>
+      <td>「开了哪些文件」记在哪</td>
+      <td>记在那个页面里</td>
+      <td><strong>记在按「项目 + 会话」分开的地方</strong></td>
+      <td>多写几行样板代码，换来切会话不串</td>
+    </tr>
+  </table>
+
+  <h2>6. 别一口气做完：分三步</h2>
+
+  <ol class="big3">
+    <li><strong>第一步（能先用起来）</strong>：右侧栏的样子 + 三条后端通道（把路径变号牌 / 读文字 / 认定路径）+ <strong>用工具收据点开侧栏</strong>。做完这一步，AI 用 <code>write</code> 写出来的文件就能点开了。<em>这一步能单独验收。</em></li>
+    <li><strong>第二步</strong>：正文里的链接（AI 自己按约定写的那种），这样「随手提一下旧文件」也能点。<em>这一步依赖第一步。</em></li>
+    <li><strong>第三步</strong>：给 CSV、JSON、代码这些「有结构的文件」做更好看的专门画法。<em>纯增益，可以拖到最后。</em></li>
+  </ol>
+
+  <div class="card flag">
+    <p><strong>还悬着、等你拍板的（用大白话说）：</strong></p>
+    <ol>
+      <li><code>edit</code> 改完的文件要不要也变成可点？（我倾向要 —— 改了也算交付）</li>
+      <li>文件被删了 / 工作区换了之后，点开显示「已不存在」还是给旧内容？（我倾向老实说「不存在」）</li>
+      <li><code>.env</code> 这种文件点了之后是给一句「涉密不展示」还是一句话 + 一个「我就是要看」的按钮？（我倾向只给一句提示）</li>
+      <li>标签页按会话分开记，还是全局一份？（我倾向按会话）</li>
+      <li>标签页开几个上限？（我倾向 8 个）</li>
+    </ol>
+  </div>
+
+  <h2>7. 再回来看「这份读本」的用处</h2>
+
+  <p>你现在「迷茫」的感觉，多半是<strong>把三层混在一起了</strong>：项目的骨架、聊天里怎么渲染、以及「知道是哪个文件」这三层其实各自独立。理开之后：</p>
+  <ul>
+    <li><strong>项目的骨架</strong>：大脑 + 手 + 两张脸 + 记录本。你只动「桌面窗口那张脸」和「工具回执」。</li>
+    <li><strong>渲染</strong>：字走一套、零件走一套。你要加的是「文件零件」。</li>
+    <li><strong>知道是哪个文件</strong>：靠工具收据，不靠猜。<strong>这是唯一的硬骨头。</strong></li>
+  </ul>
+  <p>其余都是「照着已经有的样子再加一条门」：号牌机制有样子、按种类挑画法有样子、按会话记状态有样子。整件事的难度分布是：<strong>认清文件（硬）+ 前端不碰硬盘（照抄） + 布局腾地方（烦但不难）+ 分格式画法（做成表就行）</strong>。</p>
+
+  <p class="sub" style="margin-top:40px">本读本是 <code>docs/file-preview-sidebar.html</code> 的白话版，为的是看懂地图；具体契约、字段、文件位置看那份。本文只给方案，没有改动任何代码。</p>
+
+</main>
+</body>
+</html>

@@ -1,14 +1,33 @@
 <!doctype html>
-<!-- The inline background repeats `--color-canvas` (#131312): it paints before any stylesheet
-       is parsed, so the first frame of the window is never white. Keep it in sync with
-       `src/styles/theme.css` and the native `backgroundColor` in `tauri.conf.json`. -->
-  <html lang="en" data-theme="dark" style="background: #131312">
+<!-- The inline background repeats `--color-canvas` so the first frame of the window is never
+       white: it paints before any stylesheet is parsed. Both values are resolved by the boot
+       script below — keep them in sync with `src/styles/theme.css` (light `#f7f7f6` /
+       dark `#131312`). The native `backgroundColor` in `tauri.conf.json` is the dark one; the
+       frontend repaints the native window through `agent_set_theme` as soon as it boots. -->
+<html lang="en" data-theme="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="Reinsman — a coding agent for your desktop." />
     <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png" />
     <title>Reinsman</title>
+    <script>
+      (function () {
+        var theme;
+        try {
+          var stored = localStorage.getItem("reinsman.desktop.theme");
+          theme =
+            stored === "dark" || (stored !== "light" && matchMedia("(prefers-color-scheme: dark)").matches)
+              ? "dark"
+              : "light";
+        } catch (error) {
+          theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        var root = document.documentElement;
+        root.dataset.theme = theme;
+        root.style.background = theme === "dark" ? "#131312" : "#f7f7f6";
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

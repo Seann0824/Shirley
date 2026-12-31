@@ -10,10 +10,12 @@ use std::time::{Duration, Instant};
 use globset::Glob;
 use ignore::WalkBuilder;
 use regex::bytes::RegexBuilder;
-use reinsman_sdk::workspace::{WorkSpace, WorkspaceError};
+use reinsman_sdk::workspace::WorkSpace;
 use reinsman_sdk::{ToolContext, ToolError, tool};
 
-use super::read::{clip_to_budget, is_secret_file, relative_to_root, resolve_workspace_roots};
+use super::read::{
+    clip_to_budget, is_secret_file, path_error, relative_to_root, resolve_workspace_roots,
+};
 
 const DEFAULT_RESULTS: usize = 100;
 const MAX_RESULTS: usize = 500;
@@ -22,6 +24,12 @@ const MAX_LINE_BYTES: usize = 1000;
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_VISITED: usize = 50_000;
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How many lines before the first hit the suggested `read` call starts, and how many it asks for.
+/// The lead-in keeps the enclosing function / block in view, which is what makes the follow-up read
+/// useful on its own.
+const NEXT_LINE_LEAD: usize = 20;
+const NEXT_LINE_COUNT: usize = 60;
 
 #[derive(Clone, Default)]
 #[expect(
@@ -40,7 +48,7 @@ struct SearchOptions {
 }
 
 #[tool(
-    description = "Search workspace text with a regex (or fixed_strings=true for literal text). Use this instead of bash grep/rg. Respects nested .gitignore, .ignore, .rgignore and Git excludes, including outside Git repositories; glob only narrows results and cannot override ignores. Hidden files are excluded unless include_hidden=true. Ignored files require include_ignored=true, even for an explicit file path. Skips binaries, symlinks, suspected secrets, VCS/runtime state and files over 2 MiB. Returns path:line:text, or paths with files_only=true. Results have hard count, line-length, byte and scan limits; truncation is reported. No shell or external rg installation is needed."
+    description = "Search workspace text with a regex (or fixed_strings=true for literal text). This is the locating layer: search here instead of running grep/rg through bash, because the output line numbers feed straight into the read tool and the output ends with a ready-made next call, e.g. read(path=\"src/a.rs\", start_line=120, line_count=60). Respects nested .gitignore, .ignore, .rgignore and Git excludes, including outside Git repositories; glob only narrows results and cannot override ignores. Hidden files are excluded unless include_hidden=true. Ignored files require include_ignored=true, even for an explicit file path. Skips binaries, symlinks, suspected secrets, VCS/runtime state and files over 2 MiB. Returns path:line:text, or paths with files_only=true. Results have hard count, line-length, byte and scan limits; truncation is reported. No shell or external rg installation is needed."
 )]
 // The tool signature is the public schema; splitting it into a struct would change the
 // model-facing JSON schema, so keep the flat argument list.
@@ -239,6 +247,7 @@ fn search(root: &Path, pattern: &str, options: SearchOptions) -> Result<String, 
     });
 
     let mut output = String::new();
+    let mut first_hit: Option<(String, usize)> = None;
     let mut matches = 0;
     let mut skipped_large = 0;
     let mut errors = 0;
@@ -311,6 +320,9 @@ fn search(root: &Path, pattern: &str, options: SearchOptions) -> Result<String, 
                 break 'scan;
             }
             output.push_str(&result);
+            if first_hit.is_none() {
+                first_hit = Some((display.clone(), line + 1));
+            }
             matches += 1;
             if options.files_only {
                 break;
@@ -331,16 +343,22 @@ fn search(root: &Path, pattern: &str, options: SearchOptions) -> Result<String, 
             "[partial search: {skipped_large} files over 2 MiB skipped; {errors} traversal/ignore/read errors]"
         );
     }
-    Ok(output)
-}
-
-fn path_error(error: &WorkspaceError) -> ToolError {
-    match error {
-        WorkspaceError::OutsideRoot(_) | WorkspaceError::InvalidPath(_) => {
-            ToolError::ArgumentsError(error.to_string())
+    // A search only locates: end the output with the call that reads the hit, instead of leaving
+    // the model to write a second command. Historical sessions piped 40.8% of their searches into
+    // `head` just to see some context; this line replaces that
+    // (`reports/read-write-tool-api-design.html` 6.2).
+    if let Some((display, line)) = first_hit {
+        if options.files_only {
+            let _ = writeln!(output, "# next: read(path=\"{display}\")");
+        } else {
+            let start = line.saturating_sub(NEXT_LINE_LEAD).max(1);
+            let _ = writeln!(
+                output,
+                "# next: read(path=\"{display}\", start_line={start}, line_count={NEXT_LINE_COUNT})"
+            );
         }
-        WorkspaceError::Io(_) => ToolError::ExecutionError(error.to_string()),
     }
+    Ok(output)
 }
 
 fn read_bounded(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
@@ -522,7 +540,11 @@ mod tests {
         );
         assert!(out.contains("a.rs:1:"));
         let out = f.search("^$", SearchOptions::default());
-        assert_eq!(out, "a.rs:3:\n");
+        // The hit is followed by the call that reads it: 20 lines of lead-in, clamped at line 1.
+        assert_eq!(
+            out,
+            "a.rs:3:\n# next: read(path=\"a.rs\", start_line=1, line_count=60)\n"
+        );
         assert!(
             f.search("missing", SearchOptions::default())
                 .contains("no matches")
@@ -541,8 +563,16 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert_eq!(out.lines().count(), 2);
-        assert!(out.contains("a.txt\n") && out.contains("b.txt\n"));
+        // Two file paths, plus the trailing next-step hint line.
+        let listed: Vec<&str> = out.lines().filter(|line| !line.starts_with('#')).collect();
+        assert_eq!(listed.len(), 2, "{out}");
+        assert!(listed.contains(&"a.txt") && listed.contains(&"b.txt"));
+        // `files_only` only names the file, so the suggested call reads it from the top.
+        let hint = out.lines().last().expect("next-step hint");
+        assert!(
+            hint == "# next: read(path=\"a.txt\")" || hint == "# next: read(path=\"b.txt\")",
+            "{hint}"
+        );
         let out = f.search(
             "needle",
             SearchOptions {
@@ -620,7 +650,32 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert_eq!(out, ".config/settings.txt:1:needle\n");
+        assert_eq!(
+            out,
+            ".config/settings.txt:1:needle\n# next: read(path=\".config/settings.txt\", start_line=1, line_count=60)\n"
+        );
+    }
+
+    #[test]
+    fn next_step_hint_leads_in_above_the_first_hit() {
+        use std::fmt::Write as _;
+
+        let f = Fixture::new();
+        let body: String = (1..=100).fold(String::new(), |mut acc, n| {
+            writeln!(acc, "line {n}").unwrap();
+            acc
+        });
+        f.write("deep.txt", body);
+        let out = f.search("line 50", SearchOptions::default());
+        // 20 lines of lead-in so the enclosing block is in view: 50 - 20 = 30.
+        assert!(
+            out.ends_with("# next: read(path=\"deep.txt\", start_line=30, line_count=60)\n"),
+            "{out}"
+        );
+
+        // No hit, no next call: the hint must not point at a file that did not match.
+        let out = f.search("nothing-here", SearchOptions::default());
+        assert!(!out.contains("# next:"), "{out}");
     }
 
     #[test]
@@ -659,7 +714,10 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert_eq!(out, "other.txt:1:needle\n");
+        assert_eq!(
+            out,
+            "other.txt:1:needle\n# next: read(path=\"other.txt\", start_line=1, line_count=60)\n"
+        );
 
         // The root itself spelled absolutely means the whole workspace.
         let out = f.search(

@@ -771,7 +771,7 @@ impl ContextProvider for CompositeContextProvider {
     }
 }
 
-/// Build a `ToolManager` with all tools registered (bash / grep / read are always registered;
+/// Build a `ToolManager` with all tools registered (bash / grep / read / edit / write are always registered;
 /// `web_search` is not registered when unconfigured). Each `Agent` holds one; tool state is isolated per instance.
 fn assemble_tools(artifacts: &ArtifactStore) -> ToolManager {
     let mut tool_manager = ToolManager::new();
@@ -782,6 +782,8 @@ fn assemble_tools(artifacts: &ArtifactStore) -> ToolManager {
     let _ = tool_manager.register(tools::bash_tool::tool());
     let _ = tool_manager.register(tools::grep_tool::tool());
     let _ = tool_manager.register(tools::read_tool::tool());
+    let _ = tool_manager.register(tools::edit_tool::tool());
+    let _ = tool_manager.register(tools::write_tool::tool());
     // The media library's model-side door: the bytes stay in the jail, the model asks for them.
     let _ = tool_manager.register(tools::MediaTool::new(artifacts.clone()));
     if let Err(error) = tool_manager.register(tools::web_search_tool::tool()) {
@@ -934,6 +936,9 @@ mod tests {
             .collect();
         assert!(names.iter().any(|name| name == "grep"));
         assert!(names.iter().any(|name| name == "read"));
+        // The write half of the read family: `edit` changes existing files, `write` replaces them.
+        assert!(names.iter().any(|name| name == "edit"));
+        assert!(names.iter().any(|name| name == "write"));
         assert!(names.iter().all(|name| name != "read_file"));
         assert!(
             filtered_tool_names(&names, &ToolSelection::default())

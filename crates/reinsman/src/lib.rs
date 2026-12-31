@@ -152,3 +152,17 @@ pub fn run() -> Result<(), AgentError> {
 pub fn run_eval() -> std::process::ExitCode {
     eval::main()
 }
+
+/// Serialization for tests that mutate process-wide environment variables.
+///
+/// `REINSMAN_WORKSPACE` / `LOCAL_*` are global: two tests touching them in parallel see each
+/// other's value. A per-module mutex does not cover that -- `tools::*` tests held their own lock
+/// and still raced with `interface::tui::command` tests, which made
+/// `init_expands_to_prompt_when_guide_missing` fail intermittently (reading a workspace another
+/// test had just installed). One lock for the whole crate. Async tests take it with `.lock()`,
+/// plain `#[test]`s with `blocking_lock()`.
+#[cfg(test)]
+pub(crate) mod test_env {
+    /// Holds the environment stable for the duration of a test.
+    pub(crate) static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+}

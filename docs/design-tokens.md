@@ -5,7 +5,9 @@ in **one file — `src/styles/theme.css`** (Tailwind v4 `@theme`). It is the sin
 truth for the whole system: role colors, line tints, radius, padding, typography (family /
 size / tracking / leading), shadows, motion (duration / easing / keyframes), plus the pieces
 generated *from* those tokens (the `duration-*` / `transition-interactive` utilities, the dark
-variant binding, the base layer and the global reduced-motion switch). `src/styles/index.css`
+variant binding, the base layer and the global reduced-motion switch). Both themes live in that
+same file — light in `@theme` (the default), dark in the `:root[data-theme="dark"]` override
+block below it — so a color family change is never two files. `src/styles/index.css`
 holds only the component / markdown layer and must not spell a raw color or a one-off size.
 
 This document is the contract for those tokens: what the scale is, which alias a component is
@@ -372,10 +374,10 @@ What the pass did, in the order the drift showed up:
 | Where the value lived | What it became |
 | --- | --- |
 | `styles/tokens.css` + `styles/index.css` base layer / motion utilities | **`styles/theme.css`** — one file: `@theme`, the dark variant binding, the `duration-*` / `transition-interactive` utilities, the base layer, the global reduced-motion switch and the keyframes. `index.css` keeps only the component / markdown layer. |
-| `FlightMap.tsx` — 12 hex + 4 rgba, and a light/dark branch that duplicated every one of them | `--color-map-land` / `-land-emphasis` / `-border` / `-arc`, read once through `getComputedStyle`; the light branch deleted (the app is dark-only). **The component was then deleted, and the four `--color-map-*` tokens with it** — no consumer left. |
+| `FlightMap.tsx` — 12 hex + 4 rgba, and a light/dark branch that duplicated every one of them | `--color-map-land` / `-land-emphasis` / `-border` / `-arc`, read once through `getComputedStyle`; the light branch deleted (a theme branch in a component is the drift, not the fix — the palette is where two themes belong). **The component was then deleted, and the four `--color-map-*` tokens with it** — no consumer left. |
 | `bg-black/40` · `/50` · `/70` · `/90` modal backdrops | `--color-scrim` (40%) / `--color-scrim-strong` (70%) / `--color-scrim-max` (90%). |
 | `bg-white` on iframe / HTML artifact previews | `--color-paper` — the artifact renders its own white document; this is content, not a theme surface. |
-| `bg-white` switch knob, `text-white` / `bg-white/20` / `outline-white` on image chrome | `bg-ink` / `text-ink` / `bg-ink/20` / `outline-ink` — the foreground role, not a second white. |
+| `bg-white` switch knob, `text-white` / `bg-white/20` / `outline-white` on image chrome | `bg-ink` / `text-ink` / `bg-ink/20` / `outline-ink` — the foreground role, not a second white. (An element that sits on a **scrim** instead of the page uses `--color-on-scrim`, which does not flip with the theme; `ink` would turn dark on a black backdrop in light mode.) |
 | `bg-ink/20 hover:bg-ink/35` (`ScrollArea`) vs `color-mix(… ink 22% …)` (`index.css` fallback) | `--color-scrollbar-thumb` / `--color-scrollbar-thumb-hover` — the two implementations had already drifted (20 vs 22%); one token now feeds both. |
 | streamdown's `bg-red-50` / `bg-red-100` / `text-red-600` · `700` · `800` (third-party error UI, pulled in by `@source`) | Re-pointed at `--color-danger-soft` / `--color-danger` / `--color-danger-ink` in a bridge block in `theme.css`, so the compiled CSS resolves those classes to our values instead of Tailwind's palette. |
 

@@ -25,7 +25,7 @@ export function ImageLightbox({ src, alt, caption, onClose }: {
       open
       onClose={onClose}
       labelledBy={undefined}
-      className="fixed inset-0 m-0 flex h-dvh max-h-none w-screen max-w-none flex-col items-center justify-center gap-3 rounded-none border-0 bg-scrim-max p-6 backdrop:bg-scrim"
+      className="fixed inset-0 m-0 flex h-dvh max-h-none w-screen max-w-none flex-col items-center justify-center gap-3 rounded-none border-0 bg-scrim-max p-6 text-on-scrim backdrop:bg-scrim"
     >
       <Button
         size="icon-sm"
@@ -33,7 +33,7 @@ export function ImageLightbox({ src, alt, caption, onClose }: {
         ref={focusOnMount}
         aria-label="Close preview"
         onClick={onClose}
-        className="absolute top-4 right-4 z-10 bg-scrim-strong hover:bg-ink/20"
+        className="absolute top-4 right-4 z-10 bg-scrim-strong text-on-scrim hover:bg-on-scrim/20"
       >
         <X className="size-5" />
       </Button>

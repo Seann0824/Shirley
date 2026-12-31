@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>读写文件工具的接口设计 — 基于历史会话的实证</title>
+<style>
+:root{--ink:#16181d;--ink2:#4b5262;--ink3:#8a91a0;--line:#e3e6ec;--bg:#fbfcfd;--card:#fff;--accent:#2f6df6;--mono:'SF Mono',ui-monospace,Menlo,Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1060px;margin:0 auto;padding:56px 32px 96px}
+h1{font-size:29px;line-height:1.35;margin:0 0 10px;letter-spacing:-.2px}
+.sub{color:var(--ink2);font-size:14.5px;margin:0 0 26px}
+.meta{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 42px}
+.chip{background:#fff;border:1px solid var(--line);border-radius:999px;padding:4px 13px;font-size:12.5px;color:var(--ink2)}
+h2{font-size:20px;margin:52px 0 6px;letter-spacing:-.1px}
+h2 .num{color:var(--ink3);font-weight:500;margin-right:9px;font-variant-numeric:tabular-nums}
+h3{font-size:15.5px;margin:26px 0 8px;color:var(--ink)}
+p{margin:8px 0;color:var(--ink2)}
+p.lead{color:var(--ink);font-size:15.5px}
+code{font-family:var(--mono);font-size:12.8px;background:#eef1f6;padding:1.5px 5px;border-radius:4px;color:#1f2937}
+pre{background:#14171d;color:#dde3ee;border-radius:9px;padding:16px 18px;overflow-x:auto;font-family:var(--mono);font-size:12.4px;line-height:1.65;margin:12px 0}
+pre .c{color:#7c8598}
+pre .k{color:#8ab4ff}
+pre .s{color:#9ce6a5}
+.card{background:var(--card);border:1px solid var(--line);border-radius:11px;padding:18px 20px;margin:14px 0}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px;margin:16px 0 8px}
+.cards .card{margin:0}
+.card h4{margin:0 0 6px;font-size:14.5px}
+.card p{margin:4px 0;font-size:13.6px}
+.big{font-size:25px;font-weight:650;letter-spacing:-.5px;line-height:1.2}
+.big small{font-size:12.5px;font-weight:400;color:var(--ink3);margin-left:5px}
+table{border-collapse:collapse;width:100%;font-size:13.4px;margin:12px 0}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--ink3);font-weight:600;font-size:12.4px;text-transform:uppercase;letter-spacing:.4px}
+td.mono,th.mono{font-family:var(--mono);font-size:12.4px}
+tr:last-child td{border-bottom:0}
+.bar-row{display:grid;grid-template-columns:210px 1fr 210px;gap:12px;align-items:center;padding:4px 0;font-size:13.2px}
+.bar-label{color:var(--ink);text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar-track{height:16px;background:#eef1f6;border-radius:4px;overflow:hidden}
+.bar-fill{height:100%;background:linear-gradient(90deg,#4a82f7,#2f6df6);border-radius:4px}
+.bar-val{font-variant-numeric:tabular-nums;color:var(--ink);font-size:12.8px}
+.bar-note{color:var(--ink3);font-size:11.6px;margin-left:8px}
+.bars-green .bar-fill{background:linear-gradient(90deg,#2fbf8a,#0e9f6e)}
+.bars-warn .bar-fill{background:linear-gradient(90deg,#f59e0b,#c2410c)}
+.tag{display:inline-block;font-size:11.5px;padding:2px 8px;border-radius:5px;background:#eef1f6;color:var(--ink2);margin-right:6px}
+.tag.yes{background:#dcf5e9;color:#0b6b4b}
+.tag.no{background:#fde8ea;color:#a3202f}
+.tag.new{background:#e5edff;color:#1d4ed8}
+ul,ol{margin:8px 0;padding-left:20px;color:var(--ink2)}
+li{margin:4px 0}
+blockquote{margin:14px 0;padding:12px 16px;background:#fff;border-left:3px solid var(--accent);border-radius:0 8px 8px 0;color:var(--ink)}
+blockquote p{margin:0;color:var(--ink)}
+.kv{display:grid;grid-template-columns:150px 1fr;gap:6px 14px;font-size:13.4px;margin:10px 0}
+.kv dt{color:var(--ink3)}
+.kv dd{margin:0;color:var(--ink2)}
+.foot{margin-top:60px;padding-top:20px;border-top:1px solid var(--line);color:var(--ink3);font-size:12.6px}
+@media(max-width:760px){.bar-row{grid-template-columns:120px 1fr 90px}}
+</style></head><body><div class="wrap">
+
+<h1>读写文件的工具接口设计</h1>
+<p class="sub">不是凭感觉设计。先把 294 个会话文件里 AI 实际怎么读、怎么写全部数出来，再让 API 定义从这些数字里长出来。</p>
+<div class="meta">
+  <span class="chip">294 个会话 .jsonl</span>
+  <span class="chip">40353 行消息</span>
+  <span class="chip">13896 条 bash 调用</span>
+  <span class="chip">3931 次 read / read_file / grep 调用</span>
+  <span class="chip">只读扫描 ~/.reinsman</span>
+</div>
+
+<h2><span class="num">1</span>结论速览</h2>
+<p class="lead">三个问题，三句话的答案。</p>
+<div class="cards">
+  <div class="card">
+    <h4>搜索算读的一种吗？</h4>
+    <p><span class="tag yes">算</span>它是「读」的<strong>定位层</strong>，不是另一种能力。</p>
+    <p>但<strong>仍然要独立成工具</strong>：搜索的参数面（pattern / glob / 忽略规则）和精读的参数面（区间 / 行数）完全不同，合并只会让 schema 膨胀、语义打架。</p>
+    <p>要统一的是<strong>语义契约</strong>：同一条边界、同一套行号、同一句「下一步该怎么读」的提示。</p>
+  </div>
+  <div class="card">
+    <h4>写文件要不要新工具？</h4>
+    <p><span class="tag new">要</span>而且要<strong>两个</strong>：<code>write</code>（整文件）+ <code>edit</code>（局部替换）。</p>
+    <p>历史里是 <strong>1730 : 605</strong>（≈3:1）的两种形态 —— 模型自己在 bash 里就用两套办法解决，说明这是两个原语。</p>
+    <p>代价是实打实的：1730 条 python 补丁、<strong>74.6% 自带 assert 自检</strong> —— 本该由工具做的事，模型每次手写。</p>
+  </div>
+  <div class="card">
+    <h4>读工具缺什么？</h4>
+    <p><span class="tag no">缺</span>不是缺功能，是缺<strong>三处细节</strong>：</p>
+    <p>① 不返回<strong>文件总行数</strong>（历史里 <code>wc -l</code> 被问了 767 次）<br>
+       ② 默认窗口偏大（中位需求 80 行，默认给 200）<br>
+       ③ <code>read</code> 和 <code>read_file</code> 是<strong>同一个核的两个入口</strong>，冗余</p>
+  </div>
+</div>
+<blockquote><p>一句话总结：<strong>读 = 定位(grep) → 精读(read) → 改写(edit) / 重写(write)</strong>。
+历史数据说，这四个动作的边界是清楚的，缺的只是把「改写」和「重写」从 bash 里收回来。</p></blockquote>
+
+<h2><span class="num">2</span>数据口径</h2>
+<dl class="kv">
+  <dt>样本</dt><dd><code>~/.reinsman/workspaces/&lt;uuid&gt;/sessions/*.jsonl</code>（289 个）+ <code>~/.reinsman/bots/*/sessions/*.jsonl</code>（5 个）</dd>
+  <dt>统计对象</dt><dd>assistant 消息 <code>tool_calls[]</code> 的 <code>name</code> 与 <code>arguments</code>；bash 的 <code>arguments.command</code> 原文</dd>
+  <dt>读/写识别</dt><dd>写 = 命令出现重定向 / 写 API / 文件系统操作之一；读 = 出现 sed -n / head / tail / cat / awk / grep / wc -l 等取内容的手段。两类不互斥</dd>
+  <dt>防污染</dt><dd>heredoc 正文先剥掉再按 <code>&amp;&amp; || | ;</code> 切段、取首 token，并用 PATH 可执行命令 + shell 内建过滤（第一版没做，噪声 18166 个词 —— <code>pub</code> / <code>fn</code> / <code>print</code> 全混进词频）</dd>
+  <dt>时间跨度</dt><dd>会话记录跨多个月，期间工具 schema 有改动（read 与 read_file 并存即是证据）</dd>
+</dl>
+
+<h2><span class="num">3</span>读的实证：历史里 AI 是怎么读文件的</h2>
+<p>13896 条 bash 命令里，「读文件」的手段分布长这样：</p>
+<div class="bar-row"><div class="bar-label">grep / rg（定位）</div><div class="bar-track"><div class="bar-fill" style="width:100.0%"></div></div><div class="bar-val">5831 次<span class="bar-note">其中 -n 3558、-rn 1600、-E 961；带上下文 -A/-B/-C 仅 97</span></div></div>
+<div class="bar-row"><div class="bar-label">head -N（截断输出）</div><div class="bar-track"><div class="bar-fill" style="width:97.8%"></div></div><div class="bar-val">5705 次<span class="bar-note">N 中位 30（20→1288、40→1254、30→827、60→529）</span></div></div>
+<div class="bar-row"><div class="bar-label">sed -n &#x27;A,Bp&#x27;（区间读）</div><div class="bar-track"><div class="bar-fill" style="width:79.9%"></div></div><div class="bar-val">4661 次<span class="bar-note">窗宽中位 46 行、p75 80、最大 702；起点=1 占 30%</span></div></div>
+<div class="bar-row"><div class="bar-label">tail -N</div><div class="bar-track"><div class="bar-fill" style="width:30.9%"></div></div><div class="bar-val">1802 次<span class="bar-note">N 中位 12 —— 看输出尾部，不是读文件</span></div></div>
+<div class="bar-row"><div class="bar-label">cat（整读 / 拼接）</div><div class="bar-track"><div class="bar-fill" style="width:23.8%"></div></div><div class="bar-val">1388 次<span class="bar-note">多文件拼接 683 段</span></div></div>
+<div class="bar-row"><div class="bar-label">wc -l</div><div class="bar-track"><div class="bar-fill" style="width:13.2%"></div></div><div class="bar-val">767 次<span class="bar-note">问「这个文件多长」</span></div></div>
+<div class="bar-row"><div class="bar-label">awk</div><div class="bar-track"><div class="bar-fill" style="width:3.7%"></div></div><div class="bar-val">213 次<span class="bar-note">-F 切字段 / 按行过滤</span></div></div>
+<div class="bar-row"><div class="bar-label">nl</div><div class="bar-track"><div class="bar-fill" style="width:0.3%"></div></div><div class="bar-val">19 次<span class="bar-note">加行号</span></div></div>
+
+<h3>3.1 读是「定点」的，不是「从头」的</h3>
+<p>两个独立证据互相印证：</p>
+<ul>
+  <li><code>sed -n 'A,Bp'</code> 的起点 <strong>只有 30% 是第 1 行</strong>，其余 70% 是定点跳读；窗宽中位 <strong>46 行</strong>、p75 80 行。</li>
+  <li>真走 <code>read</code> 工具时，<strong>75.7%</strong> 的调用带 <code>start_line</code>；其中 <code>start_line &gt; 1</code> 的 2443 次里 <strong>47.2% 不是整十</strong> —— 说明多是「接着上次读到的行号继续」，而不是人工翻页。</li>
+</ul>
+<blockquote><p>这直接决定了 <code>start_line</code> 不是可选装饰，而是这个工具的主参数；返回里那句「next: start_line=NNN」就是它的另一半。</p></blockquote>
+
+<h3>3.2 模型要的窗口有多大</h3>
+<p>把 3611 次 <code>read</code> / <code>read_file</code> 的 <code>line_count</code> 按累计分布排开：</p>
+<div class="bar-row"><div class="bar-label">≤ 50 行</div><div class="bar-track"><div class="bar-fill" style="width:27.4%"></div></div><div class="bar-val">27.4%<span class="bar-note"></span></div></div>
+<div class="bar-row"><div class="bar-label">≤ 80 行</div><div class="bar-track"><div class="bar-fill" style="width:49.7%"></div></div><div class="bar-val">49.7%<span class="bar-note"></span></div></div>
+<div class="bar-row"><div class="bar-label">≤ 100 行</div><div class="bar-track"><div class="bar-fill" style="width:56.7%"></div></div><div class="bar-val">56.7%<span class="bar-note"></span></div></div>
+<div class="bar-row"><div class="bar-label">≤ 120 行</div><div class="bar-track"><div class="bar-fill" style="width:67.3%"></div></div><div class="bar-val">67.3%<span class="bar-note"></span></div></div>
+<div class="bar-row"><div class="bar-label">≤ 150 行</div><div class="bar-track"><div class="bar-fill" style="width:77.0%"></div></div><div class="bar-val">77.0%<span class="bar-note"></span></div></div>
+<div class="bar-row"><div class="bar-label">≤ 200 行</div><div class="bar-track"><div class="bar-fill" style="width:89.2%"></div></div><div class="bar-val">89.2%<span class="bar-note"></span></div></div>
+<div class="bar-row"><div class="bar-label">≤ 300 行</div><div class="bar-track"><div class="bar-fill" style="width:97.1%"></div></div><div class="bar-val">97.1%<span class="bar-note"></span></div></div>
+<p>读出来的事实：<strong>中位需求 80–90 行，p75 在 140–150</strong>。当前默认值 200 的代价是：每次不指定行数的调用（占 21.8%）都多付约 25% 的 token。若把默认值定为 <strong>150</strong>，能覆盖 77% 的需求，同时比 200 省一截。</p>
+
+<h3>3.3 三个被忽略的读需求</h3>
+<table>
+  <tr><th>历史里的动作</th><th>次数</th><th>说明了什么</th><th>API 上怎么接</th></tr>
+  <tr><td class="mono">wc -l</td><td>767</td><td>模型反复在问「这文件多长」—— 因为它不知道，只能另跑一条命令</td><td><code>read</code> 返回值里带上 <strong>total_lines</strong>，这类调用直接消失</td></tr>
+  <tr><td class="mono">tail -N</td><td>1802</td><td>多用于看日志 / 构建输出尾部，<strong>不是读文件</strong>（N 中位 12）；真正缺的是「文件末尾从哪行开始」</td><td>知道 total_lines 后 <code>start_line</code> 就能直接指向末尾，无需新工具</td></tr>
+  <tr><td class="mono">cat a b</td><td>683 段</td><td>同时看两个文件（常夹 <code>echo "=== x ==="</code> 做分隔）</td><td>不加 <code>paths[]</code>：两次调用更可控，也不破坏 KV 前缀</td></tr>
+  <tr><td class="mono">head -N</td><td>5705</td><td>绝大多数是<strong>管道截断</strong>（<code>grep | head -20</code>），不是读文件</td><td>不是 read 的需求，是 grep 的 <code>max_results</code> 承担的</td></tr>
+</table>
+
+<h2><span class="num">4</span>写的实证：历史里 AI 是怎么写文件的</h2>
+<p>13896 条 bash 里有 <strong>4306 条（31.0%）</strong>带写动作。分布如下：</p>
+<div class="bar-row"><div class="bar-label">python3 - &lt;&lt;&#x27;PY&#x27; 局部替换补丁</div><div class="bar-track"><div class="bar-fill" style="width:100.0%"></div></div><div class="bar-val">1730 次<span class="bar-note">old → new，78.2% 只改 1 个文件</span></div></div>
+<div class="bar-row"><div class="bar-label">cat &gt; file &lt;&lt;&#x27;EOF&#x27; 整文件写</div><div class="bar-track"><div class="bar-fill" style="width:26.7%"></div></div><div class="bar-val">462 次<span class="bar-note">目标 rs 138 / tsx 88 / md 74 / py 61 / ts 43</span></div></div>
+<div class="bar-row"><div class="bar-label">rm / mv / cp / mkdir / touch</div><div class="bar-track"><div class="bar-fill" style="width:24.9%"></div></div><div class="bar-val">431 次<span class="bar-note">文件系统操作</span></div></div>
+<div class="bar-row"><div class="bar-label">python heredoc 只读分析脚本</div><div class="bar-track"><div class="bar-fill" style="width:24.0%"></div></div><div class="bar-val">416 次<span class="bar-note">不改文件</span></div></div>
+<div class="bar-row"><div class="bar-label">cargo build / run</div><div class="bar-track"><div class="bar-fill" style="width:22.5%"></div></div><div class="bar-val">390 次<span class="bar-note">构建产物写入</span></div></div>
+<div class="bar-row"><div class="bar-label">curl -o / wget</div><div class="bar-track"><div class="bar-fill" style="width:18.3%"></div></div><div class="bar-val">316 次<span class="bar-note">下载</span></div></div>
+<div class="bar-row"><div class="bar-label">npm build / install</div><div class="bar-track"><div class="bar-fill" style="width:18.1%"></div></div><div class="bar-val">313 次<span class="bar-note">构建产物写入</span></div></div>
+<div class="bar-row"><div class="bar-label">python 整文件 write_text</div><div class="bar-track"><div class="bar-fill" style="width:8.3%"></div></div><div class="bar-val">143 次<span class="bar-note">生成 / 重写整篇（多为产物）</span></div></div>
+<div class="bar-row"><div class="bar-label">git 写操作</div><div class="bar-track"><div class="bar-fill" style="width:6.9%"></div></div><div class="bar-val">119 次<span class="bar-note">commit / add 等</span></div></div>
+<div class="bar-row"><div class="bar-label">&gt;&gt; 追加</div><div class="bar-track"><div class="bar-fill" style="width:4.2%"></div></div><div class="bar-val">73 次<span class="bar-note">低频</span></div></div>
+<div class="bar-row"><div class="bar-label">sed -i</div><div class="bar-track"><div class="bar-fill" style="width:1.0%"></div></div><div class="bar-val">18 次<span class="bar-note">近乎绝迹</span></div></div>
+<div class="bar-row"><div class="bar-label">tee</div><div class="bar-track"><div class="bar-fill" style="width:0.1%"></div></div><div class="bar-val">2 次<span class="bar-note">近乎绝迹</span></div></div>
+
+<h3>4.1 最重的一口锅：python heredoc 打补丁</h3>
+<p><strong>1730 条</strong> —— 每 8 条 bash 就有一条是「写个 python 脚本临时改文件」。这是缺 <code>edit</code> 工具的直接代价。更值得看的是这些补丁<strong>里面写了什么</strong>：</p>
+<div class="bar-row"><div class="bar-label">带 assert 自检</div><div class="bar-track"><div class="bar-fill" style="width:100.0%"></div></div><div class="bar-val">1291 条<span class="bar-note">74.6% —— 模型自己在检查「找不找得到」</span></div></div>
+<div class="bar-row"><div class="bar-label">replace(old, new, 1)</div><div class="bar-track"><div class="bar-fill" style="width:63.7%"></div></div><div class="bar-val">822 条<span class="bar-note">47.5% —— 自己在强制「只换第一处」</span></div></div>
+<div class="bar-row"><div class="bar-label">三引号多行锚点</div><div class="bar-track"><div class="bar-fill" style="width:41.4%"></div></div><div class="bar-val">535 条<span class="bar-note">30.9% —— 需要上下文消歧</span></div></div>
+<div class="bar-row"><div class="bar-label">text.count(old)</div><div class="bar-track"><div class="bar-fill" style="width:19.6%"></div></div><div class="bar-val">253 条<span class="bar-note">14.6% —— 自己在检查「唯一性」</span></div></div>
+<p>模型在 python 里手写的逻辑，恰恰就是一个 <code>edit</code> 工具该提供的语义：</p>
+<ul>
+  <li><code>assert old in text</code> → 找不到就报错（而不是静默写坏文件）</li>
+  <li><code>text.count(old) == 1</code> / <code>replace(old, new, 1)</code> → <strong>唯一命中</strong>才动手</li>
+  <li>三引号多行锚点（30.9%）→ 单行锚点不唯一，需要上下文消歧</li>
+</ul>
+<blockquote><p>这段自检代码每次都要模型重写一遍，还要额外吃 token。把这套语义做成工具契约，等于给模型卸掉一副担子。</p></blockquote>
+
+<h3>4.2 一次写几处、几个文件</h3>
+<p>一份 python 补丁里连做几次 replace：</p>
+<div class="bar-row"><div class="bar-label">1 次 replace</div><div class="bar-track"><div class="bar-fill" style="width:100.0%"></div></div><div class="bar-val">797 条<span class="bar-note">46.1%</span></div></div>
+<div class="bar-row"><div class="bar-label">2 次</div><div class="bar-track"><div class="bar-fill" style="width:47.1%"></div></div><div class="bar-val">375 条<span class="bar-note">21.7%</span></div></div>
+<div class="bar-row"><div class="bar-label">3 次</div><div class="bar-track"><div class="bar-fill" style="width:24.3%"></div></div><div class="bar-val">194 条<span class="bar-note">11.2%</span></div></div>
+<div class="bar-row"><div class="bar-label">4 次</div><div class="bar-track"><div class="bar-fill" style="width:17.1%"></div></div><div class="bar-val">136 条<span class="bar-note">7.9%</span></div></div>
+<div class="bar-row"><div class="bar-label">5 次</div><div class="bar-track"><div class="bar-fill" style="width:10.4%"></div></div><div class="bar-val">83 条<span class="bar-note">4.8%</span></div></div>
+<div class="bar-row"><div class="bar-label">≥ 6 次</div><div class="bar-track"><div class="bar-fill" style="width:18.2%"></div></div><div class="bar-val">145 条<span class="bar-note">8.4%</span></div></div>
+<table>
+  <tr><th>一份补丁涉及的文件数</th><th>补丁数</th><th>占比</th></tr>
+  <tr><td>1 个</td><td>1352</td><td>78.2%</td></tr>
+  <tr><td>2 个</td><td>181</td><td>10.5%</td></tr>
+  <tr><td>3+ 个</td><td>64</td><td>3.7%</td></tr>
+  <tr><td>未识别</td><td>131</td><td>7.6%</td></tr>
+</table>
+<blockquote><p>结论：<strong>同一文件多处替换是常态</strong>（54% 的补丁 ≥ 2 次 replace），所以 <code>edit</code> 必须支持 <code>edits[]</code> 数组 —— 否则每改一处就是一次完整往返（一次模型请求）。只有 3.7% 的补丁跨 3 个以上文件，所以 <code>edit</code> <strong>不做</strong>「一次改多个文件」。</p></blockquote>
+
+<h3>4.3 整文件写：体积差异巨大</h3>
+<dl class="kv">
+  <dt>cat &gt; heredoc</dt><dd>481 条，命令字节 <strong>中位 4851、p75 10516、最大 66308</strong> —— 是「写一整篇报告 / 一个新模块」，不是改一行</dd>
+  <dt>目标扩展名</dt><dd>rs 138 / tsx 88 / md 74 / py 61 / ts 43 / js 43 / html 29 / astro 25 / css 20</dd>
+  <dt>写入位置</dt><dd>仓库源码 1232 / <code>reports/</code> 产物 427 / <code>/tmp</code> 71</dd>
+  <dt>写后校验</dt><dd><strong>642 条</strong>写在同一条命令里紧接 <code>cargo</code> / <code>npm</code> / <code>tsc</code> 校验 —— 模型期望「写完马上知道对不对」</dd>
+</dl>
+
+<h2><span class="num">5</span>现有工具的诊断</h2>
+<p>把 3931 次读类工具的入参摊开看，问题很清楚：</p>
+<table>
+  <tr><th>工具</th><th>调用</th><th>参数使用</th><th>问题</th></tr>
+  <tr>
+    <td class="mono">read</td><td>1829</td>
+    <td class="mono">path 1829 · line_count 1394 · start_line 1320 · <strong>limit 3</strong></td>
+    <td>3 次把「最大行数」写成 <code>limit</code> —— 参数名不是模型的肌肉记忆</td>
+  </tr>
+  <tr>
+    <td class="mono">read_file</td><td>1779</td>
+    <td class="mono">path 1779 · line_count 1424 · start_line 1412 · <strong>count 4</strong></td>
+    <td>4 次写成 <code>count</code>；<strong>且与 read 是同一个核 <code>read_text_range</code> 的两个入口</strong></td>
+  </tr>
+  <tr>
+    <td class="mono">grep</td><td>323</td>
+    <td class="mono">pattern 323 · path 258 · max_results 122 · glob 50 · files_only 24 · <strong>output_mode 1 / -n 1 / context 1</strong></td>
+    <td>有 1 次整套照搬了 Claude Code 的参数名（<code>output_mode</code> / <code>-n</code> / <code>context</code>）</td>
+  </tr>
+</table>
+
+<h3>5.1 两个更值得注意的事实</h3>
+<div class="cards">
+  <div class="card">
+    <div class="big">323 <small>vs 5831</small></div>
+    <p>grep 工具被调 323 次，而 bash 里的 grep / rg 是 5831 次 —— <strong>94.7% 的搜索发生在 bash 里</strong>。这不是 schema 好坏的问题（grep 的 9 个参数里有 7 个都被用过），而是「模型不觉得该用它」。</p>
+  </div>
+  <div class="card">
+    <div class="big">4.0% <small>绝对路径</small></div>
+    <p>read 的 path 里 73/1832 是绝对路径（grep 10.0%）。现有的「根内绝对路径自动翻译」兼容垫片是有用的，<strong>必须保留</strong>。</p>
+  </div>
+</div>
+<p><strong>结论</strong>：<code>read</code> 与 <code>read_file</code> 应当合并成一个（保留 <code>read</code>）；<code>grep</code> 的参数名<strong>不要改</strong>（改 schema 收益 0.2%、破坏已有 3600 次调用的肌肉记忆），要改的是 <strong>description 和系统提示里的引导</strong>。</p>
+
+<h2><span class="num">6</span>搜索算读的一种吗</h2>
+<p class="lead">算。但它不是「另一个读工具」，而是<strong>读的三个层次里最上面那一层</strong>。</p>
+<p>把历史里的动作按「离文件有多远」排一下，会得到一条很干净的分层：</p>
+<table>
+  <tr><th>层</th><th>动作</th><th>工具</th><th>历史里的量</th><th>返回的是什么</th></tr>
+  <tr><td>定位层</td><td>「哪几个文件、第几行有关系」</td><td class="mono">grep</td><td>bash 5831 + 工具 323</td><td><strong>位置索引</strong>（path:line:text），不是内容本身</td></tr>
+  <tr><td>精读层</td><td>「把那一段给我」</td><td class="mono">read</td><td>bash sed/head 10366 + 工具 3608</td><td><strong>内容区间</strong>（带行号）</td></tr>
+  <tr><td>改写层</td><td>「把这一处换成那样」</td><td class="mono">edit</td><td>bash python 补丁 1730 <em>（待收编）</em></td><td><strong>差分</strong>（改了哪几行）</td></tr>
+  <tr><td>重写层</td><td>「整篇重来」</td><td class="mono">write</td><td>bash heredoc 605 <em>（待收编）</em></td><td><strong>写入统计</strong>（多少行、新建还是覆盖）</td></tr>
+</table>
+
+<h3>6.1 为什么是「算，但要分开」</h3>
+<div class="cards">
+  <div class="card">
+    <h4>为什么语义上算读</h4>
+    <ul>
+      <li>历史里的搜索几乎<strong>总是</strong>和读连在一起：<code>grep -rn x . | head -20</code>，返回结果直接被当内容用</li>
+      <li>两者的<strong>边界是同一个</strong>：都在 workspace root 内、都尊重 ignore 规则、都拒绝 secret 文件</li>
+      <li>两者的<strong>循环是同一条</strong>：grep 出「第 123 行」→ read 用 <code>start_line=123</code> 接着读</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h4>为什么实现上要分开</h4>
+    <ul>
+      <li><strong>参数面完全不同</strong>：搜索要 pattern / glob / case_insensitive / include_hidden；精读要 start_line / line_count。合并 = 一个 12 参的工具，两组参数互斥，schema 还变长</li>
+      <li><strong>输出语义不同</strong>：搜索是<strong>稀疏</strong>的（命中的行），精读是<strong>连续</strong>的（区间）。截断逻辑、上限单位都不同（<code>max_results</code> vs <code>line_count</code>）</li>
+      <li><strong>模型的心智模型分得清</strong>：bash 里 grep 5831 次、sed/head 10366 次，从来没有「用一个命令同时搜索和读」的习惯</li>
+    </ul>
+  </div>
+</div>
+<blockquote><p>所以设计原则是：<strong>分开工具，统一语义</strong>。让 grep 返回的每一条 <code>path:line:text</code> 都能被 read 的 <code>start_line</code> 直接消费，让两者的截断提示用同一句「怎么继续」。</p></blockquote>
+
+<h3>6.2 一条可以直接落地的细节</h3>
+<p>既然搜索是定位层，<strong>grep 的输出末尾就不该是「结束」，而该是「接头暗号」</strong>：</p>
+<pre><span class="c"># grep 命中 3 条之后</span>
+... 3 matches in 2 files
+<span class="c"># 下一步：read(path="...", start_line=123, line_count=60)</span></pre>
+<p>反过来 read 截断时也应该提示「还有 N 行，用 start_line=... 继续」。历史里模型自己用 <code>head</code> 把 grep 截断（40.8% 的 pipeline 接 head），说明它<strong>本来就在做这个判断</strong> —— 工具把这句提示替它写好，就能少写一条命令。</p>
+
+<h2><span class="num">7</span>API 定义</h2>
+<p class="lead">四个工具。已有两个（read 微调、grep 基本不动），新增两个（write、edit）。下面每个都给到可直接落地的 JSON Schema。</p>
+
+<h3>7.1 <code>read</code> — 精读（改 3 处，不新增工具）<span class="tag">调整</span></h3>
+<pre>{
+  <span class="k">"name"</span>: <span class="s">"read"</span>,
+  <span class="k">"description"</span>: <span class="s">"按行读工作区里的文件。返回带行号的文本；图片 / PDF 交给聊天界面展示，
+    你只拿到一行描述。读到末尾会给出续读提示。读大文件前先用 grep 定位，再 read 相关区间。"</span>,
+  <span class="k">"parameters"</span>: {
+    <span class="k">"type"</span>: <span class="s">"object"</span>,
+    <span class="k">"required"</span>: [<span class="s">"path"</span>],
+    <span class="k">"properties"</span>: {
+      <span class="k">"path"</span>:       { <span class="k">"type"</span>: <span class="s">"string"</span>,  <span class="c">// 工作区相对路径；根内绝对路径自动翻译；根外拒绝</span> },
+      <span class="k">"start_line"</span>: { <span class="k">"type"</span>: <span class="s">"integer"</span>, <span class="k">"minimum"</span>: 1, <span class="k">"default"</span>: 1 },
+      <span class="k">"line_count"</span>: { <span class="k">"type"</span>: <span class="s">"integer"</span>, <span class="k">"minimum"</span>: 1, <span class="k">"maximum"</span>: 2000, <span class="k">"default"</span>: 150 }
+    }
+  }
+}</pre>
+<p><strong>三处改动：</strong></p>
+<ol>
+  <li><strong>默认 <code>line_count</code> 200 → 150</strong>。数据：需求中位 80、p75 140，150 覆盖 77% 的调用，同时每次少付 25% token。</li>
+  <li><strong>返回值补 <code>total_lines</code></strong>（被截断时再给「还剩 N 行」）。直接消掉 767 次 <code>wc -l</code>。</li>
+  <li><strong>合并 <code>read_file</code></strong> —— 同一个 <code>read_text_range</code> 的两个入口，留一个。</li>
+</ol>
+<p><strong>返回格式</strong>（保持纯文本，不改成 JSON）：</p>
+<pre><span class="c"># read(path="crates/x/src/a.rs", start_line=120, line_count=60)</span>
+crates/x/src/a.rs  (total 742 lines)
+   120| pub fn resolve_root(...)
+   121|     ...
+   ...
+   179| }
+<span class="c"># truncated at line 179 — next: start_line=180 (还剩 563 行)</span></pre>
+<p><strong>不提议</strong>：加 <code>offset</code> / <code>limit</code> / <code>count</code> 别名（3+4 次误用占 0.2%，收益不抵 schema 变长）；加 <code>paths[]</code> 多文件读（683 段 cat 多文件看似多，实为对比，两次调用更可控）。</p>
+
+<h3>7.2 <code>grep</code> — 定位（参数不动，改引导）<span class="tag">保持</span></h3>
+<pre>{
+  <span class="k">"name"</span>: <span class="s">"grep"</span>,
+  <span class="k">"parameters"</span>: {
+    <span class="k">"pattern"</span>: <span class="s">"string (required)"</span>,
+    <span class="k">"path"</span>: <span class="s">"string?"</span>, <span class="k">"glob"</span>: <span class="s">"string?"</span>,
+    <span class="k">"case_insensitive"</span>: <span class="s">"bool?"</span>, <span class="k">"fixed_strings"</span>: <span class="s">"bool?"</span>,
+    <span class="k">"files_only"</span>: <span class="s">"bool?"</span>, <span class="k">"max_results"</span>: <span class="s">"int?"</span>,
+    <span class="k">"include_ignored"</span>: <span class="s">"bool?"</span>, <span class="k">"include_hidden"</span>: <span class="s">"bool?"</span>
+  }
+}</pre>
+<p><strong>三项决定：</strong></p>
+<ul>
+  <li><strong>不加 <code>context_lines</code></strong>（-A/-B/-C 在 5831 次搜索里只出现 97 次 = 1.7%）。要上下文就 grep 出位置再 read，这本来就是两个工具的配合方式。</li>
+  <li><strong>不加 <code>offset</code> 分页</strong>（无使用证据）。</li>
+  <li><strong>要补的是「为什么不用它」</strong>：只有 323 / 6154 = 5.3% 的搜索走了工具。建议在 grep 输出末尾附 next-step，并在 read 的 description 里明确「先 grep 定位再 read」。</li>
+</ul>
+
+<h3>7.3 <code>write</code> — 整文件重写（新）<span class="tag new">新增</span></h3>
+<pre>{
+  <span class="k">"name"</span>: <span class="s">"write"</span>,
+  <span class="k">"description"</span>: <span class="s">"新建一个文件，或用完整内容覆盖已有文件。只用于整篇内容；
+    要改已有文件的一小部分请用 edit（不要为了改一行重发整篇）。自动创建缺失的父目录。
+    路径必须在工作区内。"</span>,
+  <span class="k">"parameters"</span>: {
+    <span class="k">"type"</span>: <span class="s">"object"</span>,
+    <span class="k">"required"</span>: [<span class="s">"path"</span>, <span class="s">"content"</span>],
+    <span class="k">"properties"</span>: {
+      <span class="k">"path"</span>:    { <span class="k">"type"</span>: <span class="s">"string"</span> },
+      <span class="k">"content"</span>: { <span class="k">"type"</span>: <span class="s">"string"</span>, <span class="c">// 完整文件内容（UTF-8 文本）</span> }
+    }
+  }
+}</pre>
+<p><strong>语义契约：</strong></p>
+<ul>
+  <li><strong>整篇覆盖</strong>，不做 <code>append</code>（历史里 <code>&gt;&gt;</code> 只用 73 次 = 1.7%，需要追加就用 edit 找锚点，或者干脆写完整篇）。</li>
+  <li><strong>自动建父目录</strong>（历史里 mkdir 被单独调了 431 次）。</li>
+  <li><strong>返回写入统计</strong>：<code>written 412 lines, 14832 bytes (new file)</code> 或 <code>overwrote 412 → 415 lines</code>。覆盖已有文件时若行数骤减（800 行掉到 40 行），<strong>在返回里显式警告</strong> —— 这是历史里最常见的自伤。</li>
+  <li><strong>边界与 read 一致</strong>：workspace root 内、拒绝二进制（content 是文本）；secret 文件仍可写（写 <code>.env</code> 是用户的合法意图）。</li>
+</ul>
+
+<h3>7.4 <code>edit</code> — 局部替换（新）<span class="tag new">新增</span></h3>
+<pre>{
+  <span class="k">"name"</span>: <span class="s">"edit"</span>,
+  <span class="k">"description"</span>: <span class="s">"在已有文件里做精确文本替换。old 必须与文件内容逐字符一致（含缩进），
+    并且默认只允许唯一命中；多处重复的文本用 replace_all。一次调用可以带多条 edits（按顺序应用）。
+    找不到或命中多处都会报错并给出行号，不会静默写入。"</span>,
+  <span class="k">"parameters"</span>: {
+    <span class="k">"type"</span>: <span class="s">"object"</span>,
+    <span class="k">"required"</span>: [<span class="s">"path"</span>, <span class="s">"edits"</span>],
+    <span class="k">"properties"</span>: {
+      <span class="k">"path"</span>: { <span class="k">"type"</span>: <span class="s">"string"</span> },
+      <span class="k">"edits"</span>: {
+        <span class="k">"type"</span>: <span class="s">"array"</span>, <span class="k">"minItems"</span>: 1, <span class="k">"maxItems"</span>: 20,
+        <span class="k">"items"</span>: {
+          <span class="k">"type"</span>: <span class="s">"object"</span>,
+          <span class="k">"required"</span>: [<span class="s">"old"</span>, <span class="s">"new"</span>],
+          <span class="k">"properties"</span>: {
+            <span class="k">"old"</span>:         { <span class="k">"type"</span>: <span class="s">"string"</span>, <span class="c">// 要被替换的原文（可多行）</span> },
+            <span class="k">"new"</span>:         { <span class="k">"type"</span>: <span class="s">"string"</span>, <span class="c">// 替换后的文本；空串 = 删除</span> },
+            <span class="k">"replace_all"</span>: { <span class="k">"type"</span>: <span class="s">"boolean"</span>, <span class="k">"default"</span>: false }
+          }
+        }
+      }
+    }
+  }
+}</pre>
+<p class="lead">这个 schema 里每一个字段都能对上一条历史数据：</p>
+<table>
+  <tr><th>契约</th><th>历史依据</th></tr>
+  <tr><td><strong>唯一命中，否则报错</strong></td><td>74.6% 的 python 补丁自带 <code>assert</code>，14.6% 显式 <code>count(old)</code> —— 模型每次都在手写这条检查</td></tr>
+  <tr><td><strong>支持多行 old</strong></td><td>30.9% 的补丁用三引号多行锚点 —— 单行锚点撞车时，上下文是唯一消歧手段</td></tr>
+  <tr><td><strong>edits 数组</strong></td><td>54% 的补丁含 ≥2 次 replace；78.2% 只改 1 个文件 —— 数组能把这 54% 从多次往返压成 1 次</td></tr>
+  <tr><td><strong><code>replace_all</code></strong></td><td>47.5% 的补丁写 <code>replace(old, new, 1)</code> → 模型认识到「同名多处」是真实问题，需要显式开关</td></tr>
+  <tr><td><strong>返回差分</strong></td><td>642 条写在写完立刻 cargo / npm 校验 —— 模型需要马上知道改了哪几行</td></tr>
+  <tr><td><strong>失败给行号</strong></td><td>模型在 python 里 <code>raise</code> / print「找不到」1285 次 —— 它需要知道「错在哪」才能下一轮改对</td></tr>
+</table>
+<p><strong>错误语义（关键，决定模型能不能自己修好）</strong>：</p>
+<pre><span class="c"># 0 命中</span>
+{"error": "edit_failed", "reason": "old not found",
+ "path": "crates/x/src/a.rs",
+ "hint": "该片段未出现；最接近的位置在第 184 行：\n   184| pub fn resolve_root(...)"}
+
+<span class="c"># 多次命中</span>
+{"error": "edit_failed", "reason": "old matched 3 times",
+ "path": "crates/x/src/a.rs",
+ "matches": [184, 302, 517],
+ "hint": "给 old 加上下文使其唯一，或设 replace_all=true"}</pre>
+<p><strong>成功返回</strong>：</p>
+<pre>{"path": "crates/x/src/a.rs", "edits_applied": 2,
+ "changed": [{"line": 184, "removed": 1, "added": 1},
+             {"line": 302, "removed": 3, "added": 4}],
+ "total_lines": 742}</pre>
+
+<h2><span class="num">8</span>没做的设计，以及为什么没做</h2>
+<p>这些都在数据里被检查过，结论是「不做」。列在这里，免得下次又绕回来。</p>
+<table>
+  <tr><th>候选设计</th><th>数据</th><th>结论</th></tr>
+  <tr><td>统一的 <code>apply_patch</code>（diff 文本）替掉 write + edit</td><td>历史里模型<strong>自己发明</strong>了两种办法（heredoc 整写 605 次 vs python 补丁 1730 次）</td><td><span class="tag no">不做</span>统一 diff 格式对模型更难写对，且会让 write 的「整篇生成」退化</td></tr>
+  <tr><td><code>write</code> 加 <code>append</code></td><td><code>&gt;&gt;</code> 73 次 = 1.7%</td><td><span class="tag no">不做</span>低频，且有 edit 兜底</td></tr>
+  <tr><td><code>read</code> 支持 <code>paths[]</code> 多文件</td><td>cat 多文件 683 段</td><td><span class="tag no">不做</span>两次调用更可控；多文件输出会混掉行号上下文</td></tr>
+  <tr><td><code>read</code> 加 <code>offset</code> / <code>limit</code> 别名</td><td>误用 3+4 次（0.2%）</td><td><span class="tag no">不做</span>schema 多两个字段、每次请求都付 token，收益太低</td></tr>
+  <tr><td><code>grep</code> 加 <code>context_lines</code></td><td>-A/-B/-C 只 97/5831 = 1.7%</td><td><span class="tag no">不做</span>用 read 精读更准</td></tr>
+  <tr><td>单独做 <code>delete</code> / <code>move</code> 工具</td><td>rm / mv / cp / mkdir 431 次（多为临时文件与清理）</td><td><span class="tag no">不做</span>仍在 bash 里，收益不够</td></tr>
+  <tr><td><code>sed -i</code> 作为写入手段</td><td>18 次，已被 python 补丁完全取代</td><td><span class="tag no">不做</span>正则替换不可控，正是要收编的对象</td></tr>
+  <tr><td>保留 <code>read_file</code> 与 <code>read</code> 并存</td><td>同一内核 <code>read_text_range</code> 的两个入口</td><td><span class="tag yes">合并</span>两个描述说同一件事，模型还得选一个</td></tr>
+</table>
+
+<h2><span class="num">9</span>落地顺序与风险</h2>
+<h3>9.1 顺序</h3>
+<div class="cards">
+  <div class="card">
+    <h4>1. 收编 edit <small>收益最大</small></h4>
+    <p>1730 条 python 补丁 / 74.6% 手写自检 —— 一条工具就能删掉历史里 <strong>12.4%</strong> 的全部 bash 命令。</p>
+  </div>
+  <div class="card">
+    <h4>2. 收编 write</h4>
+    <p>605 条整写，且能顺带干掉 431 次 mkdir（自动建目录）。</p>
+  </div>
+  <div class="card">
+    <h4>3. read 三处修补</h4>
+    <p>total_lines 消掉 767 次 <code>wc -l</code>；默认窗口 150；合并 read_file。</p>
+  </div>
+  <div class="card">
+    <h4>4. grep 引导</h4>
+    <p>参数不动，只改 description + 输出末尾 next-step。</p>
+  </div>
+</div>
+
+<h3>9.2 风险与前置约束</h3>
+<ul>
+  <li><strong>KV 前缀</strong>：四个工具一旦进 <code>definitions()</code>，工具表就变长 —— 但这只触发一次，之后稳定（<code>ToolManager::definitions()</code> 已按名排序）。真正要守的是「不要再改参数名」。</li>
+  <li><strong>写边界是新的安全面</strong>：read 只有「读出去」的风险，write / edit 是「写进来」。必须复用 <code>WorkSpace::resolve</code> 的同一条边界（根内、拒绝 <code>..</code> 逃逸、绝对路径翻译），<strong>不能</strong>为了省事用 <code>std::fs::write</code> 裸写。</li>
+  <li><strong>写后校验</strong>：642 次「写完立刻 cargo / npm」说明模型在自检。工具不需要替它跑构建，但返回里必须给够信息（改了哪几行、行数变化），否则模型只能再 read 一遍。</li>
+  <li><strong>不做正则</strong>：<code>edit</code> 不要做正则 / 模糊匹配（否则「换个片段」会变成猜谜）。唯一命中 + 精确匹配，把消歧交回给模型。</li>
+</ul>
+
+<div class="foot">
+  <p>数据来源：<code>~/.reinsman/workspaces/*/sessions/*.jsonl</code> 与 <code>~/.reinsman/bots/*/sessions/*.jsonl</code>（294 个文件、40353 行，只读扫描）。
+  统计脚本与中间产物在 <code>/tmp/rcmd/</code>。相关报告：<code>reports/session-bash-command-analysis.html</code>。</p>
+  <p>2026 · 生成自本机会话日志，未修改任何会话数据。</p>
+</div>
+</div></body></html>
