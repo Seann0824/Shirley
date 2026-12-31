@@ -55,6 +55,10 @@ pub(crate) mod skills;
 pub(crate) mod subagent;
 pub(crate) mod tools;
 
+// ── eval harness (feature-gated: `cargo eval locomo ...`) ──────────────────
+#[cfg(feature = "eval")]
+pub(crate) mod eval;
+
 // ── domain & infrastructure (files live in subdirectories; flat paths are
 //    re-exported below for backwards compatibility) ─────────────────────────
 pub(crate) mod domain;
@@ -133,4 +137,18 @@ pub fn run() -> Result<(), AgentError> {
     .map_err(|error| AgentError::Other(Box::new(error)))?;
 
     Ok(())
+}
+
+/// Entry point for the `reinsman-eval` binary (`eval` feature only).
+///
+/// Drives the application-layer memory module through a minimal SDK `Agent`
+/// (no system prompt, no tools, no compaction). See `docs/eval-harness.md`.
+///
+/// # Errors
+///
+/// Never returns an error: the exit code carries the verdict (`0` ok, `1` gate regression, `2` failure).
+#[cfg(feature = "eval")]
+#[must_use]
+pub fn run_eval() -> std::process::ExitCode {
+    eval::main()
 }

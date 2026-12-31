@@ -103,6 +103,32 @@ pub struct AgentFactory {
     subagent_default_timeout_ms: u64,
 }
 
+/// Where assembly reads its configuration from and writes its runtime state.
+///
+/// Production keeps both at [`crate::storage::global_root`] (`~/.reinsman`). An isolated caller
+/// (the eval harness, tests) points `data_root` at a scratch directory, so a run cannot touch the
+/// real `~/.reinsman` -- personal memory, sessions, projects, `projects.json` -- while
+/// `config_root` still points at the user's real `config.toml` when the run should use the real
+/// model credentials.
+#[derive(Debug, Clone)]
+pub(crate) struct AssemblyRoots {
+    /// Data root: [`crate::storage::StoragePaths`] derives memory / workspace state / artifacts from it.
+    pub data_root: PathBuf,
+    /// Config root: `<root>/config.toml` is read for the model settings.
+    pub config_root: PathBuf,
+}
+
+impl AssemblyRoots {
+    /// Both roots equal to `global` -- the production layout (and what the tests used before the
+    /// two were separable).
+    pub fn at(global: PathBuf) -> Self {
+        Self {
+            data_root: global.clone(),
+            config_root: global,
+        }
+    }
+}
+
 impl AgentFactory {
     /// Assemble all runtime dependencies. The working dir is decided by [`crate::prompt::workspace_root`].
     pub fn assemble(working_dir: PathBuf) -> Result<Self, AgentError> {
@@ -129,9 +155,26 @@ impl AgentFactory {
         extra_paths: Vec<PathBuf>,
         global_root: PathBuf,
     ) -> Result<Self, AgentError> {
-        let paths = crate::storage::StoragePaths::new(global_root, &working_dir)
+        Self::assemble_in(working_dir, extra_paths, AssemblyRoots::at(global_root))
+    }
+
+    /// Assemble with an explicit data root and config root (see [`AssemblyRoots`]).
+    ///
+    /// This is the seam the eval harness uses: the real factory (settings, curator model, memory
+    /// store, session catalog) with its state confined to a scratch data root, reading the user's
+    /// real `config.toml`.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "working_dir is stored as an owned PathBuf in the assembled factory"
+    )]
+    pub(crate) fn assemble_in(
+        working_dir: PathBuf,
+        extra_paths: Vec<PathBuf>,
+        roots: AssemblyRoots,
+    ) -> Result<Self, AgentError> {
+        let paths = crate::storage::StoragePaths::new(roots.data_root, &working_dir)
             .map_err(|error| AgentError::Other(Box::new(error)))?;
-        let settings = Settings::load(Some(&paths.global.join("config.toml")), &|key| {
+        let settings = Settings::load(Some(&roots.config_root.join("config.toml")), &|key| {
             std::env::var(key).ok()
         })
         .map_err(|error| AgentError::Other(Box::new(error)))?;
@@ -293,10 +336,7 @@ impl AgentFactory {
 
         // Memory (application-layer capability): one `MemoryRuntime` per `Agent` (an independent query slot,
         // so concurrent sessions do not interfere), sharing the same memory dirs (global + workspace).
-        let memory = Arc::new(MemoryRuntime::with_embedder(
-            self.memory_store(),
-            self.embedder.clone(),
-        ));
+        let memory = self.memory_runtime();
 
         // `ToolManager` is not `Clone`; each `Agent` build creates a fresh one and re-registers tools:
         // tool definitions are stable (prefix-cache friendly), and `on_register` hooks (e.g. web_search's
@@ -478,6 +518,32 @@ impl AgentFactory {
     /// This factory's memory store (global + workspace multi-root; reads merge, writes land in the primary root).
     pub fn memory_store(&self) -> MemoryStore {
         MemoryStore::with_roots(self.memory_roots.clone())
+    }
+
+    /// Whether this factory will retrieve with embeddings (a configured `[memory] embedding_*`).
+    ///
+    /// The eval report records it, because "BM25 only" and "BM25 + vectors" are different systems.
+    pub fn has_embedder(&self) -> bool {
+        self.embedder.is_some()
+    }
+
+    /// The model name the curator will call (it may differ from the session model via `[memory]
+    /// curator_*`). Reported so a baseline cannot be compared across a curator swap by accident.
+    pub fn curator_model_name(&self, session_model: &ModelConfig) -> String {
+        build_curator_config(&self.curator_settings, session_model)
+            .map_or_else(|| session_model.model.clone(), |config| config.model)
+    }
+
+    /// One fresh [`MemoryRuntime`] over this factory's memory roots.
+    ///
+    /// The single place that wires the embedder into the runtime: `build_agent_with` (one runtime per
+    /// session) and the eval harness (`crates/reinsman/src/eval/`) must see the same retrieval
+    /// behaviour, so neither of them assembles the runtime on its own.
+    pub fn memory_runtime(&self) -> Arc<MemoryRuntime> {
+        Arc::new(MemoryRuntime::with_embedder(
+            self.memory_store(),
+            self.embedder.clone(),
+        ))
     }
 
     /// Trigger one incremental curation at session end (`docs/memory.md` §5.1).

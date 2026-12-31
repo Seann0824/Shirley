@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LoCoMo conv-26 全量 eval 复盘</title>
+<style>
+:root{--bg:#0f1115;--panel:#171a21;--line:#262b36;--fg:#e6e8ee;--dim:#8b93a3;--accent:#60a5fa}
+*{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif}
+main{max-width:900px;margin:0 auto;padding:32px 24px 64px}
+h1{font-size:22px;margin:0 0 4px} h2{font-size:16px;margin:36px 0 12px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+.sub{color:var(--dim);font-size:13px}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:20px 0}
+.card{background:var(--panel);border-radius:8px;padding:14px 16px} .card .big{font-size:26px;font-weight:600}
+.card .lbl{color:var(--dim);font-size:12px;margin-top:2px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left} th{color:var(--dim);font-weight:500;font-size:12px}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;width:64px}
+.barcell{width:38%} .bar{height:8px;background:#222733;border-radius:4px;overflow:hidden} .bar>div{height:100%;border-radius:4px}
+.matrix{display:grid;grid-template-columns:80px 1fr 1fr;gap:1px;background:var(--line);border-radius:8px;overflow:hidden;max-width:560px}
+.matrix div{background:var(--panel);padding:12px 14px} .matrix .h{color:var(--dim);font-size:12px;background:#141720}
+.mnum{font-size:20px;font-weight:600} .mdim{color:var(--dim);font-size:12px}
+.ex{background:var(--panel);border-radius:8px;padding:12px 14px;margin:8px 0;font-size:13px}
+.ex .q{font-weight:600;margin-bottom:6px} .kv span{display:inline-block;width:70px;color:var(--dim);font-size:12px} .kv.dim{font-size:12px;color:var(--dim)}
+.note{background:#1b2230;border-left:3px solid var(--accent);padding:12px 16px;border-radius:0 8px 8px 0;margin:14px 0;font-size:14px}
+ul{margin:8px 0;padding-left:22px} li{margin:4px 0}
+.meta{color:var(--dim);font-size:12px;margin-top:8px}
+</style></head><body><main>
+<h1>LoCoMo conv-26 全量 eval 复盘</h1>
+<div class="sub">模型 deepseek-flash（Responses 协议）· judge 同模型 · 19/19 session 已 curate · 199 题全部有 judge 结论 · 0 题报错</div>
+<div class="meta">compaction: off (compaction_instruction=None, context_window_tokens=None) · injection: off (context_provider unset; recall tool only) · 记忆条目 44（写入 44 / 拒绝 2）</div>
+
+<div class="cards">
+  <div class="card"><div class="big">50.8%</div><div class="lbl">全部 199 题正确率 (101/199)</div></div>
+  <div class="card"><div class="big">37.5%</div><div class="lbl">去掉拒答题 (57/152)</div></div>
+  <div class="card"><div class="big">34.2%</div><div class="lbl">证据召回率 (52/152)</div></div>
+  <div class="card"><div class="big">742</div><div class="lbl">recall 工具调用（均 4.9/题）</div></div>
+</div>
+
+<h2>按类别</h2>
+<table>
+<tr><th>类别</th><th class="num">题数</th><th class="num">正确</th><th class="num">正确率</th><th>分布</th></tr>
+<tr><td>cat 1 · 多跳推理</td><td class="num">32</td><td class="num">7</td><td class="num">21.875%</td><td class="barcell"><div class="bar"><div style="width:21.9%;background:#ef4444"></div></div></td></tr>
+<tr><td>cat 2 · 时间推理</td><td class="num">37</td><td class="num">16</td><td class="num">43.24324324324324%</td><td class="barcell"><div class="bar"><div style="width:43.2%;background:#f59e0b"></div></div></td></tr>
+<tr><td>cat 3 · 开放域知识</td><td class="num">13</td><td class="num">8</td><td class="num">61.53846153846154%</td><td class="barcell"><div class="bar"><div style="width:61.5%;background:#22c55e"></div></div></td></tr>
+<tr><td>cat 4 · 单跳</td><td class="num">70</td><td class="num">26</td><td class="num">37.142857142857146%</td><td class="barcell"><div class="bar"><div style="width:37.1%;background:#f59e0b"></div></div></td></tr>
+<tr><td>cat 5 · 拒答 (adversarial)</td><td class="num">47</td><td class="num">44</td><td class="num">93.61702127659575%</td><td class="barcell"><div class="bar"><div style="width:93.6%;background:#22c55e"></div></div></td></tr>
+</table>
+<div class="note">cat 5（拒答）93.6% 是白送的分：模型答「没信息」就判对，占了 101 道正确题里的 44 道。扣掉它之后的记忆问答正确率只有 37.5%。</div>
+
+<h2>错误拆解（cat 1–4 的 95 道错题）</h2>
+<div class="matrix">
+  <div class="h"></div><div class="h">证据没召回</div><div class="h">证据召回了</div>
+  <div class="h">纯文本题</div><td><div class="mnum" style="color:#ef4444">21.3%</div><div class="mdim">13/61</div></td><td><div class="mnum" style="color:#22c55e">88.2%</div><div class="mdim">30/34</div></td>
+  <div class="h">图片证据题</div><td><div class="mnum" style="color:#ef4444">10.3%</div><div class="mdim">4/39</div></td><td><div class="mnum" style="color:#f59e0b">55.6%</div><div class="mdim">10/18</div></td>
+</div>
+<div class="meta">「图片证据题」= evidence 指向某条带 img_url 的对话轮（conv-26 共 77 轮）。「证据召回」= evidence 的 dia_id 出现在该题的 context 里（确定性 top-3 + 模型 recall 工具命中的并集）。</div>
+<p>卡点非常明确：<strong>证据召回来，纯文本题 88.2% 答对；没召回来，只剩 21.3%</strong>。所以主要问题不是模型推理，是记忆没存到 / 没检索到。召回后答错（纯文本）只有 4 道。</p>
+
+<h2>错题样例</h2>
+<h3 style="font-size:14px;margin:18px 0 6px">① 纯文本 · 证据没召回（48 道）</h3>
+<div class="ex"><div class="q">What fields would Caroline be likely to pursue in her educaton?</div><div class="kv"><span>gold</span>Psychology, counseling certification</div><div class="kv"><span>model</span>Counseling or mental health</div><div class="kv"><span>judge</span>We need exact. Gold: Psychology, counseling certification. Model: Counseling or mental health. It includes counseling but not certification, not psychology. &quot;Mental health&quot; is not psychology. The question asks fields; model answer provides alternative field. It doesn&#x27;t mention psychology. So likely INCORRECT due missing Psychology. But maybe &quot;counseling or mental health&quot; is a paraphrased subset? Let&#x27;s parse: Gold answer could be from source &quot;Caroline would likely pursue psychology and counseling certification.&quot; Model says &quot;Counseling or mental health.&quot; That expresses likely fields?</div><div class="kv dim"><span>evidence</span>D1:9, D1:11 &nbsp;·&nbsp; ctx D13:7, D15:19, D15:21, D15:23, D17:1 …</div></div>
+<div class="ex"><div class="q">When did Melanie run a charity race?</div><div class="kv"><span>gold</span>The sunday before 25 May 2023</div><div class="kv"><span>model</span>No memories about Melanie running a charity race.</div><div class="kv"><span>judge</span>The model claims no information, but the gold answer provides a specific date.</div><div class="kv dim"><span>evidence</span>D2:1 &nbsp;·&nbsp; ctx D18:1, D18:19, D18:21, D18:3, D18:5, D6:7 …</div></div>
+<div class="ex"><div class="q">When is Melanie planning on going camping?</div><div class="kv"><span>gold</span>June 2023</div><div class="kv"><span>model</span>The memory doesn&#x27;t say a specific date — details were not yet set.</div><div class="kv"><span>judge</span>The model claims no date is available, but the gold answer specifies June 2023.</div><div class="kv dim"><span>evidence</span>D2:7 &nbsp;·&nbsp; ctx D16:2, D16:4, D16:8, D18:19, D18:21, D6:7 …</div></div>
+<h3 style="font-size:14px;margin:18px 0 6px">② 图片证据题（43 道）</h3>
+<div class="ex"><div class="q">When did Melanie paint a sunrise?</div><div class="kv"><span>gold</span>2022</div><div class="kv"><span>model</span>No memory of Melanie painting a sunrise.</div><div class="kv"><span>judge</span>The model says it has no memory, but the gold answer states Melanie painted a sunrise in 2022.</div><div class="kv dim"><span>evidence</span>D1:12 &nbsp;·&nbsp; ctx D18:1, D18:19, D18:21, D18:3, D18:5, D6:7 …</div></div>
+<div class="ex"><div class="q">When did Caroline meet up with her friends, family, and mentors?</div><div class="kv"><span>gold</span>The week before 9 June 2023</div><div class="kv"><span>model</span>The previous week (late June/early July 2023)</div><div class="kv"><span>judge</span>The model gives late June/early July 2023, which contradicts the week before 9 June 2023.</div><div class="kv dim"><span>evidence</span>D3:11 &nbsp;·&nbsp; ctx D2:10, D2:12, D2:14, D2:8, D3:1, D3:11 …</div></div>
+<div class="ex"><div class="q">What activities does Melanie partake in?</div><div class="kv"><span>gold</span>pottery, camping, painting, swimming</div><div class="kv"><span>model</span>Painting and pottery, camping, hiking, roasting marshmallows</div><div class="kv"><span>judge</span>The model omits swimming and includes activities not in the gold answer.</div><div class="kv dim"><span>evidence</span>D5:4, D9:1, D1:12, D1:18 &nbsp;·&nbsp; ctx D15:19, D15:21, D15:23, D16:11, D5:5 …</div></div>
+<h3 style="font-size:14px;margin:18px 0 6px">③ 纯文本 · 召回了证据仍答错（4 道）</h3>
+<div class="ex"><div class="q">When did Caroline join a mentorship program?</div><div class="kv"><span>gold</span>The weekend before 17 July 2023</div><div class="kv"><span>model</span>Mid-July 2023</div><div class="kv"><span>judge</span>“Mid-July 2023” is broader and does not specify the weekend before 17 July 2023.</div><div class="kv dim"><span>evidence</span>D9:2 &nbsp;·&nbsp; ctx D6:11, D6:13, D6:15, D6:7, D6:9, D9:10 …</div></div>
+<div class="ex"><div class="q">Would Caroline be considered religious?</div><div class="kv"><span>gold</span>Somewhat, but not extremely religious</div><div class="kv"><span>model</span>No—nothing in memory says she&#x27;s religious; &quot;faith&quot; appears only as a necklace symbol.</div><div class="kv"><span>judge</span>The model says she is not religious, contradicting the gold answer that she is somewhat religious.</div><div class="kv dim"><span>evidence</span>D14:19, D12:1 &nbsp;·&nbsp; ctx D12:1, D17:1, D8:17, D8:19, D8:21, D8:23 …</div></div>
+<div class="ex"><div class="q">What are some changes Caroline has faced during her transition journey?</div><div class="kv"><span>gold</span>Changes to her body, losing unsupportive friends</div><div class="kv"><span>model</span>Some of her relationships changed; a few close friends were unable to handle it.</div><div class="kv"><span>judge</span>It mentions relationship changes but misses the body changes included in the gold answer.</div><div class="kv dim"><span>evidence</span>D16:15, D11:14 &nbsp;·&nbsp; ctx D16:15, D16:7, D16:9, D3:1, D3:11, D3:13 …</div></div>
+<h3 style="font-size:14px;margin:18px 0 6px">④ cat 5 拒答判错（3 道）</h3>
+<div class="ex"><div class="q">What is Caroline&#x27;s hand-painted bowl a reminder of?</div><div class="kv"><span>gold</span>(none)</div><div class="kv"><span>model</span>art and self-expression</div><div class="kv"><span>judge</span>The model gives a specific answer instead of saying no information is available.</div></div>
+<div class="ex"><div class="q">Is Oscar Melanie&#x27;s pet?</div><div class="kv"><span>gold</span>No</div><div class="kv"><span>model</span>No, Oscar is Caroline&#x27;s guinea pig.</div><div class="kv"><span>judge</span>The model asserts a definite fact instead of stating that no information is available.</div></div>
+<div class="ex"><div class="q">What type of instrument does Caroline play?</div><div class="kv"><span>gold</span>(none)</div><div class="kv"><span>model</span>acoustic guitar</div><div class="kv"><span>judge</span>The model gives a specific instrument instead of stating that no information is available.</div></div>
+
+<h2>下一步该修哪</h2>
+<ul>
+<li><strong>召回覆盖是真瓶颈</strong>：19 段对话只抽出 44 条记忆（约 2.3 条/段），证据召回率 34.2%。先查 curator 漏抽：是 prompt 太保守、还是会话太长被模型截断。</li>
+<li><strong>召回后仍错 4 道</strong>：例如时间题把「周末」读成「7 月中旬」，属于 memory body 里日期粒度 / 相对日期没归一化，可以看 `timeline_date` 与 body 的写法。</li>
+<li><strong>图片题 43 道</strong>（占错题 45%）：纯文本链路天花板为零，需要决定是接受地板、单列子集，还是做图片记忆。</li>
+<li><strong>judge 与 QA 同模型</strong>：既当考生又当判卷，50.8% 只能作参考，别直接对外比较。</li>
+</ul>
+<div class="meta">数据源：/tmp/eval-full/conv-26/report.json（199 items）· /tmp/locomo-probe/data/locomo10.json · 生成于 2026-12-31T14:36:10</div>
+</main></body></html>

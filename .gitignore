@@ -19,3 +19,5 @@ outputs
 # 本地构建/zig 缓存（交叉编译临时目录）
 .tmp
 .agent
+# eval run artifacts (session jsonl / isolated memory / reports)
+/eval-out

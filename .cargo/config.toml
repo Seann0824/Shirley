@@ -6,3 +6,5 @@
 desktop = "run --features desktop -- --desktop"
 # 终端 TUI 界面（默认模式，无需任何参数）
 tui = "run"
+# In-repo eval driver (feature `eval`, bin `reinsman-eval`): `cargo eval locomo run --sample conv-26`
+eval = "run --features eval --bin reinsman-eval --"
