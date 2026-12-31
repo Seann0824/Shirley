@@ -25,6 +25,7 @@ export function AppLayout({
   sidebarCollapsed,
   onToggleSidebar,
   onNewChat,
+  viewTabs,
   sidebar,
   children,
 }: {
@@ -33,6 +34,8 @@ export function AppLayout({
   sidebarCollapsed: boolean;
   onToggleSidebar: () => void;
   onNewChat: () => void;
+  /** The session-level chat / trajectory switch, right after the name while collapsed. */
+  viewTabs?: ReactNode;
   /** The sidebar: a global column kept mounted across every page. */
   sidebar: ReactNode;
   /** The current page — swapped, never stacked. */
@@ -66,6 +69,7 @@ export function AppLayout({
             <span data-tauri-drag-region className="min-w-0 truncate pl-2 text-body-sm text-ink">
               {title}
             </span>
+            {viewTabs}
           </div>
         )}
       </div>

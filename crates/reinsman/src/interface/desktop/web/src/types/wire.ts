@@ -147,3 +147,47 @@ export type StateSnapshotWire = {
   /** True when the source that produced this snapshot is gone (render muted). */
   stale: boolean;
 };
+
+// ---------------------------------------------------------------------------
+// Session trajectory (raw session log, read off disk)
+// ---------------------------------------------------------------------------
+
+/** One tool call recorded in an assistant log line (aligned with Rust `TrajectoryToolCallWire`). */
+export type TrajectoryToolCallWire = {
+  id: string;
+  name: string;
+  arguments: string;
+};
+
+/**
+ * One line of the raw session log (aligned with the Rust `TrajectoryEntryWire`).
+ *
+ * `index` is the **line position in the append-only log** — the log carries no timestamp, so
+ * line order is the only time axis. Unlike `ItemWire` (the chat transcript, already collapsed
+ * and compaction-aware), this keeps every recorded line: system prompts, reasoning content,
+ * tool calls, tool results and context summaries.
+ */
+export type TrajectoryEntryWire =
+  | { role: "system"; index: number; content: string }
+  | { role: "user"; index: number; content: string; images: number }
+  | {
+      role: "assistant";
+      index: number;
+      content: string | null;
+      reasoning: string | null;
+      tool_calls: TrajectoryToolCallWire[];
+    }
+  | { role: "tool"; index: number; tool_call_id: string; content: string; images: number }
+  | { role: "context_summary"; index: number; content: string };
+
+/** A window of the raw log (aligned with the Rust `TrajectoryWindowWire`). */
+export type TrajectoryWindowWire = {
+  session: string;
+  /** Total line count of the log; the UI uses it to know whether more exists above. */
+  total: number;
+  /** Log index of `entries[0]`. */
+  from_index: number;
+  /** User messages preceding `from_index` — lets the UI number turns exactly in a partial window. */
+  turns_before: number;
+  entries: TrajectoryEntryWire[];
+};

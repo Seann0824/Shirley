@@ -10,7 +10,12 @@
 // `unsubscribe` on switching away. A project is an "associated workspace directory" —
 // one project hosts multiple sessions.
 
-import type { AgentEventWire, SessionSnapshot, StateSnapshotWire } from "@/types/wire";
+import type {
+  AgentEventWire,
+  SessionSnapshot,
+  StateSnapshotWire,
+  TrajectoryWindowWire,
+} from "@/types/wire";
 import { providerBridge, mockProviderBridge, selectionKey, type ProviderBridge } from "@/lib/model-providers";
 
 /**
@@ -303,6 +308,20 @@ export type AgentBridge = {
   loadSubagent: (project: string, session: string, id: string) => Promise<HistoryMessage[]>;
   /** Cancel a running subagent (idempotent no-op once terminal / unknown). */
   cancelSubagent: (project: string, session: string, id: string) => Promise<void>;
+
+  /**
+   * Read a window of a session's **raw append-only log** (the trajectory view).
+   *
+   * Deliberately not `loadHistory`: that reads the SDK's in-memory working set, which compaction
+   * has already rewritten. `fromIndex = null` asks for the tail window; the caller pages upward
+   * with `fromIndex = firstIndex - count`.
+   */
+  loadTrajectory: (
+    project: string,
+    session: string,
+    fromIndex: number | null,
+    count: number | null,
+  ) => Promise<TrajectoryWindowWire>;
 };
 
 const isTauri =
@@ -500,6 +519,14 @@ async function createTauriBridge(): Promise<AgentBridge> {
     },
     async cancelSubagent(project, session, id) {
       await invoke("agent_cancel_subagent", { project, session, id });
+    },
+    async loadTrajectory(project, session, fromIndex, count) {
+      return invoke<TrajectoryWindowWire>("agent_load_trajectory", {
+        project,
+        session,
+        fromIndex,
+        count,
+      });
     },
   };
 }
@@ -797,8 +824,45 @@ function createMockBridge(): AgentBridge {
     async cancelSubagent() {
       // mock: no-op.
     },
+    async loadTrajectory(_project, session, fromIndex, count) {
+      // mock: a short fixture so the trajectory view renders standalone under `npm run dev`.
+      // Honors `fromIndex` / `count` the way the backend window does, so the tail-polling path
+      // can be exercised in the browser too.
+      const total = MOCK_TRAJECTORY.length;
+      const size = count ?? total;
+      const start = fromIndex === null ? Math.max(0, total - size) : Math.min(fromIndex, total);
+      const end = Math.min(start + size, total);
+      return {
+        session,
+        total,
+        from_index: start,
+        turns_before: MOCK_TRAJECTORY.slice(0, start).filter((entry) => entry.role === "user").length,
+        entries: MOCK_TRAJECTORY.slice(start, end),
+      };
+    },
   };
 }
+
+const MOCK_TRAJECTORY: TrajectoryWindowWire["entries"] = [
+  { role: "system", index: 0, content: "You are Reinsman, a coding agent." },
+  { role: "user", index: 1, content: "读一下 src/main.rs 并总结。", images: 0 },
+  {
+    role: "assistant",
+    index: 2,
+    content: "先看文件。",
+    reasoning: "用户要看 main.rs，先调 read 工具。",
+    tool_calls: [{ id: "call_1", name: "read", arguments: '{"path":"src/main.rs"}' }],
+  },
+  { role: "tool", tool_call_id: "call_1", index: 3, content: "1\tfn main() { ... }", images: 0 },
+  {
+    role: "assistant",
+    index: 4,
+    content: "`src/main.rs` 只有 5 行，直接调用 `reinsman::run()`。",
+    reasoning: "读到了，回答。",
+    tool_calls: [],
+  },
+  { role: "context_summary", index: 5, content: "<current_goal>总结 main.rs</current_goal>" },
+];
 
 // mock state: lets the multi-project / multi-session UI be debugged independently under a plain-browser `npm run dev`.
 let mockProjectSeq = 1;

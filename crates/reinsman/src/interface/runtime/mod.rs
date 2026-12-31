@@ -47,7 +47,7 @@ use crate::bootstrap::AgentFactory;
 use crate::interface::session::SessionManager;
 use crate::project::{ProjectEntry, ProjectRegistry};
 use crate::session::{
-    SessionCatalog, SessionEntry, first_user_message, sanitize_title, title_prompt,
+    LogWindow, SessionCatalog, SessionEntry, first_user_message, sanitize_title, title_prompt,
 };
 use crate::subagent::{SubagentInfo, SubagentManager};
 use crate::todo::TaskView;
@@ -104,6 +104,11 @@ struct AssetEntry {
 }
 
 /// Cap on an artifact served as **text** (HTML documents are executed, not streamed).
+/// Default window size of the trajectory view (the raw log reaches several MB / ~2000 lines).
+const TRAJECTORY_DEFAULT_COUNT: usize = 200;
+/// Upper bound on one trajectory window request.
+const TRAJECTORY_MAX_COUNT: usize = 500;
+
 const MAX_ASSET_TEXT_BYTES: usize = 2 * 1024 * 1024;
 
 /// An artifact handed over as text: what an interactive renderer needs to run it.
@@ -1026,6 +1031,38 @@ impl ProjectRuntimeManager {
         Ok(history_from_messages(agent.messages()))
     }
 
+    // -----------------------------------------------------------------------
+    // Trajectory (raw session log, read off disk)
+    // -----------------------------------------------------------------------
+
+    /// Read a window of the session's raw append-only log **from disk**.
+    ///
+    /// Deliberately not `agent.messages()`: compaction rewrites the in-memory working set, so only
+    /// the log keeps the original trail (system / reasoning / tool calls / context summaries).
+    /// `from_index = None` returns the tail window; the frontend pages upward with `fromIndex`.
+    pub async fn load_trajectory(
+        &self,
+        project: &str,
+        session: &str,
+        from_index: Option<usize>,
+        count: Option<usize>,
+    ) -> Result<TrajectoryWindowWire, String> {
+        let runtime = self.ensure_runtime(project).await?;
+        let catalog = Arc::clone(&runtime.lock().await.factory.session_catalog);
+        let name = session.to_owned();
+        let count = count
+            .unwrap_or(TRAJECTORY_DEFAULT_COUNT)
+            .clamp(1, TRAJECTORY_MAX_COUNT);
+        // Only the window is deserialized: this is polled while a turn is in flight (see
+        // `SessionCatalog::load_log_window`).
+        let window =
+            tokio::task::spawn_blocking(move || catalog.load_log_window(&name, from_index, count))
+                .await
+                .map_err(|error| error.to_string())?
+                .map_err(|error| error.to_string())?;
+        Ok(trajectory_window(session, window))
+    }
+
     async fn subagent_manager(
         &self,
         project: &str,
@@ -1359,6 +1396,62 @@ pub struct HistoryMessageWire {
     pub content: String,
 }
 
+/// One line of the raw session log, projected for the trajectory view.
+///
+/// `index` is the **line position in the log** -- the log carries no timestamp, so line order is
+/// the only time axis. Read from disk (`SessionCatalog::load_log`), not from `Agent::messages()`:
+/// compaction rebuilds the in-memory working set, the append-only log on disk is the original trail.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "role", rename_all = "snake_case")]
+pub enum TrajectoryEntryWire {
+    System {
+        index: usize,
+        content: String,
+    },
+    User {
+        index: usize,
+        content: String,
+        images: usize,
+    },
+    Assistant {
+        index: usize,
+        content: Option<String>,
+        reasoning: Option<String>,
+        tool_calls: Vec<TrajectoryToolCallWire>,
+    },
+    Tool {
+        index: usize,
+        tool_call_id: String,
+        content: String,
+        images: usize,
+    },
+    ContextSummary {
+        index: usize,
+        content: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TrajectoryToolCallWire {
+    pub id: String,
+    pub name: String,
+    pub arguments: String,
+}
+
+/// A window of the raw log (the log is paged from the tail: files reach several MB).
+#[derive(Debug, Clone, Serialize)]
+pub struct TrajectoryWindowWire {
+    pub session: String,
+    /// Total number of lines in the log (the frontend computes "is there more above").
+    pub total: usize,
+    /// Log index of `entries[0]`.
+    pub from_index: usize,
+    /// How many user messages precede `from_index` — lets the UI number turns exactly even
+    /// when only a tail window has been paged in.
+    pub turns_before: usize,
+    pub entries: Vec<TrajectoryEntryWire>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct SubagentSummaryWire {
     pub id: String,
@@ -1414,6 +1507,88 @@ pub fn history_from_messages(messages: &[Message]) -> Vec<HistoryMessageWire> {
             _ => None,
         })
         .collect()
+}
+
+/// How many images a message content carries (the trajectory view shows a count, not bytes).
+fn image_count(content: &reinsman_sdk::MessageContent) -> usize {
+    content
+        .as_parts()
+        .iter()
+        .filter(|part| matches!(part, ContentPart::Image(_)))
+        .count()
+}
+
+/// Project a window of raw log lines into the trajectory wire shape.
+///
+/// The window itself (which lines, `total`, and how many user messages precede it) is resolved by
+/// `SessionCatalog::load_log_window` -- out-of-range `from_index` yields an empty window, since
+/// the log may have been truncated by a rewind since the caller last looked.
+pub fn trajectory_window(session: &str, window: LogWindow) -> TrajectoryWindowWire {
+    let LogWindow {
+        total,
+        from,
+        users_before,
+        messages,
+    } = window;
+    let entries = messages
+        .into_iter()
+        .enumerate()
+        .map(|(offset, message)| trajectory_entry(from + offset, &message))
+        .collect();
+    TrajectoryWindowWire {
+        session: session.to_owned(),
+        total,
+        from_index: from,
+        turns_before: users_before,
+        entries,
+    }
+}
+
+fn trajectory_entry(index: usize, message: &Message) -> TrajectoryEntryWire {
+    match message {
+        Message::System { content } => TrajectoryEntryWire::System {
+            index,
+            content: content.clone(),
+        },
+        Message::User { content } => TrajectoryEntryWire::User {
+            index,
+            content: content.as_text(),
+            images: image_count(content),
+        },
+        Message::Assistant {
+            content,
+            reasoning_content,
+            tool_calls,
+        } => TrajectoryEntryWire::Assistant {
+            index,
+            content: content.clone(),
+            reasoning: reasoning_content.clone(),
+            tool_calls: tool_calls
+                .iter()
+                .map(|call| TrajectoryToolCallWire {
+                    id: call.id.clone(),
+                    name: call.name.clone(),
+                    arguments: call.arguments.clone(),
+                })
+                .collect(),
+        },
+        Message::Tool {
+            tool_call_id,
+            content,
+        } => TrajectoryEntryWire::Tool {
+            index,
+            tool_call_id: tool_call_id.clone(),
+            content: content
+                .as_ref()
+                .map(reinsman_sdk::MessageContent::as_text)
+                .unwrap_or_default(),
+            images: content.as_ref().map_or(0, image_count),
+        },
+        Message::ContextSummary { content } => TrajectoryEntryWire::ContextSummary {
+            index,
+            content: content.clone(),
+        },
+    }
 }
 
 pub fn compose_prompt(text: &str, references: &[String]) -> String {

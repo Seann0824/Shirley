@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shirley 记忆系统接入 snap-research/locomo eval 适配清单</title>
+<style>
+  :root{
+    --bg:#ffffff; --fg:#1b1d21; --muted:#5b6069; --line:#e3e5e8; --soft:#f6f7f8;
+    --ok:#1f7a3a; --warn:#9a5b00; --bad:#a4262c; --accent:#1f4e9c; --code:#f1f2f4;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#15171a; --fg:#e6e8ea; --muted:#9aa1a9; --line:#2b2f34; --soft:#1c1f23;
+           --ok:#63c27f; --warn:#d9a441; --bad:#e5707a; --accent:#7aa7ef; --code:#1e2126; }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);
+       font:15px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;}
+  main{max-width:920px;margin:0 auto;padding:36px 22px 80px}
+  h1{font-size:24px;line-height:1.3;margin:0 0 6px}
+  h2{font-size:17px;margin:34px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+  h3{font-size:15px;margin:20px 0 6px}
+  p,li{color:var(--fg)}
+  .sub{color:var(--muted);font-size:13px;margin:0 0 18px}
+  .card{border:1px solid var(--line);border-radius:8px;padding:14px 16px;background:var(--soft);margin:12px 0}
+  .card p{margin:6px 0}
+  code{background:var(--code);padding:1px 5px;border-radius:4px;font-size:13px;
+       font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  .tag{display:inline-block;font-size:11px;line-height:16px;padding:0 6px;border-radius:3px;
+       border:1px solid var(--line);color:var(--muted);vertical-align:2px;margin-right:4px}
+  .tag.one{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 40%,var(--line))}
+  .tag.two{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 40%,var(--line))}
+  .tag.must{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 40%,var(--line))}
+  table{width:100%;border-collapse:collapse;margin:12px 0;font-size:13.5px}
+  th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--muted);font-weight:600;font-size:12.5px}
+  ul{margin:6px 0 6px;padding-left:20px}
+  li{margin:4px 0}
+  .lead{font-size:15.5px}
+  .num{font-variant-numeric:tabular-nums}
+  figure{margin:18px 0 6px}
+  figcaption{color:var(--muted);font-size:12.5px;margin-top:6px}
+  .legend{font-size:12px;color:var(--muted)}
+  a{color:var(--accent)}
+  .small{font-size:13px;color:var(--muted)}
+</style>
+</head>
+<body>
+<main>
+<h1>Shirley 记忆系统 → snap-research/locomo eval：适配清单</h1>
+<p class="sub">
+  证据基线：LoCoMo 仓库 <code>3eb6f2c</code>（2024-08-12，已 clone 读原文）· Shirley <code>0d3ff4c</code>（2026-12-30，本地仓库）。
+  <span class="tag one">一手</span>＝本轮亲自读过数据/源码；<span class="tag two">二手</span>＝来自论文页/搜索索引/厂商文档，未读原文。
+</p>
+
+<div class="card">
+  <p class="lead"><strong>三句话结论</strong></p>
+  <p>1. <strong>检索与注入链路零改动</strong>：BM25（<code>index.rs::search</code>）+ 可选向量腿 + RRF（k=60）全在确定性代码里，模型不参与；LoCoMo 每段约 2 万 token 的对话<strong>只进 curator，不进主模型上下文</strong>，所以不需要动 SDK、adapter、compaction。</p>
+  <p>2. <strong>产品代码只有一处必须改</strong>：<code>memory::curate</code> 用 <code>chrono::Local::now()</code> 当 created_at 的兜底，且 <code>build_prompt</code> 没有日期参数 —— 2023 年 3 月的对话会被写成 2026 年的日期，直接打掉 321 条 temporal 题和大量 single-hop 日期题。</p>
+  <p>3. <strong>其余 6 项都是评测侧新代码</strong>：eval harness（必须放进 crate 内部）、sample 级 store 隔离、session→Message 映射、官方短答案口径的 QA prompt、输出对齐 <code>evaluation.py</code>、实验变量固定。</p>
+</div>
+
+<figure>
+<svg viewBox="0 0 900 470" width="100%" height="auto" role="img" aria-label="LoCoMo 接入 Shirley 记忆系统的数据流">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="currentColor"/>
+    </marker>
+    <style>
+      .bx{fill:var(--soft);stroke:var(--line);stroke-width:1.2;rx:8}
+      .bxa{fill:color-mix(in srgb,var(--accent) 8%,var(--soft));stroke:var(--accent);stroke-width:1.2}
+      .bxr{fill:color-mix(in srgb,var(--bad) 8%,var(--soft));stroke:var(--bad);stroke-width:1.2}
+      .lb{fill:currentColor;font-size:12.5px;font-weight:600}
+      .tx{fill:var(--muted);font-size:11.5px}
+      .ln{stroke:currentColor;stroke-width:1.2;fill:none;color:var(--muted);marker-end:url(#arr)}
+      .lane{fill:var(--muted);font-size:11px;letter-spacing:.08em}
+    </style>
+  </defs>
+
+  <!-- lane labels -->
+  <text class="lane" x="12" y="24">定位</text>
+  <text class="lane" x="12" y="132">写入（新代码）</text>
+  <text class="lane" x="12" y="292">记忆存储</text>
+  <text class="lane" x="12" y="388">读取 + 判分（新代码）</text>
+
+  <!-- 输入 -->
+  <rect class="bx" x="90" y="10" width="250" height="76" rx="8"/>
+  <text class="lb" x="104" y="32">data/locomo10.json</text>
+  <text class="tx" x="104" y="50">10 个 sample · 272 个 session</text>
+  <text class="tx" x="104" y="66">5882 turn · 1986 条 QA（一手）</text>
+
+  <!-- 写入 lane -->
+  <rect class="bx" x="90" y="118" width="250" height="86" rx="8"/>
+  <text class="lb" x="104" y="140">① 回放 session_N → Message[]</text>
+  <text class="tx" x="104" y="158">speaker_a→User / speaker_b→Assistant</text>
+  <text class="tx" x="104" y="174">文本前置 speaker 名 + dia_id</text>
+  <text class="tx" x="104" y="190">session_ref = conv-26#session_3</text>
+
+  <rect class="bxr" x="400" y="118" width="250" height="86" rx="8"/>
+  <text class="lb" x="414" y="140">② memory::curate × 272</text>
+  <text class="tx" x="414" y="158">agent.complete → parse_candidates</text>
+  <text class="tx" x="414" y="174">→ vet() → write_entry</text>
+  <text class="tx" x="414" y="190" fill="var(--bad)">缺会话日期参数（必须改）</text>
+
+  <rect class="bx" x="710" y="118" width="180" height="86" rx="8"/>
+  <text class="lb" x="724" y="140">每 sample 独立 root</text>
+  <text class="tx" x="724" y="158">with_roots(tmp/conv-26)</text>
+  <text class="tx" x="724" y="174">不改 ~/.reinsman</text>
+  <text class="tx" x="724" y="190">（10 sample 可并行）</text>
+
+  <!-- 记忆存储 -->
+  <rect class="bx" x="90" y="240" width="800" height="86" rx="8"/>
+  <text class="lb" x="104" y="262">MemoryStore：entries/*.md（frontmatter：created_at / valid_from / supersedes / status / source）</text>
+  <text class="tx" x="104" y="280">core.md（常驻注入）· index.md（BM25 语料）· vectors 侧车（可选）</text>
+  <text class="tx" x="104" y="298">检索 = index.rs::hybrid_search：BM25 + 向量两腿各取 max(limit×4, 20) → RRF(k=60)</text>
+  <text class="tx" x="104" y="314">注入 = MemoryRuntime::render()：&lt;memory_context&gt;&lt;core&gt;…&lt;/core&gt;&lt;relevant&gt;≤3 条 summary&lt;/relevant&gt;&lt;/memory_context&gt;，2000 字符截断</text>
+
+  <!-- 读取 lane -->
+  <rect class="bx" x="90" y="360" width="250" height="92" rx="8"/>
+  <text class="lb" x="104" y="382">③ QA：set_query(question)</text>
+  <text class="tx" x="104" y="400">自动注入 ≤3 条 summary</text>
+  <text class="tx" x="104" y="416">+ recall 工具（limit 5，max 20）</text>
+  <text class="tx" x="104" y="432">最小 system prompt，短答案</text>
+
+  <rect class="bx" x="400" y="360" width="250" height="92" rx="8"/>
+  <text class="lb" x="414" y="382">predictions.json</text>
+  <text class="tx" x="414" y="400">[{sample_id, qa:[{question,</text>
+  <text class="tx" x="414" y="416">answer, category, evidence,</text>
+  <text class="tx" x="414" y="432">&lt;model&gt;_prediction}]}]</text>
+
+  <rect class="bx" x="710" y="360" width="180" height="92" rx="8"/>
+  <text class="lb" x="724" y="382">官方判分（复用）</text>
+  <text class="tx" x="724" y="400">eval_question_answering</text>
+  <text class="tx" x="724" y="416">analyze_aggr_acc</text>
+  <text class="tx" x="724" y="432">分类 F1 + recall_acc</text>
+
+  <!-- arrows -->
+  <path class="ln" d="M215,86 L215,114"/>
+  <path class="ln" d="M340,161 L396,161"/>
+  <path class="ln" d="M650,161 L706,161"/>
+  <path class="ln" d="M215,204 L215,236"/>
+  <path class="ln" d="M215,326 L215,356"/>
+  <path class="ln" d="M340,406 L396,406"/>
+  <path class="ln" d="M650,406 L706,406"/>
+  <path class="ln" d="M800,236 L800,204" color="var(--muted)"/>
+</svg>
+<figcaption>红框是唯一必须改的产品代码；其余全是评测侧新增。上半条是写入（curator），下半条是读取（注入 + recall 工具）与判分。</figcaption>
+</figure>
+
+<h2>0. 先说不用改的（省掉大部分想象工作量）</h2>
+<ul>
+  <li><span class="tag one">一手</span><strong>不改 SDK / adapter / Message / compaction</strong>：记忆是应用层能力（<code>crates/reinsman/src/memory/</code>，<code>mod.rs</code> 明确写「not an SDK primitive」），SDK 只提供 <code>ContextProvider</code> 这个缝合口。</li>
+  <li><span class="tag one">一手</span><strong>检索确定性已经满足</strong>：分词/BM25/向量/RRF/注入全由代码完成，模型不参与也不感知检索过程（<code>index.rs::hybrid_search</code>、<code>provider.rs::render</code>、<code>provider.rs::recall</code>）；模型在记忆系统里只有 curator（写入）与决定何时调 <code>recall</code> 两个角色 —— 这与 LoCoMo 的评测方式天然兼容。</li>
+  <li><span class="tag one">一手</span><strong>不需要把 20k token 对话塞进主上下文</strong>：LoCoMo 每段对话约 2 万 token（实测 5882 turn / 794,802 字符），Shirley 只让 curator 看单个 session（均值 21.6 turn），主模型每道 QA 只看 ≤3 条注入 + recall 结果。对比「把整段对话塞给模型」的基线，这是口径差异，写报告时要交代清楚，否则分数不可比。</li>
+  <li><span class="tag one">一手</span><strong>recall 工具已经注册</strong>：<code>bootstrap.rs:318</code> <code>tools::RecallTool::new(Arc::clone(&memory))</code>，参数 <code>query</code> + <code>limit</code>（默认 5，最大 20），返回全文命中；与自动注入共用同一个 <code>MemoryRuntime</code>。</li>
+</ul>
+
+<h2>1. 必须做的适配</h2>
+
+<h3>A. 会话日期 —— 唯一必须改的产品代码 <span class="tag one">一手</span></h3>
+<ul>
+  <li><strong>现状</strong>：<code>memory/curator.rs::curate</code> 内部 <code>let today = chrono::Local::now().format("%Y-%m-%d")</code>，作为 <code>vet()</code> 的 created_at 兜底；<code>build_prompt(transcript, existing, session_ref)</code> 没有日期参数；<code>prompts/curator_incremental.md</code> 写的是「<code>created_at</code>: optional, defaults to today」。</li>
+  <li><strong>LoCoMo 的数据</strong>：<code>conversation.session_&lt;num&gt;_date_time</code> 形如 <code>11:53 am on 23 March, 2023</code>；<code>Answer</code> 里大量精确日期（例：<code>When did Caroline go to the LGBTQ support group?</code> → <code>7 May 2023</code>）。类别 2（321 条）与类别 4（841 条）都高度依赖时间。</li>
+  <li><strong>改法（最小）</strong>：<code>curate</code> 加一个 <code>session_date: &amp;str</code> 参数（<code>YYYY-MM-DD</code>），透传给 <code>build_prompt</code> 新增的 <code>{{session_date}}</code> 占位符和 <code>vet</code> 的 <code>today</code>；模板里加一句「entry 的 <code>created_at</code> / <code>valid_from</code> 用本次会话日期」。<code>vet</code> 本来就接受 candidate 自带的日期且校验 <code>YYYY-MM-DD</code>（<code>format.rs::is_date</code>），所以不需要动校验逻辑。估工半天。</li>
+  <li><strong>不要用 hack</strong>：只在 transcript 头部写一行日期让模型自己填 <code>created_at</code>，模型一遗漏就静默落到「今天」，且 <code>vet</code> 的兜底仍是 now()——宁可变签名。</li>
+  <li>粒度：<code>created_at</code> / <code>valid_from</code> 只到天，LoCoMo 的时刻（11:53 am）丢掉即可（temporal 题都是天级）。</li>
+</ul>
+
+<h3>B. Eval harness —— 新增代码，且只能放在 crate 内部 <span class="tag one">一手</span></h3>
+<ul>
+  <li><strong>为什么必须在内部</strong>：<code>crates/reinsman/Cargo.toml</code> 只有 <code>lib reinsman</code> + <code>bin Reinsman</code>；<code>lib.rs</code> 只 <code>pub</code> 了 <code>run()</code>（应用不是可复用库），而 <code>memory</code> / <code>bootstrap</code> / <code>interface</code> 全是 <code>pub(crate)</code>。新增的 <code>src/bin</code> 是独立 crate，只能看到 <code>pub</code> 项 → 需要开一条缝，例如 <code>#[cfg(feature = "eval")] pub async fn run_locomo_eval(args)</code>（或在 lib 内加 <code>#[cfg(test)]</code> 集成入口）。</li>
+  <li><strong>四段逻辑</strong>：读 <code>locomo10.json</code> → 每 sample 建独立 store → 逐 session 调 <code>memory::curate</code> → 逐 QA 走 <code>set_query</code> + Agent → 写 prediction JSON。</li>
+  <li><strong>量级（一手）</strong>：10 sample / <strong>272 个 session</strong>（=272 次 curate 调用，各 sample 为 19,19,32,29,29,28,31,30,25,30）/ <strong>1986 条 QA</strong>（=1986 次回答调用，+ 可能的 recall 工具回环）。建议先用 1 个 sample（<code>conv-26</code>，19 session / 199 QA）打通。</li>
+  <li><strong>sample 级存储隔离</strong>：<code>MemoryStore::with_roots(vec![tmp/&lt;sample_id&gt;/memory])</code> 是公开构造（<code>store.rs:54</code>），直接绕开 <code>~/.reinsman</code>。若走 <code>AgentFactory::curate</code>，它用 <code>self.memory_store()</code>（来自 <code>StoragePaths::memory_roots()</code> = <code>~/.reinsman/memory</code> + <code>~/.reinsman/workspaces/&lt;uuid&gt;/memory</code>，<code>infra/storage.rs:55</code>，且 <code>global_root()</code> 没有环境变量覆盖）——没有注入入口。<strong>推荐</strong>：harness 直接用 SDK <code>Agent</code> builder 建一个无工具、无 system prompt 的最小 agent（<code>factory.curate</code> 内部就是这么干的：<code>curator_agent</code> + <code>memory::curate</code>），零产品改动；如要走 factory 则加一个 <code>with_memory_roots</code>。</li>
+  <li><strong>sessions_dir 校验</strong>：<code>vet()</code> 在 <code>sessions_dir = Some(dir)</code> 时会检查 <code>source</code> 引用的文件存在（<code>dir.join(file).exists()</code>），否则 reject 整条候选。评测要么把每个 session 落成 <code>&lt;sessions_dir&gt;/&lt;conv&gt;#session_N.jsonl</code>，要么传 <code>None</code>。落文件更好：能顺便保留 evidence 映射（见 §3）。</li>
+  <li>每个 session 都看到已存在的全部 entry（<code>existing_pairs</code> 全量进 prompt）→ curator prompt 随 session 增长，成本要预估（见 §4）。</li>
+</ul>
+
+<h3>C. session → Message 映射与说话人 <span class="tag one">一手</span></h3>
+<ul>
+  <li><code>curator.rs::render_transcript</code> 只认 <code>Message::User</code>（<code>## User</code>）和 <code>Message::Assistant</code>（<code>## Assistant</code>）+ tool call / tool result；<code>System</code> / <code>ContextSummary</code> 直接跳过。<strong>说话人身份会被 <code>## User</code> 前缀抹掉</strong> → turn 文本必须写成 <code>Calvin: Hey Dave! Nice to meet you!…</code> 并在行首保留 <code>dia_id</code>（如 <code>[D1:3]</code>），否则 curator 分不清两个人，也无法把 entry 的 <code>source</code> 对上 LoCoMo 的 evidence。</li>
+  <li>映射：<code>speaker_a</code> 的 turn → <code>Message::User</code>，<code>speaker_b</code> → <code>Message::Assistant</code>（两人都是人类，这里只是借用 transcript 结构；要让 curator 知道这不是用户-助手对话，就在 transcript 头部加一行说明+会话日期）。</li>
+  <li>多模态 turn：仓库<strong>不发布图片</strong>（README Note 2，一手），只给 <code>img_url</code> / <code>blip_caption</code> / 搜索 query；Shirley 无图像输入 → 把 <code>blip_caption</code> 当文本写进 turn（并在报告里注明这是 caption-only 口径）。</li>
+</ul>
+
+<h3>D. QA prompt 与判分口径 <span class="tag one">一手</span></h3>
+<ul>
+  <li><strong>不能沿用产品 system prompt</strong>：<code>prompt::build</code> 会注入人设 + 工作区 <code>Agent.md</code>，答案会被写成长句/带格式。LoCoMo 官方口径是短答案（<code>task_eval/gpt_utils.py:43</code>：<em>write short answers … in a few words … Answer with exact words from the conversations whenever possible</em>，单题模板 <code>Question: {} Short answer:</code>）。</li>
+  <li><strong>判分对答案格式很敏感</strong>（<code>evaluation.py</code>）：<code>normalize_answer</code> 去 <code>a/an/the/and</code> + 去标点 + 小写 + Porter stem；类别 1 用 <code>prediction.split(',')</code> 拆子答案取平均；类别 3 先 <code>answer.split(';')[0]</code>；类别 5（446 条 adversarial）不算 F1，<strong>只看预测里有没有 <code>no information available</code> 或 <code>not mentioned</code></strong>（是→1，否→0）。→ system prompt 必须显式写「信息不足时回答 <code>Not mentioned</code>，只给几个词的短答案」。</li>
+  <li>类别语义命名（1 multi-hop / 2 temporal / 3 open-domain / 4 single-hop / 5 adversarial）来自论文口径 <span class="tag two">二手</span>；上面每条<strong>判分动作</strong>都是读代码确认的 <span class="tag one">一手</span>。</li>
+  <li><strong>复用官方脚本，不复用它的生成入口</strong>：<code>evaluate_qa.py</code> 的生成路径只有 gpt / claude / gemini / hf_llm 四条（<code>--model</code> 决定 prediction 键名 <code>&lt;model&gt;_prediction</code>，另有 <code>--out-file</code> / <code>--data-file</code> / <code>--use-rag</code> / <code>--rag-mode</code> / <code>--top-k</code> / <code>--emb-dir</code> / <code>--retriever</code> / <code>--overwrite</code>），没有「外部回答」入口。最小改法：harness 输出它的 out-file 结构（每个 sample <code>{sample_id, qa:[…]}</code>，每条 QA 原样带 <code>question/answer/category/evidence</code> + <code>&lt;model&gt;_prediction</code>），再直接 import <code>task_eval/evaluation.py::eval_question_answering</code> 与 <code>evaluation_stats.py::analyze_aggr_acc</code> 算分类分 —— 判分口径保持官方原样。</li>
+  <li>QA 要独立成轮：<code>MemoryRuntime::set_query</code> 是单槽状态（<code>provider.rs:82</code>），所以同一 sample 内 QA 串行（或每 QA 建一个 runtime，共享同一 store）；答题历史不要跨 QA 累积。</li>
+</ul>
+
+<h2>2. 工作项清单</h2>
+<table>
+  <thead><tr><th>#</th><th>项</th><th>类型</th><th>位置 / 依据</th><th>估工</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td>eval harness（读数据 → curate → QA → prediction JSON）</td><td>新增代码</td><td>crate 内 + 一条 <code>pub</code> 缝（<code>lib.rs</code> 目前只导出 <code>run()</code>）</td><td class="num">2–3 天</td></tr>
+    <tr><td>2</td><td>curator 会话日期（<code>curate</code> / <code>build_prompt</code> / 模板 / <code>vet</code> today）</td><td><strong>产品改动</strong></td><td><code>memory/curator.rs</code> + <code>prompts/curator_incremental.md</code></td><td class="num">0.5 天</td></tr>
+    <tr><td>3</td><td>session → Message 映射（speaker 名 + dia_id 保留）</td><td>评测侧</td><td>harness</td><td class="num">0.5 天</td></tr>
+    <tr><td>4</td><td>sample 级 store 隔离（<code>with_roots(tmp/…)</code>）</td><td>评测侧</td><td><code>store.rs:54</code> 已具备；走 factory 则需加注入点</td><td class="num">0–0.5 天</td></tr>
+    <tr><td>5</td><td>session 文件落地（或 <code>sessions_dir=None</code>）</td><td>评测侧</td><td><code>vet()</code> 的 <code>dir.join(file).exists()</code> 校验</td><td class="num">0.5 天</td></tr>
+    <tr><td>6</td><td>QA prompt（最小 system prompt + 短答案 + <code>Not mentioned</code>）</td><td>评测侧</td><td>对齐 <code>gpt_utils.py</code> 口径</td><td class="num">0.5 天</td></tr>
+    <tr><td>7</td><td>输出 schema + import 官方 <code>evaluation.py</code> / <code>evaluation_stats.py</code></td><td>评测侧</td><td><code>task_eval/</code></td><td class="num">0.5 天</td></tr>
+    <tr><td>8</td><td>固定实验变量并写进结果表头</td><td>评测纪律</td><td>见 §4</td><td class="num">0.5 天</td></tr>
+    <tr><td>9</td><td>（可选）dia_id ↔ turn 映射，算 <code>recall_acc</code></td><td>加分项</td><td>entry <code>source</code> = <code>&lt;file&gt;#turn:N</code></td><td class="num">1 天</td></tr>
+  </tbody>
+</table>
+<p class="small">估工是我的估计，不是测量值。</p>
+
+<h2>3. 可选加分项：evidence recall</h2>
+<ul>
+  <li>官方 <code>eval_question_answering</code> 在每条 QA 带 <code>&lt;pred&gt;_context</code> 时还会算 <code>recall_acc</code>（预测 context 覆盖 <code>evidence</code> 里 <code>dia_id</code> 的比例，<code>evaluation.py</code>）。</li>
+  <li>Shirley 侧对应物是 entry 的 <code>source: &lt;session file&gt;#turn:N</code>（<code>format.rs</code> / 模板已约定）。只要 transcript 的每一 turn 保留 dia_id 且 <code>turn:N</code> 与 LoCoMo 的 turn 顺序一致，就能建一张映射表，算出「注入/召回的 entry 覆盖了多少 evidence dia_id」——这是比 F1 更能定位「是没记住还是没检索到」的指标。</li>
+</ul>
+
+<h2>4. 实验纪律（比代码更容易翻车的地方）</h2>
+<ul>
+  <li><strong>要固定并记录</strong>：回答模型与 judge 版本、curator 模型（<code>[memory] curator_model/base_url/api_key/protocol</code> 可单独指，<code>infra/settings.rs:123</code>）、embedder 是否开（<code>embedding_base_url</code> + <code>embedding_model</code>，缺一就是纯 BM25；<code>vector.rs</code> 侧车记录模型名，换模型整份向量失效）、<code>[memory] consolidate_after_entries</code>（默认 0＝不自动触发 sleep learning）、产品常量 <code>MAX_RELEVANT=3</code> / <code>MAX_RENDER_CHARS=2000</code> / RRF <code>k=60</code>、curator 模板与 system prompt 版本。</li>
+  <li><strong>随机性来源只有一处</strong>：写入侧是 LLM（curator 输出自由文本，经 <code>parse_candidates</code> + <code>vet</code> 确定性自检）；检索是确定性的。所以复现要点是固定 curator 温度（建议 0）并多次跑报均值+方差，而不是担心检索抖动。</li>
+  <li><strong>成本量级</strong>：一轮全量 = 272 次 curator（每次 prompt 含已有全部 entry，越到后面越长）+ 1986 次回答调用 + recall 回环。按 1 次/秒量级就是几小时；10 个 sample 互相独立，可并行。</li>
+  <li><strong>不要为了刷分在 eval 里调产品参数</strong>：<code>MAX_RELEVANT=3</code>、截断 2000 字符都是产品行为。若 LoCoMo 上「自动注入 3 条 summary 不够、要靠 recall 工具抬分」，那结论应该是「长对话问答场景注入额度偏紧」——产品讨论，不是评测参数。</li>
+</ul>
+
+<h2>5. 还没定的事</h2>
+<ul>
+  <li>多模态 turn 怎么处理（caption-only 还是直接跳过）——官方不发图（README Note 2），只能 caption-only 或忽略，需在结果里写明口径。</li>
+  <li>是否同时接 LongMemEval-S。LoCoMo 判分是 token-F1（不是 LLM judge），LongMemEval-S 是 judge 协议；两者的分数不可互相换算。</li>
+  <li>是否打开 <code>consolidate</code>（sleep learning）——默认关闭，打开后它会在 session 之间合并/取代 entry，是实验变量而不是默认行为。</li>
+  <li>Shirley 的 <code>curate</code> 是最小 Agent 的一次 <code>agent.complete</code>（一次性调用，<code>bootstrap.rs</code> 注释）；每个 sample 的记忆是按 session 顺序「学」出来的，所以 10 个 sample 的并行任务必须各自独立 root，不能共享 <code>~/.reinsman/memory</code>。</li>
+</ul>
+
+<h2>6. 来源与证据等级</h2>
+<p class="small">
+  <span class="tag one">一手</span>LoCoMo：<code>github.com/snap-research/locomo</code> @ <code>3eb6f2c</code>（clone 于 /tmp/locomo-probe）· <code>data/locomo10.json</code> · <code>README.md</code>（Note 1/2/3）· <code>task_eval/evaluation.py</code>（<code>normalize_answer</code> / <code>f1_score</code> / <code>f1</code> / <code>eval_question_answering</code>）· <code>task_eval/evaluate_qa.py</code>（CLI 参数 / prediction 键名）· <code>task_eval/gpt_utils.py</code>（短答案 prompt）· <code>task_eval/evaluation_stats.py</code>（<code>analyze_aggr_acc</code>）。<br>
+  <span class="tag one">一手</span>Shirley @ <code>0d3ff4c</code>：<code>crates/reinsman/src/memory/{mod,store,format,index,provider,curator}.rs</code> · <code>crates/reinsman/src/tools/recall.rs</code> · <code>crates/reinsman/src/bootstrap.rs</code>（memory 装配 / <code>curate</code> / <code>consolidate</code>）· <code>crates/reinsman/src/interface/session/mod.rs</code>（<code>spawn_curation</code> / <code>run_curation</code>）· <code>crates/reinsman/src/infra/{storage,settings}.rs</code> · <code>crates/reinsman/prompts/curator_incremental.md</code> · <code>crates/reinsman/Cargo.toml</code>。<br>
+  <span class="tag two">二手</span>LoCoMo 类别名称（multi-hop / temporal / open-domain / single-hop / adversarial）来自论文口径；各厂商公开的 LoCoMo / LongMemEval 分数因 embedder / judge / prompt 不同而不可比（见此前调研记录，未在本报告中引用具体数字）。
+</p>
+</main>
+</body>
+</html>

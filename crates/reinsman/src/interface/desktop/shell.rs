@@ -26,7 +26,8 @@ use tokio::sync::Mutex;
 use super::wire::{AgentEventWire, SessionSnapshotWire, StateSnapshotWire, TaskViewWire};
 use crate::interface::runtime::{
     FileEntryWire, HistoryMessageWire, MemoryEntryWire, ModelEntryWire, ProjectEntryWire,
-    ProjectRuntimeManager, SessionEntryWire, SkillEntryWire, SubagentSummaryWire, route_key,
+    ProjectRuntimeManager, SessionEntryWire, SkillEntryWire, SubagentSummaryWire,
+    TrajectoryWindowWire, route_key,
 };
 use crate::project::ProjectRegistry;
 use reinsman_sdk::AgentEvent;
@@ -597,6 +598,20 @@ async fn agent_load_history(
 }
 
 #[tauri::command]
+async fn agent_load_trajectory(
+    state: State<'_, DesktopState>,
+    project: String,
+    session: String,
+    from_index: Option<usize>,
+    count: Option<usize>,
+) -> Result<TrajectoryWindowWire, String> {
+    state
+        .manager
+        .load_trajectory(&project, &session, from_index, count)
+        .await
+}
+
+#[tauri::command]
 async fn agent_list_subagents(
     state: State<'_, DesktopState>,
     project: String,
@@ -705,7 +720,8 @@ pub fn run(factory: crate::bootstrap::AgentFactory) -> std::io::Result<()> {
             agent_load_history,
             agent_list_subagents,
             agent_load_subagent,
-            agent_cancel_subagent
+            agent_cancel_subagent,
+            agent_load_trajectory
         ])
         .run(tauri::generate_context!())
         .map_err(|error| std::io::Error::other(error.to_string()))

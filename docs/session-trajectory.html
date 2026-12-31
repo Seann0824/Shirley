@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>会话轨迹观测 · 方案与布局设计</title>
+<style>
+  :root{
+    --canvas:#131312; --surface:#191918; --inset:#20201e; --overlay:#222220;
+    --ink:#f1f1ed; --muted:#aaa9a2; --line:rgba(241,241,237,.10); --line-strong:rgba(241,241,237,.18);
+    --accent:#cbd65c; --danger:#e07365; --link:#60a5fa; --sidebar:#20201e;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--canvas);color:var(--ink);
+    font:15px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB",sans-serif;}
+  main{max-width:1060px;margin:0 auto;padding:56px 32px 120px}
+  h1{font-size:30px;line-height:1.3;margin:0 0 8px;letter-spacing:-.01em}
+  h2{font-size:20px;margin:64px 0 16px;letter-spacing:-.01em}
+  h3{font-size:16px;margin:32px 0 10px}
+  h4{font-size:14px;margin:20px 0 8px;color:var(--muted);font-weight:600}
+  p{margin:10px 0;color:#dcdcd6}
+  .meta{color:var(--muted);font-size:13px;margin:0 0 4px}
+  .lede{font-size:16px;color:#e6e6e0;max-width:74ch}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;
+    background:var(--inset);padding:1px 5px;border-radius:4px;color:#e8e8e2}
+  a{color:var(--link)}
+  hr{border:0;border-top:1px solid var(--line);margin:48px 0}
+
+  table{width:100%;border-collapse:collapse;margin:16px 0;font-size:13.5px}
+  th{text-align:left;color:var(--muted);font-weight:600;font-size:12px;letter-spacing:.03em;
+    text-transform:uppercase;padding:8px 12px 8px 0;border-bottom:1px solid var(--line-strong)}
+  td{padding:9px 12px 9px 0;border-bottom:1px solid var(--line);vertical-align:top;color:#dcdcd6}
+  td.num{font-family:ui-monospace,monospace;font-size:12.5px;white-space:nowrap}
+  .ok{color:var(--accent)} .warn{color:var(--danger)}
+
+  .card{background:var(--surface);border-radius:12px;padding:18px 20px;margin:14px 0}
+  .cols{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  @media(max-width:760px){.cols{grid-template-columns:1fr}}
+
+  .chip{display:inline-block;font-size:11px;font-family:ui-monospace,monospace;
+    padding:1px 7px;border-radius:999px;background:var(--inset);color:var(--muted);
+    border:1px solid var(--line)}
+  .chip.accent{color:var(--accent);border-color:rgba(203,214,92,.35)}
+  .chip.warn{color:var(--danger);border-color:rgba(224,115,101,.35)}
+  .chip.blue{color:var(--link);border-color:rgba(96,165,250,.35)}
+
+  /* ---------- mock frame ---------- */
+  .mock{border-radius:12px;overflow:hidden;background:var(--canvas);
+    border:1px solid var(--line);margin:16px 0;font-size:12px;box-shadow:0 1px 0 rgba(0,0,0,.4)}
+  .mock-bar{display:flex;align-items:center;gap:8px;padding:7px 12px;background:var(--surface);
+    border-bottom:1px solid var(--line);color:var(--muted);font-size:11px}
+  .mock-bar .dot{width:9px;height:9px;border-radius:50%;background:var(--inset);border:1px solid var(--line-strong)}
+  .mock-body{display:flex;min-height:280px}
+  .mock-side{width:150px;flex:0 0 150px;background:var(--sidebar);border-right:1px solid var(--line);
+    padding:10px 8px;color:var(--muted);font-size:11px}
+  .mock-side .row{padding:4px 6px;border-radius:5px;margin-bottom:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .mock-side .row.on{background:rgba(241,241,237,.09);color:var(--ink)}
+  .mock-main{flex:1;min-width:0;padding:12px 14px;overflow:hidden}
+
+  /* entry primitives inside mocks */
+  .entry{display:flex;gap:10px;padding:7px 0;align-items:flex-start}
+  .idx{flex:0 0 30px;font-family:ui-monospace,monospace;font-size:10px;color:#6b6b66;text-align:right;padding-top:2px}
+  .rail{flex:0 0 1px;background:var(--line);align-self:stretch;min-height:18px}
+  .ecol{flex:1;min-width:0}
+  .ebody{color:#c9c9c3;font-size:11.5px;line-height:1.55;overflow:hidden}
+  .ebody.l1{display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical}
+  .ebody.l2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+  .eterm{color:var(--ink)}
+  .fold{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);
+    background:var(--inset);border-radius:6px;padding:2px 8px;margin:2px 0}
+  .fold .tri{font-size:8px;color:var(--muted)}
+  .toolcall{font-family:ui-monospace,monospace;font-size:11px;color:var(--accent)}
+  .srccode{font-family:ui-monospace,monospace;font-size:10.5px;color:#9d9d96;
+    background:var(--inset);border-radius:6px;padding:4px 8px;margin-top:3px;
+    white-space:pre;overflow:hidden}
+  .mock-turn{border-left:2px solid rgba(203,214,92,.32);padding-left:10px;margin:14px 0}
+  .mock-turn:first-child{margin-top:0}
+  .turnlab{font-size:10px;color:var(--accent);font-family:ui-monospace,monospace;
+    letter-spacing:.04em;margin-bottom:4px}
+  .kv{font-size:11px;color:var(--muted)}
+  .mock-detail{flex:1;min-width:0;padding:12px 14px;overflow:hidden;background:var(--surface)}
+
+  /* svg */
+  svg{max-width:100%;height:auto;display:block;margin:18px 0}
+  .svg-box{fill:var(--surface);stroke:var(--line-strong)}
+  .svg-t{fill:var(--ink);font:600 11px ui-monospace,monospace}
+  .svg-s{fill:var(--muted);font:10px ui-monospace,monospace}
+  .svg-l{stroke:var(--line-strong);fill:none;marker-end:url(#arrow)}
+  .svg-hl{stroke:var(--accent)}
+
+  .note{border-left:2px solid var(--accent);padding:2px 0 2px 14px;margin:16px 0;color:#dcdcd6}
+  .note.warn{border-left-color:var(--danger)}
+  ul{padding-left:20px;margin:10px 0} li{margin:5px 0;color:#dcdcd6}
+  .src{color:var(--muted);font-size:12px}
+</style>
+</head>
+<body>
+<main>
+
+<p class="meta">Reinsman 桌面端 · 设计提案 · 2026-12</p>
+<h1>会话轨迹观测（Session Trajectory）</h1>
+<p class="lede">在桌面端增加一个可切换的「观测轨迹」视图：按原始顺序回放当前会话的完整过程 ——
+system / user / assistant（含 reasoning 与正文）/ tool call（含参数）/ tool 结果 / compaction summary。
+本文先给方案（数据从哪来、怎么取、怎么算不卡），再给四套界面布局。</p>
+
+<h2>1 · 结论先行</h2>
+<div class="card">
+  <p style="margin-top:0"><strong>核心判断：轨迹数据已经完整躺在磁盘上，不需要动 SDK。</strong>
+  会话的 JSONL 日志是 append-only 的，一行一条原始 <code>Message</code>，
+  reasoning 也在里面（实测 887/887 条 assistant 都带 <code>reasoning_content</code>）。
+  今天前端看不到它，只是因为「聊天渲染管线」只投影了需要展示的部分。</p>
+  <p style="margin-bottom:0">因此工作量集中在一件事上：<strong>新增一条只读的「原始日志」读取通道 + 一个原始投影视图</strong>，
+  和现有的聊天渲染管线（render-parts / ItemWire）并行，互不干扰。</p>
+</div>
+
+<h2>2 · 证据</h2>
+
+<h3>2.1 一手证据：真实会话日志</h3>
+<p>以下数字由我直接读取 <code>~/.reinsman/workspaces/*/sessions/*.jsonl</code> 统计得出。</p>
+<table>
+  <tr><th>项</th><th>实测值</th></tr>
+  <tr><td>采样文件</td><td class="num">6 个会话文件，最大 20261009-204940.jsonl（7.6 MB）</td></tr>
+  <tr><td>最大文件行数 / 构成</td><td class="num">1985 行 = user 34 · assistant 887 · tool 1037 · context_summary 27</td></tr>
+  <tr><td>assistant 带 reasoning 的比例</td><td class="num ok">887 / 887（100%）</td></tr>
+  <tr><td>tool_calls 数 / tool 结果数</td><td class="num">1037 / 1037（锁步配平）</td></tr>
+  <tr><td>reasoning 字符数</td><td class="num">中位 502 · p90 7569 · 最大 53015 · 合计 2,344,235</td></tr>
+  <tr><td>6 个文件的 reasoning 行占比</td><td class="num">901/1985 · 224/570 · 479/1114 · 754/1578 · 79/760 · 496/1048</td></tr>
+  <tr><td>日志行的 key 并集</td><td class="num warn">content · reasoning_content · role · tool_call_id · tool_calls（<strong>无时间戳</strong>）</td></tr>
+</table>
+
+<div class="note warn">
+  <strong>只有一手实测才能发现的两条约束：</strong><br>
+  ① 日志行<strong>没有时间戳字段</strong> —— 所以「按时间顺序」只能落地为<strong>行序（index）</strong>，
+  或者由前端在事件到达时补一个到时时间；不能假装有 wall-clock。<br>
+  ② 单条 reasoning 最大 <strong>53k 字符</strong>、整份日志 2.3M 字符 —— 一次性全量交给渲染树会卡，
+  必须有折叠与分页。
+</div>
+
+<h3>2.2 代码事实（可复核）</h3>
+<table>
+  <tr><th>事实</th><th>位置</th></tr>
+  <tr><td><code>Message</code> 已是完整轨迹模型：System / User / Assistant{content, reasoning_content, tool_calls} / Tool{tool_call_id, content} / ContextSummary；<code>#[serde(tag="role")]</code></td><td class="num">crates/reinsman-sdk/src/message/mod.rs:4-31</td></tr>
+  <tr><td>会话日志按行持久化完整 Message，append-only；ContextSummary 也单独 append 一行</td><td class="num">crates/reinsman/src/domain/session.rs:66,120,140</td></tr>
+  <tr><td><code>SessionStore</code> 已有 <code>load() -&gt; Vec&lt;Message&gt;</code>；<code>SessionCatalog::open(name)</code> 拿到 store</td><td class="num">crates/reinsman/src/domain/session.rs:36,289</td></tr>
+  <tr><td>compaction 会重建内存里的 <code>self.messages</code>（系统提示 + summary + 任务 + 尾部），磁盘不动</td><td class="num">crates/reinsman-sdk/src/runtime/agent.rs ~946</td></tr>
+  <tr><td><code>agent_load_history</code> 读的是 <code>agent.messages()</code>（compaction 后的内存工作集），只回 User/Assistant 文本</td><td class="num">crates/reinsman/src/interface/runtime/mod.rs:1019-1027</td></tr>
+  <tr><td>desktop wire 把 <code>ReasoningDelta</code> 直接吞掉（return None）</td><td class="num">crates/reinsman/src/interface/desktop/wire.rs:304-316</td></tr>
+  <tr><td>前端无路由，<code>App.tsx</code> 自持页面切换：<code>type AppPage = "chat" | "memory"</code></td><td class="num">web/src/App.tsx:62</td></tr>
+</table>
+
+<h2>3 · 方案</h2>
+
+<h3>3.1 数据从哪来：读磁盘，不读内存</h3>
+<p>这是本方案唯一真正重要的判断。内存里的 <code>agent.messages()</code> 是 <strong>compaction 之后的工作集</strong> ——
+一旦触发压缩，前面的原始消息就被换成了一个 summary。要「观测原始会话过程」，只能读 append-only 的 JSONL 日志，
+它一行不少地留着每一轮的真实内容（包括被压缩掉的那些）。</p>
+
+<div class="note">
+  <strong>副产品：</strong>因为读磁盘，轨迹视图天然解耦会话状态 —— 切到后台会话、正在运行、甚至会话没打开，都能读。
+</div>
+
+<h3>3.2 架构</h3>
+<svg viewBox="0 0 900 152" role="img" aria-label="数据流：JSONL 到轨迹页">
+  <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M0,0 L10,5 L0,10 z" fill="#8f8f88"/></marker></defs>
+  <rect x="4" y="30" width="200" height="62" rx="10" class="svg-box"/>
+  <text x="20" y="54" class="svg-t">sessions/&lt;name&gt;.jsonl</text>
+  <text x="20" y="70" class="svg-s">append-only 原始日志</text>
+  <text x="20" y="84" class="svg-s">一行一条 Message（含 reasoning）</text>
+
+  <path class="svg-l" d="M204,61 L256,61"/>
+
+  <rect x="256" y="30" width="200" height="62" rx="10" class="svg-box"/>
+  <text x="272" y="54" class="svg-t">SessionStore::load()</text>
+  <text x="272" y="70" class="svg-s">已有 trait，不动 SDK</text>
+  <text x="272" y="84" class="svg-s">应用层只读投影</text>
+
+  <path class="svg-l" d="M456,61 L508,61"/>
+
+  <rect x="508" y="18" width="200" height="86" rx="10" class="svg-box" stroke="#cbd65c"/>
+  <text x="524" y="42" class="svg-t">TrajectoryEntryWire</text>
+  <text x="524" y="58" class="svg-s">新命令 agent_load_</text>
+  <text x="524" y="72" class="svg-s">trajectory{project,session}</text>
+  <text x="524" y="88" class="svg-s">+ 窗口/分页参数</text>
+
+  <path class="svg-l" d="M708,61 L760,61"/>
+
+  <rect x="760" y="30" width="136" height="62" rx="10" class="svg-box"/>
+  <text x="776" y="54" class="svg-t">Trajectory</text>
+  <text x="776" y="70" class="svg-s">前端页面 / 抽屉</text>
+</svg>
+
+<h3>3.3 数据模型</h3>
+<p>投影成一份专门给「观测」用的 wire 类型，和渲染用的 <code>ItemWire</code> <strong>不合并</strong>
+（render-parts 的 <code>Part</code> 是面向展示的加工品，会丢字段；轨迹要的是原文）。</p>
+
+<pre style="background:var(--inset);border-radius:10px;padding:14px 16px;font-family:ui-monospace,monospace;font-size:12px;line-height:1.7;overflow-x:auto;color:#dcdcd6">{ project, session, totalLines, truncated, entries: [
+  { index: 0, role: "system",  systemText: "…" }                                    // 会话里若存了 system 行
+  { index: 41, role: "user",   content: "支持一个原始的会话过程的观测…" }
+  { index: 42, role: "assistant",
+    reasoning: "先看 session 是怎么存的…",        // 原样，不做 markdown 渲染
+    content: "我先确认一下日志格式。",
+    toolCalls: [{ id: "call_1", name: "grep", arguments: "{\"pattern\":\"…\"}" }] }
+  { index: 43, role: "tool",    toolCallId: "call_1", content: "…" }
+  { index: 44, role: "context_summary", summary: "…" }
+] }</pre>
+
+<h3>3.4 三条命令 / 一处触发</h3>
+<ul>
+  <li><strong>命令</strong>：<code>agent_load_trajectory { project, session, fromIndex?, count? }</code> → 一段窗口的条目。
+  缺口交给前端「加载更早 / 加载更多」按需取。</li>
+  <li><strong>实时增量</strong>：不新增事件通道。前端订阅现有 <code>agent://event</code>；收到
+  <code>message_added</code> 或 <code>finished</code> 时，用 <code>fromIndex = 上次最后一个 index + 1</code> 再取一次尾部。
+  因为落盘是事件驱动的同步 append（<code>Session::persist_message</code>），此刻磁盘已经是最新的。</li>
+  <li><strong>不放开 <code>ReasoningDelta</code></strong>：流式 reasoning 不进 wire，也不进轨迹视图
+  （要观测的是「已经成形的一轮」，不是 token 流）。这样 wire 契约一行不用改。</li>
+</ul>
+
+<h3>3.5 性能与规模</h3>
+<p>实测最大的会话 1985 行 / 7.6 MB / reasoning 2.3M 字符 —— 这几个数字直接决定了三条硬规则：</p>
+<ul>
+  <li><strong>分页</strong>：默认只取尾部 200 行，向上滚动时再按 <code>fromIndex</code> 补 200 行。</li>
+  <li><strong>reasoning 默认折叠</strong>：只显示首行摘要（与 Sean 对「思考过程默认折叠」的取向一致）。</li>
+  <li><strong>超长结果截断</strong>：tool 结果与 reasoning 单块超过 N 字符时给「展开全部」，展开才真正进 DOM。</li>
+</ul>
+
+<h3>3.6 分期</h3>
+<table>
+  <tr><th>期</th><th>内容</th><th>验收</th></tr>
+  <tr><td class="num">M0</td><td>读盘命令 + 轨迹页只读快照（打开时拉一次）</td><td>能看到 5 类条目按 index 排列</td></tr>
+  <tr><td class="num">M1</td><td>实时增量（运行中按 <code>fromIndex</code> 轮询取尾部窗口追加）</td><td>agent 跑的时候轨迹跟着长</td></tr>
+  <tr><td class="num">M2</td><td>过滤（只看 reasoning / 只看 tool / 只看 user+assistant）、跳到对应对白</td><td>长会话能定位</td></tr>
+</table>
+
+<h2>4 · 四套布局方案</h2>
+<p>下面四套都基于同一份 <code>TrajectoryEntryWire</code>；差别只在<strong>它占多大地方、和聊天页是什么关系</strong>。
+示意里的条目内容取自真实会话数据（index 与 role 分布也对得上）。</p>
+
+<h3>L1 · 单列时间线（Timeline Stream）</h3>
+<p>整页一条竖轴。左列是行号 + 类别标签，右侧是内容。reasoning 折叠成一行，tool call 与它的结果相邻成对。
+不加卡片边框，靠行号与细竖线建立时序感。</p>
+
+<div class="mock">
+  <div class="mock-bar">
+    <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+    <span style="margin-left:6px">会话轨迹 · 我的会话</span>
+    <span style="margin-left:auto">1985 条 · 已加载 200</span>
+  </div>
+  <div class="mock-body">
+    <div class="mock-side">
+      <div class="row on">轨迹</div>
+      <div class="row">对话</div>
+      <div class="row">记忆</div>
+    </div>
+    <div class="mock-main">
+      <div class="entry">
+        <span class="idx">41</span><span class="rail"></span>
+        <div class="ecol">
+          <div><span class="chip blue">user</span></div>
+          <div class="ebody l2">支持一个原始的会话过程的观测，可以切换去看当前会话的观测轨迹…</div>
+        </div>
+      </div>
+      <div class="entry">
+        <span class="idx">42</span><span class="rail"></span>
+        <div class="ecol">
+          <div><span class="chip accent">assistant</span></div>
+          <div class="fold"><span class="tri">▶</span> reasoning · 502 字</div>
+          <div class="ebody l1">我先确认一下日志格式，看看 reasoning 有没有落盘。</div>
+          <div class="toolcall">↳ tool_call grep {"pattern":"reasoning_content"}</div>
+        </div>
+      </div>
+      <div class="entry">
+        <span class="idx">43</span><span class="rail"></span>
+        <div class="ecol">
+          <div><span class="chip">tool</span> <span class="kv">call_1</span></div>
+          <div class="ebody l2">adapter/responses/mod.rs:284 …（结果截断，点开可看全文）</div>
+        </div>
+      </div>
+      <div class="entry">
+        <span class="idx">44</span><span class="rail"></span>
+        <div class="ecol">
+          <div><span class="chip warn">context_summary</span></div>
+          <div class="ebody l1">compaction 摘要：当前目标 / 硬约束 / 决策 / 进度 …</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="cols">
+  <div><h4>优点</h4><ul><li>信息密度最贴合「观测日志」，一眼能读完一轮</li>
+  <li>没有嵌套卡片，符合 Sean 的界面取向</li>
+  <li>实现最简单：一个纵向列表</li></ul></div>
+  <div><h4>代价</h4><ul><li>长会话滚动定位差，1985 条要滚很久</li>
+  <li>没有「跳到现在 / 跳到某轮」的入口</li></ul></div>
+</div>
+
+<h3>L2 · 主从双栏（Master–Detail）</h3>
+<p>左侧一列是索引（行号 + 类别 + 一句话摘要），右侧是选中项的完整原文（reasoning 全展开、tool 参数格式化）。
+适合长时间观测，定位快。</p>
+
+<div class="mock">
+  <div class="mock-bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span>
+    <span style="margin-left:6px">会话轨迹 · 我的会话</span></div>
+  <div class="mock-body">
+    <div class="mock-side" style="width:230px;flex-basis:230px;background:var(--surface)">
+      <div class="row on"><span class="kv">41</span> user · 支持一个原始的…</div>
+      <div class="row"><span class="kv">42</span> assistant · 先确认日志格式</div>
+      <div class="row"><span class="kv">43</span> tool · adapter/responses…</div>
+      <div class="row"><span class="kv">44</span> summary · compaction 摘要</div>
+      <div class="row"><span class="kv">45</span> user · 再给出几个布局方案</div>
+      <div class="row"><span class="kv">46</span> assistant · 四套方案对比…</div>
+    </div>
+    <div class="mock-detail">
+      <div><span class="chip accent">assistant</span> <span class="kv">index 42</span></div>
+      <h4>reasoning_content</h4>
+      <div class="ebody">先确认日志格式，看看 reasoning 有没有落盘。如果 reasoning 留在磁盘日志里，那这套观测视图就不需要改 SDK，只要新增一条只读读取通道。</div>
+      <h4>content</h4>
+      <div class="ebody">我先确认一下日志格式。</div>
+      <h4>tool_calls (1)</h4>
+      <div class="srccode">grep { "pattern": "reasoning_content", "path": "crates/" }</div>
+    </div>
+  </div>
+</div>
+
+<div class="cols">
+  <div><h4>优点</h4><ul><li>定位最快，长会话友好</li>
+  <li>详情区可以把 reasoning / content / tool call 分区完整展开</li>
+  <li>后续过滤、搜索直接演化成左侧过滤列表</li></ul></div>
+  <div><h4>代价</h4><ul><li>多一次点击，失去「顺序一眼读完」的节奏</li>
+  <li>窄屏下左侧索引占掉一半宽度</li></ul></div>
+</div>
+
+<h3>L3 · 按轮分组的时间轴（Turn Trace）</h3>
+<p>把条目按「轮」聚合（一个用户输入 → 到下一个用户输入之前的所有 assistant / tool）。
+每轮一个分组头，内部仍然竖直按 index 排。像 trace view。</p>
+
+<div class="mock">
+  <div class="mock-bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span>
+    <span style="margin-left:6px">会话轨迹 · 我的会话</span>
+    <span style="margin-left:auto">4 轮 · 214 步</span></div>
+  <div class="mock-body">
+    <div class="mock-main">
+      <div class="mock-turn">
+        <div class="turnlab">TURN 3 · user #41</div>
+        <div class="ebody l1" style="color:#e8e8e2">支持一个原始的会话过程的观测，可以切换去看…</div>
+        <div class="entry">
+          <span class="idx">42</span>
+          <div class="ecol">
+            <span class="chip accent">assistant</span>
+            <div class="fold"><span class="tri">▶</span> reasoning · 502 字</div>
+            <div class="toolcall">↳ grep</div>
+            <div class="ebody l1">结果：901/1985 行带 reasoning_content</div>
+          </div>
+        </div>
+        <div class="entry"><span class="idx">45</span>
+          <div class="ecol"><span class="chip accent">assistant</span>
+            <div class="fold"><span class="tri">▶</span> reasoning · 7569 字</div>
+            <div class="ebody l2">方案：读磁盘 JSONL…</div>
+          </div>
+        </div>
+      </div>
+      <div class="mock-turn">
+        <div class="turnlab">TURN 4 · user #48</div>
+        <div class="ebody l1" style="color:#e8e8e2">再给出几个布局设计方案</div>
+        <div class="entry"><span class="idx">49</span>
+          <div class="ecol"><span class="chip accent">assistant</span>
+            <div class="ebody l1">四套布局：时间线 / 主从 / 分组 / 抽屉</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="cols">
+  <div><h4>优点</h4><ul><li>「一轮里发生了什么」最清楚，符合人的阅读单位</li>
+  <li>轮头可以做折叠 / 展开、跳轮</li></ul></div>
+  <div><h4>代价</h4><ul><li>分组头是额外信息层，可能加重视觉噪音</li>
+  <li>compaction 之后的 summary 行归到哪一轮需要约定</li></ul></div>
+</div>
+
+<h3>L4 · 右侧抽屉（与聊天并排对照）</h3>
+<p>不新增页面：聊天页右上角一个开关，右侧滑出轨迹抽屉，把聊天内容压窄一点。
+「对白里看到的结果」和「原始记录」可以左右对照。</p>
+
+<div class="mock">
+  <div class="mock-bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span>
+    <span style="margin-left:6px">我的会话</span>
+    <span style="margin-left:auto">对话 | <span style="color:var(--accent)">轨迹</span></span></div>
+  <div class="mock-body">
+    <div class="mock-main" style="flex:1.1">
+      <div class="ebody l2" style="color:#9d9d96;margin-bottom:10px">（聊天内容区收窄）</div>
+      <div class="entry"><span class="idx">·</span><div class="ecol">
+        <div class="ebody l2">我先确认一下日志格式，看看 reasoning 有没有落盘。</div>
+        <div class="fold"><span class="tri">▶</span> grep 1 项</div>
+      </div></div>
+    </div>
+    <div class="mock-detail" style="border-left:1px solid var(--line)">
+      <div class="kv" style="margin-bottom:6px">原始轨迹 · 1985 条</div>
+      <div class="entry"><span class="idx">41</span><div class="ecol">
+        <span class="chip blue">user</span>
+        <div class="ebody l1">支持一个原始的会话过程的观测…</div>
+      </div></div>
+      <div class="entry"><span class="idx">42</span><div class="ecol">
+        <span class="chip accent">assistant</span>
+        <div class="fold"><span class="tri">▶</span> reasoning · 502 字</div>
+        <div class="toolcall">↳ grep</div>
+      </div></div>
+    </div>
+  </div>
+</div>
+
+<div class="cols">
+  <div><h4>优点</h4><ul><li>对照最强：聊天里看到的 → 原始记录里对应哪一条</li>
+  <li>不抢页面位（仍然是 chat / memory 两页）</li></ul></div>
+  <div><h4>代价</h4><ul><li>两栏都变窄，reasoning 长文可读性下降</li>
+  <li>「观测」这个诉求本身就是偶尔要看全屏，抽屉容易局促</li></ul></div>
+</div>
+
+<h2>5 · 推荐</h2>
+<div class="card">
+  <p style="margin-top:0"><strong>主推 L1（单列时间线）做主线，把 L2 的索引栏做成可折叠的左侧抽屉，L3 的轮分组作为时间线的分组表头。</strong></p>
+  <ul style="margin-bottom:0">
+    <li>L1 的实现最省：一个纵向列表 + 折叠块，没有嵌套卡片，符合 Sean 的界面取向。</li>
+    <li>「定位」这件事由可折叠索引栏解决，平时收起，需要跳转时展开 —— 不牺牲内容宽度。</li>
+    <li>L4 的抽屉是唯一需要额外考虑「并排对照」的场景，可以先放到 M2。</li>
+  </ul>
+</div>
+
+<h2>6 · 待拍板</h2>
+<table>
+  <tr><th>#</th><th>问题</th><th>我的建议</th></tr>
+  <tr><td class="num">Q1</td><td>入口是第三页，还是聊天页里切换？</td>
+      <td><strong>已定为「标题旁的会话内 tabs」</strong>：轨迹属于会话，所以它不是页面也不是侧栏项。标题栏一行固定不动（会话名 + 挨着它的 <code>对话 / 轨迹</code> 切换，<code>components/SessionViewTabs.tsx</code>，用 <code>ui/tabs</code> 的 <code>TabsList / TabItem</code>），切换的只是标题栏**下面那块区域**——对话内容或同一会话的原始轨迹。侧栏折叠时同一组 tabs 跟在 shell 浮动行的会话名后面，位置不变。<code>AppPage</code> 只剩 <code>chat | memory</code>（轨迹不再是页面），选会话 / 新建会话都落回 <code>对话</code>。</td></tr>
+  <tr><td class="num">Q2</td><td>没有时间戳，要不要补？</td>
+      <td>M0 先用 index；要真正的时间只需要在 <code>TrajectoryEntryWire</code> 上加一个前端记的 <code>arrivedAt</code>（仅对 M1 之后的新条目有效）。</td></tr>
+  <tr><td class="num">Q3</td><td>system 消息怎么呈现？</td>
+      <td>日志里通常没有 system 行（实测 0 条）—— 若要展示，需要在「当前系统提示」位置放一条合成条目，明确标注 <code>synthesized</code>，不要伪装成日志行。</td></tr>
+  <tr><td class="num">Q4</td><td>M1 的实时增量要不要先做？</td>
+      <td>先做 M0 静态快照，确认布局后再接实时。<strong>已落地</strong>：数据源是磁盘上的 append-only 日志，前端看不到任何事件流，所以取<strong>轮询</strong>（运行中每 1s 按 <code>fromIndex = 已持有的最后一行 + 1</code> 取尾部窗口），而不是 <code>message_added</code> 推送；后端只反序列化返回的那一窗（<code>SessionCatalog::load_log_window</code>），尾行半行容忍并发追加，读失败不覆盖已有视图。</td></tr>
+</table>
+
+<p class="src" style="margin-top:40px">数据来源：本文一手数字来自 <code>~/.reinsman/workspaces/*/sessions/*.jsonl</code> 的实测统计；
+代码事实见各表格的 file:line。布局示意里的条目内容取自实测会话的真实分布。</p>
+
+</main>
+</body>
+</html>

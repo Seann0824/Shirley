@@ -11,6 +11,7 @@ import { notifySessionsChanged, PROJECTS_CHANGED_EVENT } from "@/lib/session-eve
 import { EditProjectDialog } from "@/components/ai/EditProjectDialog";
 import { ChatPage } from "@/pages/chat/ChatPage";
 import { MemoryPage } from "@/pages/memory/MemoryPage";
+import { TrajectoryPage } from "@/pages/trajectory/TrajectoryPage";
 import { BrandReveal } from "@/components/ai/BrandReveal";
 import { FileMentionPopover } from "@/lib/file-mentions/FileMentionPopover";
 import {
@@ -30,6 +31,7 @@ import {
 import type { AgentEventWire, SessionSnapshot, StateSnapshotWire } from "@/types/wire";
 import type { AiSegment, AiToolExecution } from "@/types/ai";
 import { emptyView, viewKey, type PendingTurn, type SessionView } from "@/lib/session-view";
+import { SessionViewTabs, type SessionTab } from "@/components/SessionViewTabs";
 import { Input } from "@/ui/input";
 
 let messageSeq = 0;
@@ -112,6 +114,9 @@ export function App() {
   // Project being edited in the "Edit project" dialog (rename + source folders); null = closed.
   const [editingProjectEntry, setEditingProjectEntry] = useState<ProjectEntry | null>(null);
   const [page, setPage] = useState<AppPage>("chat");
+  // The in-session view tab: the conversation or the same session's raw trajectory log. It is
+  // session-level (not a page), so choosing a session or starting a new one lands on `chat`.
+  const [sessionTab, setSessionTab] = useState<SessionTab>("chat");
   const [activeProject, setActiveProject] = useState<string | null>(null);
   const [sessionName, setSessionName] = useState<string | null>(null);
   // False until the first `listProjects` round-trip has answered: the sidebar shows a loading
@@ -1322,11 +1327,75 @@ export function App() {
   );
 
   // One string for both title surfaces: the OS window title and the chat column's name bar.
-  const sessionTitle =
-    page === "memory"
-      ? "记忆"
-      : (activeProject && sessionName && sessionTitles[viewKey(activeProject, sessionName)]) ||
-        (sessionName ? "New session" : "Reinsman");
+  let sessionTitle: string;
+  if (page === "memory") {
+    sessionTitle = "记忆";
+  } else {
+    sessionTitle =
+      (activeProject && sessionName && sessionTitles[viewKey(activeProject, sessionName)]) ||
+      (sessionName ? "New session" : "Reinsman");
+  }
+
+  // The chat / trajectory switch sits next to the session name in the title bar: the bar itself
+  // never swaps (same name, same row), only the region **below** it does — the conversation or
+  // the same session's raw trajectory. One node is reused by whichever surface owns the title
+  // bar (the page's own header, or the shell's floating row while the sidebar is collapsed), so
+  // the switch never jumps between views.
+  const viewTabsNode = <SessionViewTabs value={sessionTab} onChange={setSessionTab} />;
+
+  let pageContent;
+  if (page === "memory") {
+    pageContent = (
+      <MemoryPage
+        key={activeProject ?? CHAT_PROJECT_ID}
+        project={activeProject ?? CHAT_PROJECT_ID}
+        sidebarCollapsed={sidebarCollapsed}
+      />
+    );
+  } else if (sessionTab === "trajectory") {
+    pageContent = (
+      <TrajectoryPage
+        key={`${activeProject ?? CHAT_PROJECT_ID}::${sessionName ?? ""}`}
+        project={activeProject ?? CHAT_PROJECT_ID}
+        session={activeProject && sessionName ? sessionName : null}
+        sessionTitle={sessionTitle}
+        sidebarCollapsed={sidebarCollapsed}
+        live={busy}
+        viewTabs={viewTabsNode}
+      />
+    );
+  } else {
+    pageContent = (
+          <ChatPage
+            activeProject={activeProject}
+            sessionName={sessionName}
+            sessionTitle={sessionTitle}
+            sidebarCollapsed={sidebarCollapsed}
+            view={view}
+            busy={busy}
+            error={error}
+            isNewChat={isNewChat}
+            editing={editing !== null}
+            editingMessageId={editing?.messageId ?? null}
+            onEditMessage={beginEdit}
+            status={status}
+            taskPanelOpen={!!activeProject && !!sessionName && taskPanelKey === viewKey(activeProject, sessionName)}
+            onCloseTaskPanel={() => setTaskPanelKey(null)}
+            viewTabs={viewTabsNode}
+            onRemovePending={(id) => {
+              if (activeProject && sessionName) removePending(viewKey(activeProject, sessionName), id);
+            }}
+            projects={projects}
+            onSelectProject={(project) => void newSession(project)}
+            onAddProject={() => void addProject()}
+            hero={heroNode}
+            composer={composerNode}
+            mainRef={mainRef}
+            transcriptViewportRef={transcriptViewportRef}
+            minimapFits={minimapFits}
+          />
+    );
+  }
 
   return (
     <>
@@ -1334,8 +1403,10 @@ export function App() {
         title={sessionTitle}
         sidebarCollapsed={sidebarCollapsed}
         onToggleSidebar={toggleSidebar}
+        viewTabs={page === "chat" ? viewTabsNode : null}
         onNewChat={() => {
           setPage("chat");
+          setSessionTab("chat");
           if (activeProject) {
             void newSession(activeProject);
           } else {
@@ -1357,10 +1428,12 @@ export function App() {
             onArchiveProject={(id) => void archiveProject(id)}
             onSelect={(project, name) => {
               setPage("chat");
+              setSessionTab("chat");
               void switchSession(project, name);
             }}
             onNew={(project) => {
               setPage("chat");
+              setSessionTab("chat");
               void newSession(project);
             }}
             memoryActive={page === "memory"}
@@ -1371,41 +1444,7 @@ export function App() {
           />
         }
       >
-        {page === "memory" ? (
-          <MemoryPage
-            key={activeProject ?? CHAT_PROJECT_ID}
-            project={activeProject ?? CHAT_PROJECT_ID}
-            sidebarCollapsed={sidebarCollapsed}
-          />
-        ) : (
-        <ChatPage
-          activeProject={activeProject}
-          sessionName={sessionName}
-          sessionTitle={sessionTitle}
-          sidebarCollapsed={sidebarCollapsed}
-          view={view}
-          busy={busy}
-          error={error}
-          isNewChat={isNewChat}
-          editing={editing !== null}
-          editingMessageId={editing?.messageId ?? null}
-          onEditMessage={beginEdit}
-          status={status}
-          taskPanelOpen={!!activeProject && !!sessionName && taskPanelKey === viewKey(activeProject, sessionName)}
-          onCloseTaskPanel={() => setTaskPanelKey(null)}
-          onRemovePending={(id) => {
-            if (activeProject && sessionName) removePending(viewKey(activeProject, sessionName), id);
-          }}
-          projects={projects}
-          onSelectProject={(project) => void newSession(project)}
-          onAddProject={() => void addProject()}
-          hero={heroNode}
-          composer={composerNode}
-          mainRef={mainRef}
-          transcriptViewportRef={transcriptViewportRef}
-          minimapFits={minimapFits}
-        />
-        )}
+        {pageContent}
       </AppLayout>
       {editingProjectEntry && (
         <EditProjectDialog

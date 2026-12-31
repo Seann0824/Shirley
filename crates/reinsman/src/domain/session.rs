@@ -140,8 +140,13 @@ impl SessionStore for JsonlSessionStore {
         let line = serde_json::to_string(message).map_err(|e| {
             SessionError::Backend(format!("failed to serialize session message: {e}"))
         })?;
+        // Line + newline in one buffer: a single `write_all` keeps the window in which a
+        // concurrent reader can see a half-written line as small as possible -- the trajectory
+        // view tails the log from its own handle while a turn is still running.
+        let mut line = line;
+        line.push('\n');
         let mut file = self.file.lock().expect("session lock poisoned");
-        writeln!(file, "{line}")?;
+        file.write_all(line.as_bytes())?;
         file.flush()?;
         Ok(())
     }
@@ -161,6 +166,79 @@ impl SessionStore for JsonlSessionStore {
         }
         Ok(())
     }
+}
+
+/// The only part of a log line read outside the window: lines before the window are counted, not
+/// deserialized. `role` is the serde tag of `Message`, so it is always present.
+#[derive(Deserialize)]
+struct LogRole {
+    role: String,
+}
+
+/// Read a window of a JSONL session log straight off disk (read-only, no store handle).
+///
+/// The trajectory view **tails a running session**, so this runs on every poll: the cost is kept
+/// proportional to the window rather than to the file. Lines outside the window only get their
+/// `role` parsed (they are counted, never turned into a full [`Message`]); on the biggest real log
+/// (1985 lines / 7.6 MB) a full parse is ~85 ms in a debug build against ~0.8 ms for a 200-line
+/// window.
+///
+/// **A trailing partial line is tolerated and dropped**: this read does not share the live
+/// session's lock ([`FileSessionCatalog::load_log`] opens its own handle), so a poll can catch
+/// `append` mid-write. Every other unparsable line is still an error, exactly like
+/// [`JsonlSessionStore::load`].
+fn read_log_window(
+    path: &Path,
+    from: Option<usize>,
+    count: usize,
+) -> Result<LogWindow, SessionError> {
+    let bytes = std::fs::read(path)?;
+    let mut lines: Vec<&[u8]> = Vec::new();
+    for raw in bytes.split(|byte| *byte == b'\n') {
+        let line = raw.trim_ascii();
+        if !line.is_empty() {
+            lines.push(line);
+        }
+    }
+    // A half-written tail: the writer had not finished the last line yet. Drop it rather than
+    // failing the whole read -- the next poll picks it up complete.
+    let partial_tail = lines
+        .last()
+        .is_some_and(|last| serde_json::from_slice::<LogRole>(last).is_err());
+    if partial_tail {
+        lines.pop();
+    }
+
+    let total = lines.len();
+    let (start, end) = window_range(total, from, count);
+
+    let mut users_before = 0usize;
+    for line in &lines[..start] {
+        let role: LogRole = serde_json::from_slice(line).map_err(|error| {
+            SessionError::Backend(format!("failed to parse session log line {error}"))
+        })?;
+        if role.role == "user" {
+            users_before += 1;
+        }
+    }
+
+    let mut messages = Vec::with_capacity(end - start);
+    for (offset, line) in lines[start..end].iter().enumerate() {
+        let message: Message = serde_json::from_slice(line).map_err(|error| {
+            SessionError::Backend(format!(
+                "failed to parse session log line {}: {error}",
+                start + offset + 1
+            ))
+        })?;
+        messages.push(message);
+    }
+
+    Ok(LogWindow {
+        total,
+        from: start,
+        users_before,
+        messages,
+    })
 }
 
 /// Lazy session log: **does not touch disk at startup**; the file is created only on the first `append` (i.e. the first message).
@@ -262,6 +340,33 @@ impl SessionEntry {
     }
 }
 
+/// A window of a session log plus the counts the trajectory view needs.
+///
+/// `from` is the log index of `messages[0]`, `total` is the number of lines in the whole log (so
+/// the caller knows whether anything lies above the window), and `users_before` is how many user
+/// messages precede `from` -- that keeps turn numbering exact even when only a tail window has
+/// been read.
+#[derive(Debug, Clone)]
+pub struct LogWindow {
+    pub total: usize,
+    pub from: usize,
+    pub users_before: usize,
+    pub messages: Vec<Message>,
+}
+
+/// The line range `[start, end)` a window covers in a log of `total` lines.
+///
+/// `from = None` means "the tail window" (the newest `count` lines). An out-of-range `from`
+/// clamps to the end, yielding an empty window -- the log may have been truncated by a rewind
+/// since the caller last looked.
+pub(crate) fn window_range(total: usize, from: Option<usize>, count: usize) -> (usize, usize) {
+    let start = match from {
+        Some(from) => from.min(total),
+        None => total.saturating_sub(count),
+    };
+    (start, start.saturating_add(count).min(total))
+}
+
 /// Session catalog (application layer): list / open / create / rename / delete sessions.
 ///
 /// Symmetric with `models::ModelCatalog` -- it converges "which sessions are currently selectable and how they are managed" behind
@@ -287,6 +392,46 @@ pub trait SessionCatalog: Send + Sync {
 
     /// Open the store for the named session (creating an empty file if absent).
     fn open(&self, name: &str) -> Result<Arc<dyn SessionStore>, SessionError>;
+
+    /// Read the named session's raw log **without creating it** (read-only).
+    ///
+    /// The trajectory observation view needs the full append-only log off disk: compaction
+    /// rewrites the SDK's in-memory working set, so `agent.messages()` is not the original
+    /// trajectory. [`SessionCatalog::open`] has a create-if-absent side effect (it would
+    /// materialize an empty file for a lazy / never-written session), hence this separate
+    /// read-only entry point. The default implementation degrades to `open().load()`.
+    fn load_log(&self, name: &str) -> Result<Vec<Message>, SessionError> {
+        self.open(name)?.load()
+    }
+
+    /// Read a **window** of the named session's raw log without creating it (read-only).
+    ///
+    /// This is what the trajectory view polls while a session is running, so it is asked to stay
+    /// proportional to the window: [`FileSessionCatalog`] deserializes only the window's lines and
+    /// derives the preceding counts from each line's `role`. The default implementation degrades
+    /// to [`SessionCatalog::load_log`] plus a slice.
+    ///
+    /// `count` is taken as given (the caller clamps it); `from = None` means the tail window.
+    fn load_log_window(
+        &self,
+        name: &str,
+        from: Option<usize>,
+        count: usize,
+    ) -> Result<LogWindow, SessionError> {
+        let log = self.load_log(name)?;
+        let total = log.len();
+        let (start, end) = window_range(total, from, count);
+        let users_before = log[..start]
+            .iter()
+            .filter(|message| matches!(message, Message::User { .. }))
+            .count();
+        Ok(LogWindow {
+            total,
+            from: start,
+            users_before,
+            messages: log[start..end].to_vec(),
+        })
+    }
 
     /// Create a new empty session; return its entry and store.
     fn create(&self) -> Result<(SessionEntry, Arc<dyn SessionStore>), SessionError>;
@@ -637,6 +782,32 @@ impl SessionCatalog for FileSessionCatalog {
 
     fn open(&self, name: &str) -> Result<Arc<dyn SessionStore>, SessionError> {
         self.open_named(name)
+    }
+
+    fn load_log(&self, name: &str) -> Result<Vec<Message>, SessionError> {
+        let path = self.path_for(name);
+        if !path.exists() {
+            return Ok(Vec::new());
+        }
+        JsonlSessionStore::open(path)?.load()
+    }
+
+    fn load_log_window(
+        &self,
+        name: &str,
+        from: Option<usize>,
+        count: usize,
+    ) -> Result<LogWindow, SessionError> {
+        let path = self.path_for(name);
+        if !path.exists() {
+            return Ok(LogWindow {
+                total: 0,
+                from: 0,
+                users_before: 0,
+                messages: Vec::new(),
+            });
+        }
+        read_log_window(&path, from, count)
     }
 
     fn create(&self) -> Result<(SessionEntry, Arc<dyn SessionStore>), SessionError> {

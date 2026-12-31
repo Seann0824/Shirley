@@ -32,6 +32,7 @@ export function ChatPage({
   sessionName,
   sessionTitle,
   sidebarCollapsed,
+  viewTabs,
   view,
   busy,
   error,
@@ -58,6 +59,8 @@ export function ChatPage({
   sessionTitle: string;
   /** The shell's two floating buttons (expand + new session) own the top row while collapsed. */
   sidebarCollapsed: boolean;
+  /** The chat / trajectory switch, owned by `App.tsx` and rendered right after the session name. */
+  viewTabs: ReactNode;
   view: SessionView;
   busy: boolean;
   error: string;
@@ -173,10 +176,11 @@ export function ChatPage({
           a drag region either way. */}
       <header data-tauri-drag-region className="flex h-12 shrink-0 items-center select-none">
         {!sidebarCollapsed && (
-          <div data-tauri-drag-region className="flex w-full min-w-0 items-center px-3">
+          <div data-tauri-drag-region className="flex w-full min-w-0 items-center gap-3 px-3">
             <span data-tauri-drag-region className="min-w-0 truncate text-body-sm text-ink">
               {sessionTitle}
             </span>
+            {viewTabs}
           </div>
         )}
       </header>
