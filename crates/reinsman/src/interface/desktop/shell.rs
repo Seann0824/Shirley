@@ -25,9 +25,9 @@ use tokio::sync::Mutex;
 
 use super::wire::{AgentEventWire, SessionSnapshotWire, StateSnapshotWire, TaskViewWire};
 use crate::interface::runtime::{
-    FileEntryWire, HistoryMessageWire, MemoryEntryWire, ModelEntryWire, ProjectEntryWire,
-    ProjectRuntimeManager, SessionEntryWire, SkillEntryWire, SubagentSummaryWire,
-    TrajectoryWindowWire, route_key,
+    FileEntryWire, FileTextWire, HistoryMessageWire, MemoryEntryWire, ModelEntryWire,
+    ProjectEntryWire, ProjectRuntimeManager, ResolvedPathWire, SessionEntryWire, SkillEntryWire,
+    SubagentSummaryWire, TrajectoryWindowWire, route_key,
 };
 use crate::project::ProjectRegistry;
 use reinsman_sdk::AgentEvent;
@@ -496,6 +496,53 @@ async fn agent_search_files(
     state.manager.search_files(&project, query).await
 }
 
+/// Resolve the file references the chat page found in a message into workspace files.
+///
+/// The page extracts candidate spellings (a relative path, a `reinsman-file:` link, a `file://`
+/// URL); this answers what really exists and, crucially, **where** -- the sidebar is keyed by the
+/// workspace-relative path and never by a filesystem path (`docs/file-preview-sidebar.html`).
+#[tauri::command]
+async fn agent_resolve_paths(
+    state: State<'_, DesktopState>,
+    project: String,
+    paths: Vec<String>,
+) -> Result<Vec<ResolvedPathWire>, String> {
+    state.manager.resolve_paths(&project, paths).await
+}
+
+/// Read one workspace file as text for the preview sidebar.
+///
+/// The text door carries the `read` tool's boundary: roots-constrained resolution, suspected
+/// secrets refused, payload capped (`truncated` tells the viewer to say so).
+#[tauri::command]
+async fn agent_file_text(
+    state: State<'_, DesktopState>,
+    project: String,
+    path: String,
+    start_line: Option<usize>,
+    line_count: Option<usize>,
+) -> Result<FileTextWire, String> {
+    state
+        .manager
+        .file_text(&project, &path, start_line, line_count)
+        .await
+}
+
+/// Turn a workspace path into a URL the webview can load, for previews that are **bytes** rather
+/// than text (pictures, PDFs, decks, media).
+///
+/// Mirrors [`agent_asset_url`] but keyed by path: the sidebar also previews files the model never
+/// produced. The render layer still only learns an opaque handle.
+#[tauri::command]
+async fn agent_file_url(
+    state: State<'_, DesktopState>,
+    project: String,
+    path: String,
+) -> Result<String, String> {
+    let handle = state.manager.file_handle(&project, &path).await?;
+    Ok(format!("{ASSET_SCHEME}://localhost/{handle}"))
+}
+
 #[tauri::command]
 async fn agent_list_skills(
     state: State<'_, DesktopState>,
@@ -725,6 +772,9 @@ pub fn run(factory: crate::bootstrap::AgentFactory) -> std::io::Result<()> {
             agent_list_models,
             agent_set_model,
             agent_search_files,
+            agent_resolve_paths,
+            agent_file_text,
+            agent_file_url,
             agent_asset_url,
             agent_asset_text,
             agent_ingest_paths,

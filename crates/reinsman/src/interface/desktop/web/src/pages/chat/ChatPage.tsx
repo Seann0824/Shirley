@@ -5,6 +5,9 @@ import { AiConversationSkeleton } from "@/components/ai/AiConversationSkeleton";
 import { AiConversationMinimap } from "@/components/ai/AiConversationMinimap";
 import { AssistantMessage } from "@/components/AssistantMessage";
 import { AssetUrlProvider } from "@/components/ai/RenderParts";
+import { FilePreviewSidebar } from "@/components/ai/FilePreviewSidebar";
+import { PreviewPanelProvider } from "@/lib/preview-panel";
+import { FileLinkProvider } from "@/lib/file-links";
 import { TaskCard } from "@/components/ai/TaskCard";
 import { NewChatControls } from "@/components/ai/NewChatControls";
 import { SubagentSection } from "@/components/ai/SubagentSection";
@@ -164,6 +167,13 @@ export function ChatPage({
   }
 
   return (
+    <PreviewPanelProvider sessionKey={activeProject && sessionName ? viewKey(activeProject, sessionName) : null}>
+    {/* File links in the body (`reinsman-file:`) resolve against the same project the sidebar reads. */}
+    <FileLinkProvider project={activeProject}>
+    {/* Row: the conversation column takes what it can, the preview sidebar takes its width. The
+        sidebar renders nothing when no file is open, so the column is unchanged until asked.
+        `relative` positions the sidebar's narrow-window overlay against this row. */}
+    <div className="relative flex min-h-0 min-w-0 flex-1">
     <main ref={mainRef} aria-label="Conversation" className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       {/* Session name bar. The window has no OS title bar, so the only grab surface used to be the
           sidebar's top strip — this gives the conversation column its own, and keeps the session
@@ -248,5 +258,11 @@ export function ChatPage({
         />
       )}
     </main>
+    <AssetUrlProvider project={activeProject}>
+      <FilePreviewSidebar project={activeProject} />
+    </AssetUrlProvider>
+    </div>
+    </FileLinkProvider>
+    </PreviewPanelProvider>
   );
 }

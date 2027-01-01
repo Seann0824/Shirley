@@ -193,6 +193,29 @@ pub fn part_for(artifact: &Artifact, name: &str, bytes: u64) -> serde_json::Valu
     }
 }
 
+/// A `RenderPart::File` value that names a file by its **workspace-relative path**.
+///
+/// The second producer convention next to [`part_for`]: a tool that just wrote or changed a file
+/// in the workspace does not park its bytes in the artifact jail -- the file is already there, and
+/// the chat page resolves the path on demand through the Rust file channel
+/// (`docs/file-preview-sidebar.html` §9.3 D). There is deliberately no `source`: a `path` is not a
+/// fetchable address, the webview cannot read the filesystem.
+#[must_use]
+pub fn workspace_part_for(
+    path: &str,
+    name: &str,
+    mime: Option<&str>,
+    bytes: u64,
+) -> serde_json::Value {
+    serde_json::json!({
+        "kind": "file",
+        "path": path,
+        "name": name,
+        "mime": mime,
+        "bytes": bytes,
+    })
+}
+
 /// A stored artifact: the id a `RenderPart` points at, plus what the renderer needs to know.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Artifact {

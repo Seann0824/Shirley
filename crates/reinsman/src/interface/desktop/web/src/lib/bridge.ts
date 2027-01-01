@@ -26,6 +26,34 @@ import { providerBridge, mockProviderBridge, selectionKey, type ProviderBridge }
  */
 export type AssetTextResult = { text: string; mime: string; truncated: boolean };
 
+/** One candidate path resolved against a project's workspace roots (mirrors Rust `ResolvedPathWire`). */
+export type ResolvedPath = {
+  /** The spelling the page asked about, echoed so a batch's answers line up. */
+  input: string;
+  /** Workspace-relative path of the file that was found (`null` = nothing there). */
+  path: string | null;
+  /** File name only -- the label the chat chip shows. */
+  name: string | null;
+  /** Why nothing was found, already phrased for a human. */
+  error: string | null;
+};
+
+/** One workspace file read as text for the preview sidebar (mirrors Rust `FileTextWire`). */
+export type FileText = {
+  /** Workspace-relative path (the sidebar's key, never an absolute path). */
+  path: string;
+  name: string;
+  /** The requested window of the document. */
+  text: string;
+  mime: string;
+  /** Total lines in the (byte-capped) document, so a viewer can page. */
+  total_lines: number;
+  /** First line of this window, 1-based. */
+  start_line: number;
+  /** Whether anything was left out (byte cap or line cap). */
+  truncated: boolean;
+};
+
 /**
  * One entry in the media library (mirrors Rust's `LibraryEntry`).
  *
@@ -277,6 +305,24 @@ export type AgentBridge = {
   ingestBytes: (project: string, name: string, mime: string, file: Blob) => Promise<LibraryEntry>;
   /** Search workspace files by keyword (for `@` references, pure application layer). */
   searchFiles: (project: string, query: string) => Promise<FileEntry[]>;
+  /**
+   * Resolve file references found in a message into real workspace files
+   * (`docs/file-preview-sidebar.html`).
+   *
+   * The page extracts candidate spellings (a relative path, a `reinsman-file:` link, a `file://`
+   * URL); the answer says what exists and — crucially — **where**, spelled relative to the
+   * workspace. Nothing absolute ever comes back.
+   */
+  resolvePaths: (project: string, paths: string[]) => Promise<ResolvedPath[]>;
+  /**
+   * Read a workspace file as text for the preview sidebar.
+   *
+   * Same boundary as the `read` tool: roots-constrained resolution, suspected secrets refused,
+   * payload capped (`truncated` tells the viewer to say so).
+   */
+  fileText: (project: string, path: string, startLine?: number, lineCount?: number) => Promise<FileText>;
+  /** Mint a loadable URL for a workspace file — the bytes channel (pictures, PDFs, media). */
+  fileUrl: (project: string, path: string) => Promise<string>;
   /** List the skills visible to a project's current session (for `/` candidates). */
   listSkills: (project: string) => Promise<SkillEntry[]>;
   /** Read every saved memory entry (global + workspace roots, merged; read-only). */
@@ -474,6 +520,20 @@ async function createTauriBridge(): Promise<AgentBridge> {
     },
     async searchFiles(project, query) {
       return invoke<FileEntry[]>("agent_search_files", { project, query });
+    },
+    async resolvePaths(project, paths) {
+      return invoke<ResolvedPath[]>("agent_resolve_paths", { project, paths });
+    },
+    async fileText(project, path, startLine, lineCount) {
+      return invoke<FileText>("agent_file_text", {
+        project,
+        path,
+        startLine: startLine ?? null,
+        lineCount: lineCount ?? null,
+      });
+    },
+    async fileUrl(project, path) {
+      return invoke<string>("agent_file_url", { project, path });
     },
     async listSkills(project) {
       return invoke<SkillEntry[]>("agent_list_skills", { project });
@@ -693,6 +753,21 @@ function createMockBridge(): AgentBridge {
       // Keep dev previews usable through the same asset resolver as the real app.
       if (mime.startsWith("image/")) assets.set(id, await blobToDataUrl(file));
       return { id, name, mime, bytes: file.size, addedMs: Date.now() };
+    },
+    async resolvePaths(_project, paths) {
+      // mock: treat the bare spellings as workspace paths so the sidebar is debuggable in a
+      // plain browser; the real answer comes from the workspace roots on the Rust side.
+      return paths.map((input) => {
+        const path = input.replace(/^reinsman-file:/, "");
+        return { input, path, name: path.split("/").pop() ?? path, error: null };
+      });
+    },
+    async fileText() {
+      // mock: no workspace behind a plain browser -- the panel shows this instead of a blank box.
+      throw new Error("no workspace channel in the mock bridge");
+    },
+    async fileUrl() {
+      throw new Error("no workspace channel in the mock bridge");
     },
     async searchFiles(_project, query) {
       // mock: return a few fake entries so the `@` popover is debuggable in a plain browser.

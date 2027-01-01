@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import type { ReactNode } from "react";
 import {
   Streamdown,
   defaultRehypePlugins,
@@ -15,6 +16,18 @@ import { cjk } from "@streamdown/cjk";
 import "katex/dist/katex.min.css";
 import { cn } from "@/ui/utils";
 import { ImageBlock } from "@/components/ai/ImageBlock";
+import { FileChip, InlineFileChip } from "@/components/ai/FileChip";
+import { MARKDOWN_LINK_CLASS } from "@/components/ai/markdown-link";
+import { fileLinkPath } from "@/lib/file-links";
+
+/** Text of an inline code span, or `null` when the children are not plain text. */
+function inlineCodeText(children: ReactNode): string | null {
+  if (typeof children === "string") return children;
+  if (Array.isArray(children) && children.every((part) => typeof part === "string")) {
+    return children.join("");
+  }
+  return null;
+}
 
 const BASE_REMARK_PLUGINS = Object.values(defaultRemarkPlugins);
 const SAFE_REHYPE_PLUGINS = Object.entries(defaultRehypePlugins)
@@ -50,10 +63,7 @@ const AI_MARKDOWN_TRANSLATIONS = {
 
 export function aiMarkdownExternalLinkProps(className: string | undefined) {
   return {
-    className: cn(
-      "font-medium text-ink underline decoration-line underline-offset-4 outline-none transition-colors hover:decoration-ink focus-visible:ring-2 focus-visible:ring-ink/35",
-      className,
-    ),
+    className: cn(MARKDOWN_LINK_CLASS, className),
     rel: "noreferrer",
     target: "_blank",
   };
@@ -73,13 +83,32 @@ const MARKDOWN_PLUGINS: StreamdownProps["plugins"] = {
 };
 
 const BASE_COMPONENTS: Components = {
+  // A link the model points at a workspace file with (`reinsman-file:` / `file://`) is not a web
+  // link: it opens the file in the preview sidebar, showing only the file name
+  // (`docs/file-preview-sidebar.html` §9.3 B). Everything else stays an ordinary external link.
   a: ({ href, children, className, title }) => {
+    if (fileLinkPath(href)) return <FileChip href={href} />;
     const link = aiMarkdownExternalLinkProps(className);
     return (
       <a href={href} title={title} className={link.className} rel={link.rel} target={link.target}>
         {children}
       </a>
     );
+  },
+  // Inline code that names a workspace file is the other half of the same idea
+  // (`docs/file-preview-sidebar.html` §9.3 channel C): the model writes `` `docs/architecture.md` ``
+  // as often as it writes a link, so a path-shaped span resolves through the bridge too -- confirmed
+  // by Rust it becomes the clickable file chip, anything else stays ordinary inline code.
+  inlineCode: ({ children, className }) => {
+    const text = inlineCodeText(children);
+    if (text === null) {
+      return (
+        <code className={cn("font-mono", className)} data-streamdown="inline-code">
+          {children}
+        </code>
+      );
+    }
+    return <InlineFileChip text={text} className={className} />;
   },
   h1: ({ children, className }) => (
     <h3 className={cn("m-0 font-display text-title-sm font-normal", className)}>{children}</h3>
@@ -102,12 +131,16 @@ export function AiMarkdown({
   className,
   components,
   remarkPlugins,
+  codeBlockMaxHeight,
 }: {
   content: string;
   streaming: boolean;
   className?: string;
   components?: Components;
   remarkPlugins?: StreamdownProps["remarkPlugins"];
+  /** The chat keeps Streamdown's 400px cap; a file preview passes `"none"` so the
+   *  viewer's own ScrollArea scrolls a full-height block instead of a boxed 18 lines. */
+  codeBlockMaxHeight?: StreamdownProps["codeBlockMaxHeight"];
 }) {
   const mergedPlugins = useMemo(
     () => [...BASE_REMARK_PLUGINS, ...(remarkPlugins ?? [])],
@@ -124,6 +157,7 @@ export function AiMarkdown({
     <div className="min-w-0 max-w-full [overflow-wrap:anywhere]" dir="auto" data-ai-markdown>
       <Streamdown
         className={cn("min-w-0 max-w-full text-body-sm leading-relaxed text-ink", className)}
+        codeBlockMaxHeight={codeBlockMaxHeight}
         components={mergedComponents}
         isAnimating={streaming}
         linkSafety={DISABLED_LINK_SAFETY}

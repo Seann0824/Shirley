@@ -22,6 +22,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/ui/collapsible";
 import { ContextMenu, ContextMenuItem, ContextMenuSeparator } from "@/ui/context-menu";
 import { ScrollArea } from "@/ui/scroll-area";
+import { ResizeHandle, useResizablePanel } from "@/ui/resize-handle";
 import { HoverScrollLabel } from "@/ui/hover-scroll-label";
 import { cn } from "@/ui/utils";
 import { focusOnMount } from "@/ui/focus-on-mount";
@@ -172,39 +173,13 @@ function writeBool(key: string, value: boolean) {
 const SIDEBAR_WIDTH_KEY = "reinsman.desktop.sidebar-width";
 /** Default = the old fixed `w-64` (16rem), so an untouched install looks unchanged. */
 const SIDEBAR_DEFAULT_WIDTH = 256;
-/** Lower bound of the drag / keyboard range: dragging past it clamps here.
- *  A drag never collapses the sidebar — collapsing is the toggle's job only. */
+/** Shared with the file preview sidebar: one drag-to-resize interaction (`@/ui/resize-handle`). */
 const SIDEBAR_MIN_WIDTH = 208;
 /** Hard upper bound; the content column keeps at least `SIDEBAR_RESERVED_CONTENT_PX`. */
 const SIDEBAR_MAX_WIDTH = 420;
 const SIDEBAR_RESERVED_CONTENT_PX = 360;
 /** Arrow-key step on the (focusable) resize handle. */
 const SIDEBAR_KEY_STEP = 16;
-
-/** Clamp to the allowed range, and never beyond what leaves the content column usable. */
-function clampSidebarWidth(width: number): number {
-  const viewportMax = window.innerWidth - SIDEBAR_RESERVED_CONTENT_PX;
-  const max = Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, viewportMax));
-  return Math.min(Math.max(width, SIDEBAR_MIN_WIDTH), max);
-}
-
-function readSidebarWidth(): number {
-  try {
-    const raw = window.localStorage.getItem(SIDEBAR_WIDTH_KEY);
-    const parsed = raw === null ? Number.NaN : Number(raw);
-    return Number.isFinite(parsed) ? clampSidebarWidth(parsed) : SIDEBAR_DEFAULT_WIDTH;
-  } catch {
-    return SIDEBAR_DEFAULT_WIDTH;
-  }
-}
-
-function writeSidebarWidth(width: number) {
-  try {
-    window.localStorage.setItem(SIDEBAR_WIDTH_KEY, String(Math.round(width)));
-  } catch {
-    // Silently degrade when localStorage is unavailable (private mode, etc.): state is valid for this session only.
-  }
-}
 
 /**
  * Human-readable session title.
@@ -315,41 +290,16 @@ export function Sidebar({
 }) {
   const trafficLights = useTrafficLightsInset();
   // Resizable width (persisted locally, like the collapse flag). `resizing` turns the collapse
-  // transition off so the edge tracks the pointer instead of easing behind it.
-  const [width, setWidth] = useState(() => readSidebarWidth());
-  const [resizing, setResizing] = useState(false);
-  const widthRef = useRef(width);
-  useEffect(() => {
-    widthRef.current = width;
-  }, [width]);
-  const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
-
-  // A stored width is re-clamped whenever the window shrinks, so the sidebar can never eat the
-  // content column (the clamp in `clampSidebarWidth` depends on the viewport).
-  useEffect(() => {
-    const onResize = () => setWidth(clampSidebarWidth(widthRef.current));
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
-
-  const commitWidth = (next: number) => {
-    const clamped = clampSidebarWidth(next);
-    widthRef.current = clamped;
-    setWidth(clamped);
-    writeSidebarWidth(clamped);
-  };
-
-  const endResize = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragRef.current) return;
-    dragRef.current = null;
-    setResizing(false);
-    document.body.style.removeProperty("user-select");
-    document.body.style.removeProperty("cursor");
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-    writeSidebarWidth(widthRef.current);
-  };
+  // transition off so the edge tracks the pointer instead of easing behind it. The interaction
+  // itself is shared with the file preview sidebar (`@/ui/resize-handle`).
+  const { width, resizing, handleProps } = useResizablePanel({
+    storageKey: SIDEBAR_WIDTH_KEY,
+    defaultWidth: SIDEBAR_DEFAULT_WIDTH,
+    minWidth: SIDEBAR_MIN_WIDTH,
+    maxWidth: SIDEBAR_MAX_WIDTH,
+    reservedContentPx: SIDEBAR_RESERVED_CONTENT_PX,
+    keyStep: SIDEBAR_KEY_STEP,
+  });
   // Session list per project (cached by project id; App does not hold it). All loaded projects share one poll.
   const [sessionsByProject, setSessionsByProject] = useState<Record<string, SessionEntry[]>>({});
   const aliveRef = useRef(true);
@@ -1004,66 +954,20 @@ export function Sidebar({
         <AppearanceButton />
       </div>
     </aside>
-    {/* Resize handle: an invisible strip filling the sidebar's last 8px, plus a short vertical
-        pill whose centre line sits exactly on the sidebar's right edge — it straddles the seam,
-        so the handle is rendered as a sibling of the aside (the aside clips its own content with
-        `overflow-hidden`, which would cut the pill in half). The pill is the only thing that
-        lights up on hover / drag / keyboard focus; there is no permanent border, the frame /
-        canvas color step remains the seam. Pointer capture keeps the drag alive when the pointer
-        leaves the strip; dragging narrower than SIDEBAR_MIN_WIDTH clamps at that width (it no
-        longer collapses the sidebar). */}
+    {/* Resize handle: the shared seam (`@/ui/resize-handle`) — the same interaction the file
+        preview sidebar uses. The strip fills the sidebar's last 8px and straddles the seam, so
+        it is a sibling of the aside (the aside clips its own content with `overflow-hidden`,
+        which would cut the pill in half). */}
     {!collapsed && (
-      <div
-        role="slider"
-        aria-label="Resize sidebar"
-        aria-orientation="vertical"
-        aria-valuenow={Math.round(width)}
-        aria-valuemin={SIDEBAR_MIN_WIDTH}
-        aria-valuemax={SIDEBAR_MAX_WIDTH}
-        tabIndex={0}
+      <ResizeHandle
+        label="Resize sidebar"
+        edge="right"
+        resizing={resizing}
+        handleProps={handleProps}
         data-sidebar-resizer
         style={{ left: width }}
-        className="group absolute inset-y-0 z-30 w-2 -translate-x-full cursor-col-resize touch-none outline-none"
-        onPointerDown={(event) => {
-          if (event.button !== 0) return;
-          event.preventDefault();
-          event.currentTarget.setPointerCapture(event.pointerId);
-          dragRef.current = { startX: event.clientX, startWidth: widthRef.current };
-          setResizing(true);
-          // Suppress text selection / keep the resize cursor over the whole window while dragging.
-          document.body.style.userSelect = "none";
-          document.body.style.cursor = "col-resize";
-        }}
-        onPointerMove={(event) => {
-          const drag = dragRef.current;
-          if (!drag) return;
-          // Past the minimum the width clamps (`clampSidebarWidth`) instead of collapsing, so
-          // the sidebar can never snap shut mid-drag.
-          commitWidth(drag.startWidth + (event.clientX - drag.startX));
-        }}
-        onPointerUp={endResize}
-        onPointerCancel={endResize}
-        onKeyDown={(event) => {
-          if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-          event.preventDefault();
-          commitWidth(
-            widthRef.current + (event.key === "ArrowRight" ? SIDEBAR_KEY_STEP : -SIDEBAR_KEY_STEP),
-          );
-        }}
-      >
-        {/* The pill is 4px wide and centred on the strip's right edge (= the sidebar edge), so it
-            bleeds 2px into each column. It grows out of its own vertical centre instead of
-            fading in at full height, matching the sidebar's active-session marker. */}
-        <span
-          aria-hidden
-          className={cn(
-            "pointer-events-none absolute top-1/2 right-0 h-12 w-1 translate-x-1/2 -translate-y-1/2 rounded-full bg-ink/40 transition-[opacity,scale] duration-quick ease-product",
-            resizing
-              ? "scale-y-100 bg-ink/60 opacity-100"
-              : "scale-y-50 opacity-0 group-hover:scale-y-100 group-hover:opacity-100 group-focus-visible:scale-y-100 group-focus-visible:opacity-100",
-          )}
-        />
-      </div>
+        className="-translate-x-full"
+      />
     )}
     </>
   );

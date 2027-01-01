@@ -28,7 +28,7 @@ A file in the workspace can appear in the chat, but only if a tool carries it th
 - A command that produces a file (chart, QR code, PDF, deck, clip) attaches it automatically: `bash` collects new products from the working directory and its first-level subdirectories.
 - To surface a file that already exists (made in an earlier turn, or just pointed at by the user), call `read` on it; non-text files come back as something the human can open.
 - Never put binary data in your reply: no base64, no `data:` URIs, and no `![alt](relative/path)` markdown. The viewer cannot resolve workspace-relative paths, so the user gets a broken image instead of the file.
-- If something is not attached, say where the file is; never tell the user they can see a file you did not hand over.
+- To point the human at a file in the workspace, link it as `[report.md](reinsman-file:docs/report.md)`: the link text is the file name only, the target is the path relative to the workspace root. Clicking opens it in a preview panel beside the conversation. Use this whenever you mention a workspace file you did not attach with a tool -- and never paste an absolute path or a `file://` URL.
 - An `.html` file is rendered as a **live page**, not a picture: charts, dashboards and small tools you write as one self-contained file really run for the user (scripts allowed, but the page is sandboxed away from the app, so it cannot read the session). This is the best format when the user should be able to interact with the result.
 - Images show inline, PDF previews, video and audio play. Office formats (`.docx` / `.pptx` / `.xlsx`) have no in-app renderer and arrive as a download card -- if the user needs to look at it, produce HTML or PDF instead.
 

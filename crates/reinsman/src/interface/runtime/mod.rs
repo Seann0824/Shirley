@@ -29,7 +29,7 @@
 
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use futures::{FutureExt, StreamExt};
@@ -110,6 +110,113 @@ const TRAJECTORY_DEFAULT_COUNT: usize = 200;
 const TRAJECTORY_MAX_COUNT: usize = 500;
 
 const MAX_ASSET_TEXT_BYTES: usize = 2 * 1024 * 1024;
+
+/// Cap on lines served in one preview window. The sidebar scrolls; a viewer asks for more only
+/// when the human asks to see more.
+const MAX_FILE_TEXT_LINES: usize = 5000;
+
+/// One candidate path resolved against a project's workspace roots.
+#[derive(Debug, Clone, Serialize)]
+pub struct ResolvedPathWire {
+    /// The spelling the page asked about, echoed so a batch's answers line up.
+    pub input: String,
+    /// Workspace-relative path of the file that was found.
+    pub path: Option<String>,
+    /// File name only -- the label the chat chip shows.
+    pub name: Option<String>,
+    /// Why nothing was found, already phrased for a human.
+    pub error: Option<String>,
+}
+
+/// One workspace file handed to the preview sidebar as text.
+#[derive(Debug, Clone, Serialize)]
+pub struct FileTextWire {
+    /// Workspace-relative path (the sidebar's key, never an absolute path).
+    pub path: String,
+    /// File name only.
+    pub name: String,
+    /// The requested window of the document.
+    pub text: String,
+    /// Mime the extension resolved to (unknown extensions read as plain text).
+    pub mime: &'static str,
+    /// Total lines in the (byte-capped) document, so a viewer can page.
+    pub total_lines: usize,
+    /// First line of this window, 1-based.
+    pub start_line: usize,
+    /// Whether anything was left out (byte cap or line cap).
+    pub truncated: bool,
+}
+
+/// Turn a link spelling from a message into a plain path reference.
+///
+/// `reinsman-file:<relative>`, `file://<absolute-inside-workspace>` and a bare spelling all
+/// converge here, so the boundary check downstream only ever sees one syntax. Percent-escapes are
+/// decoded because a URL-shaped reference arrives encoded.
+fn normalize_reference(input: &str) -> String {
+    let trimmed = input
+        .trim()
+        .trim_matches(|character| matches!(character, '"' | '\'' | '`'));
+    let stripped = if let Some(rest) = trimmed.strip_prefix("reinsman-file:") {
+        rest.trim_start_matches("//")
+    } else if let Some(rest) = trimmed.strip_prefix("file://") {
+        rest.strip_prefix("localhost").unwrap_or(rest)
+    } else {
+        trimmed
+    };
+    percent_decode(stripped)
+}
+
+/// Decode `%XX` escapes; anything malformed is left as written.
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            let high = (bytes[index + 1] as char).to_digit(16);
+            let low = (bytes[index + 2] as char).to_digit(16);
+            if let (Some(high), Some(low)) = (high, low) {
+                out.push((high * 16 + low) as u8);
+                index += 3;
+                continue;
+            }
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Resolve one reference against the project's roots: the first root that actually contains the
+/// file wins (primary root first), matching what `read` / `write` / `@`-search do.
+///
+/// Returns the resolved absolute file plus its workspace-relative spelling. An absolute path
+/// inside a root is translated first (`relative_to_root`); an absolute path outside every root
+/// stays absolute and therefore resolves to `None` -- the boundary is the SDK's `WorkSpace`.
+fn resolve_reference(roots: &[PathBuf], reference: &str) -> Option<(PathBuf, String)> {
+    for root in roots {
+        let relative = crate::tools::read::relative_to_root(root, reference);
+        if Path::new(&relative).is_absolute() {
+            continue;
+        }
+        let resolved = reinsman_sdk::workspace::WorkSpace::new(root.clone())
+            .ok()
+            .and_then(|workspace| workspace.resolve(&relative).ok())
+            .filter(|resolved| resolved.exists());
+        if let Some(resolved) = resolved {
+            return Some((resolved, relative));
+        }
+    }
+    None
+}
+
+/// The file name of a workspace-relative path, falling back to the whole path.
+fn file_name_of(relative: &str) -> String {
+    Path::new(relative)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| relative.to_owned())
+}
 
 /// An artifact handed over as text: what an interactive renderer needs to run it.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -833,6 +940,167 @@ impl ProjectRuntimeManager {
             mime: resolved.mime,
             truncated,
         })
+    }
+
+    /// The roots a project's file commands operate against: the primary workspace root first, then
+    /// any attached source folders -- the same order `read` / `write` / `@`-search use.
+    async fn project_roots(&self, project: &str) -> Result<Vec<PathBuf>, String> {
+        let runtime = self.ensure_runtime(project).await?;
+        let guard = runtime.lock().await;
+        let mut roots = vec![guard.factory.working_dir.clone()];
+        roots.extend(guard.factory.extra_paths.iter().cloned());
+        Ok(roots)
+    }
+
+    /// Resolve whatever the chat page found in a message into real workspace files.
+    ///
+    /// The page hands over raw spellings (a relative path, a `reinsman-file:` link, a `file://`
+    /// URL, an absolute path inside the workspace) and gets back the **workspace-relative**
+    /// spelling plus the display name. Nothing absolute travels back to the page: a path is a
+    /// filesystem fact the render layer has no business knowing, and a path that escapes every
+    /// root is simply "not found" rather than an error that leaks the layout.
+    ///
+    /// # Errors
+    /// Unknown project. A path that resolves to nothing is reported per item, not as a batch
+    /// failure.
+    pub async fn resolve_paths(
+        &self,
+        project: &str,
+        inputs: Vec<String>,
+    ) -> Result<Vec<ResolvedPathWire>, String> {
+        let roots = self.project_roots(project).await?;
+        Ok(inputs
+            .into_iter()
+            .map(|input| {
+                let reference = normalize_reference(&input);
+                match resolve_reference(&roots, &reference) {
+                    Some((_, relative)) => ResolvedPathWire {
+                        name: Some(file_name_of(&relative)),
+                        path: Some(relative),
+                        error: None,
+                        input,
+                    },
+                    None => ResolvedPathWire {
+                        error: Some(format!("no such file in the workspace: {input}")),
+                        path: None,
+                        name: None,
+                        input,
+                    },
+                }
+            })
+            .collect())
+    }
+
+    /// Read one workspace file as text for the preview sidebar.
+    ///
+    /// This is the sidebar's door onto the workspace, so it carries the same boundary as the
+    /// `read` tool: the path goes through the roots constraint (an escape is "not found"),
+    /// suspected secrets are refused, and the payload is capped -- a 40MB log opens as a capped
+    /// window with `truncated` set, not as a 40MB string over IPC.
+    ///
+    /// # Errors
+    /// Unknown project, a path that is not a file inside any root, a suspected secret file, a
+    /// binary or non-text payload (those belong on the URL channel), or a read failure.
+    pub async fn file_text(
+        &self,
+        project: &str,
+        path: &str,
+        start_line: Option<usize>,
+        line_count: Option<usize>,
+    ) -> Result<FileTextWire, String> {
+        let roots = self.project_roots(project).await?;
+        let reference = normalize_reference(path);
+        let (resolved, relative) = resolve_reference(&roots, &reference)
+            .ok_or_else(|| format!("no such file in the workspace: {path}"))?;
+        let name = file_name_of(&relative);
+        if crate::tools::read::is_secret_file(&name) {
+            return Err(format!(
+                "refusing to preview a suspected secret file: {name}"
+            ));
+        }
+        let mime = crate::artifact::mime_for_path(&resolved).unwrap_or("text/plain; charset=utf-8");
+        if !crate::artifact::is_textual(mime) {
+            return Err(format!(
+                "{name} is not text ({mime}); open it through the url channel"
+            ));
+        }
+        let bytes = tokio::fs::read(&resolved)
+            .await
+            .map_err(|error| format!("failed to read {name}: {error}"))?;
+        let truncated = bytes.len() > MAX_ASSET_TEXT_BYTES;
+        let slice = &bytes[..bytes.len().min(MAX_ASSET_TEXT_BYTES)];
+        if slice
+            .iter()
+            .take(crate::tools::read::BINARY_SNIFF_BYTES)
+            .any(|byte| *byte == 0)
+        {
+            return Err(format!(
+                "{name} looks binary; open it through the url channel"
+            ));
+        }
+        let text = String::from_utf8_lossy(slice).into_owned();
+        let lines: Vec<&str> = text.lines().collect();
+        let total_lines = lines.len();
+        let start = start_line.unwrap_or(1).max(1);
+        let from = start - 1;
+        let take = line_count
+            .unwrap_or(MAX_FILE_TEXT_LINES)
+            .clamp(1, MAX_FILE_TEXT_LINES);
+        let end = (from + take).min(total_lines);
+        let body = if from >= total_lines {
+            String::new()
+        } else {
+            lines[from..end].join("\n")
+        };
+        Ok(FileTextWire {
+            path: relative,
+            name,
+            text: body,
+            mime,
+            total_lines,
+            start_line: start,
+            truncated: truncated || end < total_lines,
+        })
+    }
+
+    /// Mint an asset handle for a **workspace file**, for the preview sidebar.
+    ///
+    /// Same shape as [`Self::asset_handle`] but keyed by path instead of artifact id, because the
+    /// sidebar previews files the model never produced (a picture the chat pointed at, a PDF the
+    /// workspace already owned). The jail is the same one: the path is resolved against the
+    /// project's roots first, so a handle can only ever reach a file that really lives in the
+    /// workspace, and the render layer only ever sees the opaque handle.
+    ///
+    /// # Errors
+    /// Unknown project, a path that is not a file inside any root, or a suspected secret file.
+    pub async fn file_handle(&self, project: &str, path: &str) -> Result<String, String> {
+        let roots = self.project_roots(project).await?;
+        let reference = normalize_reference(path);
+        let (resolved, relative) = resolve_reference(&roots, &reference)
+            .ok_or_else(|| format!("no such file in the workspace: {path}"))?;
+        let name = file_name_of(&relative);
+        if crate::tools::read::is_secret_file(&name) {
+            return Err(format!("refusing to serve a suspected secret file: {name}"));
+        }
+        let mime = crate::artifact::mime_for_path(&resolved).unwrap_or("application/octet-stream");
+        let handle = uuid::Uuid::new_v4().simple().to_string();
+        {
+            let mut assets = self
+                .assets
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if assets.len() >= MAX_ASSET_HANDLES {
+                assets.clear();
+            }
+            assets.insert(
+                handle.clone(),
+                AssetEntry {
+                    path: resolved,
+                    mime,
+                },
+            );
+        }
+        Ok(handle)
     }
 
     /// Take **local file paths** into the library: the desktop door into the jail.

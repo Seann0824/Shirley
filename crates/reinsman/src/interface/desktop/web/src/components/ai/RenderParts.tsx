@@ -20,9 +20,11 @@ import {
   type ComponentType,
   type ReactNode,
 } from "react";
+import { FileText } from "lucide-react";
 import { withRowKeys } from "@/lib/list-keys";
 import { AiMarkdown } from "@/components/ai/AiMarkdown";
 import { ImageBlock } from "@/components/ai/ImageBlock";
+import { targetFromPart, usePreviewPanel } from "@/lib/preview-panel";
 import { ScrollArea } from "@/ui/scroll-area";
 import { agentBridge } from "@/lib/bridge";
 import type { AssetSourceWire, RenderPartWire } from "@/types/wire";
@@ -279,6 +281,11 @@ function ImagePart({
  */
 function FilePart({ part }: { part: Extract<RenderPartWire, { kind: "file" }> }) {
   const url = useAssetUrl(part.source);
+  // A **workspace path** part (D channel, `docs/file-preview-sidebar.html` §9.3): produced by a tool
+  // that just wrote or changed a file, so there are no artifact bytes and no `source`. The path is
+  // resolved on the Rust side when the human clicks, and the file opens in the preview sidebar --
+  // exactly like a `reinsman-file:` link in the answer.
+  if (!part.source && part.path) return <WorkspaceFileCard part={part} />;
   const mime = part.mime?.split(";")[0]?.trim().toLowerCase() ?? "";
   const Renderer = FILE_RENDERERS.find((entry) => entry.match(mime))?.component ?? GenericFile;
   return (
@@ -290,6 +297,29 @@ function FilePart({ part }: { part: Extract<RenderPartWire, { kind: "file" }> })
         bytes={part.bytes}
         source={part.source ?? null}
       />
+    </div>
+  );
+}
+
+/** A file that lives in the workspace: click opens it in the preview sidebar. */
+function WorkspaceFileCard({ part }: { part: Extract<RenderPartWire, { kind: "file" }> }) {
+  const preview = usePreviewPanel();
+  const meta = [part.mime, part.bytes === null ? null : formatBytes(part.bytes)].filter(Boolean).join(" · ");
+  return (
+    <div className="my-2">
+      <Button
+        type="button"
+        variant="ghost"
+        title={part.path}
+        onClick={() => preview.open(targetFromPart(part))}
+        className="h-auto min-h-0 w-full justify-start gap-2 rounded-control border border-line bg-inset px-3 py-2 whitespace-normal active:scale-100 hover:border-line-strong hover:bg-selected"
+      >
+        <FileText size={12} className="shrink-0 text-muted" aria-hidden="true" />
+        <span className="flex min-w-0 flex-col items-start gap-0.5">
+          <span className="max-w-full truncate font-utility text-caption text-ink">{part.name}</span>
+          {meta && <span className="max-w-full truncate text-caption text-muted">{meta}</span>}
+        </span>
+      </Button>
     </div>
   );
 }

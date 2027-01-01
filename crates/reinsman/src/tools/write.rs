@@ -103,7 +103,21 @@ pub async fn write(
             ));
         }
     }
+    // D channel (`docs/file-preview-sidebar.html` §9.3): a file this tool just wrote is the most
+    // reliable thing the chat can offer to preview -- the receipt already names it, so hand the
+    // render side a `file` part instead of making it parse prose.
+    receipt["parts"] = serde_json::json!([crate::artifact::workspace_part_for(
+        &relative,
+        file_name_of(&relative),
+        crate::artifact::mime_for_path(&resolved),
+        content.len() as u64,
+    )]);
     Ok(receipt)
+}
+
+/// The last segment of a workspace-relative path -- what the chat shows as the file name.
+fn file_name_of(relative: &str) -> &str {
+    relative.rsplit(['/', '\\']).next().unwrap_or(relative)
 }
 
 /// Pick the workspace root a write should land in and resolve the path inside it.

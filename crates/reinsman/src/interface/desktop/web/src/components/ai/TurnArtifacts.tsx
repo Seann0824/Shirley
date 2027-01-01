@@ -7,12 +7,12 @@
  * appends one compact list after the answer -- purely additive, it takes no space until the turn
  * actually produced something and the turn has ended.
  *
- * Clicking a row opens {@link FilePreviewDialog}: the preview happens **inside** the harness, so
- * "look at the report" never means "download and switch to another app".
+ * Clicking a row opens the file in the **preview sidebar** (`PreviewPanelProvider`): the preview
+ * happens inside the harness, beside the conversation, so "look at the report" never means
+ * "download and switch to another app" -- and never covers the answer that named the file.
  */
-import { useState } from "react";
 import { FileText, Image as ImageIcon } from "lucide-react";
-import { FilePreviewDialog, type PreviewFile } from "@/components/ai/FilePreview";
+import { targetFromPart, usePreviewPanel } from "@/lib/preview-panel";
 import { formatBytes } from "@/components/ai/RenderParts";
 import { Button } from "@/ui/button";
 import type { AiSegment } from "@/types/ai";
@@ -37,15 +37,6 @@ function productName(part: ProductPart): string {
   return part.kind === "file" ? part.name : part.alt || part.mime || "image";
 }
 
-function productPreview(part: ProductPart): PreviewFile {
-  return {
-    name: productName(part),
-    mime: part.mime,
-    bytes: part.kind === "file" ? part.bytes : null,
-    source: part.source,
-  };
-}
-
 /** Dedupe in order: the same file written twice is still one deliverable. */
 function collectProducts(segments: AiSegment[]): ProductPart[] {
   const seen = new Set<string>();
@@ -66,7 +57,7 @@ function collectProducts(segments: AiSegment[]): ProductPart[] {
 }
 
 export function TurnArtifacts({ segments, streaming }: { segments: AiSegment[]; streaming: boolean }) {
-  const [picked, setPicked] = useState<PreviewFile | null>(null);
+  const preview = usePreviewPanel();
   // Mid-turn the list would shift on every tool call; the end of the turn is the stable moment.
   if (streaming) return null;
   const products = collectProducts(segments);
@@ -76,7 +67,7 @@ export function TurnArtifacts({ segments, streaming }: { segments: AiSegment[]; 
       <p className="text-caption text-muted">本轮产出 {products.length} 个文件</p>
       <div className="flex min-w-0 flex-col gap-1">
         {products.map((part) => {
-          const file = productPreview(part);
+          const name = productName(part);
           const meta = [part.mime, part.kind === "file" && part.bytes !== null ? formatBytes(part.bytes) : null]
             .filter(Boolean)
             .join(" · ");
@@ -86,7 +77,8 @@ export function TurnArtifacts({ segments, streaming }: { segments: AiSegment[]; 
               variant="ghost"
               size="xs"
               type="button"
-              onClick={() => setPicked(file)}
+              title={part.kind === "file" ? (part.path ?? name) : name}
+              onClick={() => preview.open(targetFromPart(part))}
               className="h-auto min-h-0 w-full justify-start gap-2 rounded-control px-2 py-1 whitespace-normal active:scale-100"
             >
               {part.kind === "image" ? (
@@ -94,13 +86,12 @@ export function TurnArtifacts({ segments, streaming }: { segments: AiSegment[]; 
               ) : (
                 <FileText size={12} className="shrink-0 text-muted" aria-hidden="true" />
               )}
-              <span className="min-w-0 flex-1 truncate font-utility text-caption text-ink">{file.name}</span>
+              <span className="min-w-0 flex-1 truncate font-utility text-caption text-ink">{name}</span>
               {meta && <span className="shrink-0 text-caption text-muted">{meta}</span>}
             </Button>
           );
         })}
       </div>
-      <FilePreviewDialog file={picked} open={picked !== null} onClose={() => setPicked(null)} />
     </div>
   );
 }

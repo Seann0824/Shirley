@@ -145,11 +145,25 @@ pub async fn edit(
         .await
         .map_err(|error| ToolError::ExecutionError(format!("failed to write {path}: {error}")))?;
 
+    // D channel (`docs/file-preview-sidebar.html` §9.3): the file this edit just changed is
+    // offered to the chat as a `file` part, so the human can open it without the model having to
+    // spell out a link.
+    let name = relative
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(&relative)
+        .to_owned();
     Ok(serde_json::json!({
         "path": relative,
         "edits_applied": changed.len(),
         "changed": changed,
         "total_lines": count_lines(&text),
+        "parts": [crate::artifact::workspace_part_for(
+            &relative,
+            &name,
+            crate::artifact::mime_for_path(&resolved),
+            text.len() as u64,
+        )],
     }))
 }
 
