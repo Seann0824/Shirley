@@ -1,13 +1,13 @@
 //! Contract tests for the context-compaction cut point and rebuild.
 //!
 //! Covers the core invariants of sections 4.5 / 5.2 of `docs/compaction.md`:
-//! the cut-point algorithm (budget, tool pairing, keep at least one), the three-way split,
+//! the cut-point algorithm (budget, tool pairing, over-budget tails move into the compacted range), the three-way split,
 //! and the ordering and "exactly one summary" constraint of `CompactParts::rebuild`.
 //!
 //! Originally inlined in `mod tests` of `runtime/mod.rs`, moved to an integration test after the
 //! module split; relies only on the public API of `reinsman_sdk`.
 
-use reinsman_sdk::{HeuristicCounter, Message, ToolCall, plan_cut};
+use reinsman_sdk::{HeuristicCounter, Message, TokenCounter, ToolCall, plan_cut};
 
 fn system(text: &str) -> Message {
     Message::System {
@@ -100,21 +100,25 @@ fn prior_summary_is_background() {
     assert!(plan.cut >= 2, "background must not be compacted");
 }
 
-/// Keep at least one message: even if the last one alone exceeds the budget, it stays in the retained segment.
+/// A message that alone exceeds the tail budget is **compressed**, not pinned.
+///
+/// The old rule kept the last message unconditionally. In the measured session that pinned one
+/// 40.7k-token `write` call across the compaction, making the post-compaction request (77,814
+/// input tokens) larger than the pre-compaction one (71,375) — compaction freed 36.9k tokens of
+/// history and kept the single biggest item.
 #[test]
-fn always_keeps_at_least_one_message() {
+fn oversized_tail_message_is_compressed_not_pinned() {
     let messages = vec![
         system("s"),
         user("first message"),
         user("an extremely long message".repeat(50).as_str()),
     ];
     let plan = plan_cut(&messages, 1, &counter()).expect("a cut point should be produced");
-    assert!(
-        plan.cut < messages.len(),
-        "at least the last message must be kept, so cut must be less than len"
+    assert_eq!(
+        plan.cut,
+        messages.len(),
+        "an over-budget tail moves into the compacted range, leaving an empty retained tail"
     );
-    // The last message (the over-budget one) must be in the retained segment.
-    assert_eq!(plan.cut, messages.len() - 1);
 }
 /// Core fix: the first message of the retained segment must not be a `Tool`, or the orphan `tool_call` gets a 400 from the API.
 #[test]
@@ -149,26 +153,56 @@ fn never_cuts_between_assistant_tool_calls_and_tool_results() {
     );
 }
 
-/// Consecutive Tool results (one parallel call) must be retained as a whole, with complete pairing.
+/// Consecutive Tool results (one parallel call) are all-or-nothing: either the whole group is
+/// retained (pairing complete, cut on the `Assistant`), or the whole group is compressed. What
+/// must never happen is a retained segment that starts with a `Tool` result (orphan `tool_call`).
 #[test]
 fn keeps_consecutive_tool_results_together() {
-    let mut messages = vec![system("s"), user("parallel calls")];
-    messages.push(assistant_calls(&["a", "b", "c"]));
-    messages.push(tool("a", "result A is very very very long"));
-    messages.push(tool("b", "result B is very very very long"));
-    messages.push(tool("c", "result C is very very very long"));
+    let messages = || {
+        let mut messages = vec![system("s"), user("parallel calls")];
+        messages.push(assistant_calls(&["a", "b", "c"]));
+        messages.push(tool("a", "result A is very very very long"));
+        messages.push(tool("b", "result B is very very very long"));
+        messages.push(tool("c", "result C is very very very long"));
+        messages
+    };
 
-    let plan = plan_cut(&messages, 20, &counter()).expect("a cut point should be produced");
+    let generous = messages();
+    let heuristic = counter();
+    // Exactly the group's own cost: the group fits, the earlier history does not.
+    let group_cost = generous[2..]
+        .iter()
+        .map(|m| heuristic.count_message(m))
+        .sum::<u64>();
+    let plan = plan_cut(&generous, group_cost, &heuristic).expect("a cut point should be produced");
     assert!(
-        matches!(messages.get(plan.cut), Some(Message::Assistant { .. })),
+        matches!(generous.get(plan.cut), Some(Message::Assistant { .. })),
         "parallel tool results should be retained as a whole: cut={}",
         plan.cut
     );
-    let tool_count = messages[plan.cut..]
+    let tool_count = generous[plan.cut..]
         .iter()
         .filter(|m| matches!(m, Message::Tool { .. }))
         .count();
     assert_eq!(tool_count, 3, "all three tool results must be retained");
+
+    // Budget too small for the whole group: pulling the `Assistant` back in to save the pairing
+    // would pin an over-budget group into every later request, so the group is compressed whole
+    // (`remain` ends up empty) instead of being kept.
+    let tight = messages();
+    let plan = plan_cut(&tight, 20, &counter()).expect("a cut point should be produced");
+    assert_eq!(
+        plan.cut,
+        tight.len(),
+        "an over-budget tool group must be compressed whole: cut={}",
+        plan.cut
+    );
+    assert!(
+        !tight[plan.cut..]
+            .iter()
+            .any(|m| matches!(m, Message::Tool { .. })),
+        "no tool result may be retained on its own"
+    );
 }
 
 /// Regression: when one user message triggers a long chain of large tool output, compaction **must** still fire.
@@ -238,9 +272,14 @@ fn compacted_range_matches_head_and_cut() {
     assert_eq!(plan.compacted_range(), plan.head..plan.cut);
 }
 
-/// A calibrated factor changes the cut point: when the estimate is pulled up, the retained segment should be shorter (the cut point further back).
+/// The cut-point walk reads the counter through `&dyn TokenCounter` and uses the counter's raw
+/// per-message count: a calibrated factor no longer moves the cut point, because the retained-tail
+/// budget is expressed in payload bytes and walked with the fixed `bytes / 3` estimator.
+///
+/// What used to hinge on calibration now hinges on the fixed formula, so this test pins that the
+/// walk is unaffected by calibration and still produces the same cut point.
 #[test]
-fn calibration_shifts_the_cut_point() {
+fn calibration_does_not_shift_the_cut_point() {
     let mut messages = vec![system("s")];
     for i in 0..30 {
         messages.push(user(&format!("history {i} to consume budget")));
@@ -248,15 +287,13 @@ fn calibration_shifts_the_cut_point() {
     let counter = HeuristicCounter::new();
     let base = plan_cut(&messages, 60, &counter).expect("a cut point should be produced");
 
-    // The real token count is 2x the estimate -> the same budget fits fewer messages.
+    // The real token count is 2x the heuristic estimate; the byte-walk budget must not move.
     counter.calibrate(2000, 1000);
     let calibrated = plan_cut(&messages, 60, &counter).expect("a cut point should be produced");
 
-    assert!(
-        calibrated.cut > base.cut,
-        "the retained segment should be shorter after the estimate is raised: base={} calibrated={}",
-        base.cut,
-        calibrated.cut
+    assert_eq!(
+        calibrated.cut, base.cut,
+        "the fixed byte budget must not depend on the calibrated factor"
     );
 }
 /// The three segments must not overlap and together cover exactly all messages in `messages[head..]`.

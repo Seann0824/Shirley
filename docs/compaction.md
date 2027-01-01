@@ -382,3 +382,41 @@ The "when to compact, how much to retain, what the summary looks like" of compac
 - **Quality decay across multiple compactions** (a paper open problem): we can only achieve "no summary stacking + layered freezing", and cannot give a guarantee.
 - **L3 precise counting is not implemented**: only the `TokenCounter` trait interface is left, to be landed when there is a clear need (e.g. a provider offering `/count_tokens`).
 - **No local tokenizer**: the vocabulary is bound to a specific model, has heavy dependencies, and conflicts with the restraint principle of "do not abstract ahead of time for multiple protocols".
+
+---
+
+**9. Payload elision (landed)**
+
+A tool payload that is already on disk does not need a second copy in the conversation: a `write` body
+(measured at 123,379 B for a single assistant message in session `20270101-234932`, 48.4% of the active
+context) is sent again on every following request and again inside the summary request. `runtime/elide.rs`
+(`elide_oversized_payloads`, `pub(crate)`, not part of the public API) rewrites it to a pointer:
+
+- **Rule 1 — `write` arguments**: a `write` tool call whose `arguments.content` is a string longer than
+  `ELIDE_THRESHOLD_BYTES` (1,024 B) gets that one field replaced by a pointer naming `path` and the `read`
+  parameters to get the text back; the call's `id`, `name` and `path` are untouched (pairing and file
+  identity survive). Malformed arguments are left alone.
+- **Rule 2 — `read` results**: a `Message::Tool` text result longer than the threshold whose `tool_call_id`
+  belongs to a `read` call becomes a single pointer carrying that call's `path` / `start_line` /
+  `line_count` (defaults 1 / 150, matching the `read` tool). Image results and results with no `read`
+  origin (bash / grep output) are kept as they are: spilling them to disk is P1 and **not implemented** —
+  this round does zero spill.
+
+**In place on `self.messages`** (not on a copy): a pointer on a copy would leave the retained tail and every
+later request as large as before, and compaction already rebuilds this list, so the extra prefix rewrite
+costs no additional cache miss. Three call sites in `runtime/agent.rs` (`elide_payloads()`): before the
+pre-send estimate gate (so the gate measures what will actually be sent), before `active_messages()` on every
+loop iteration, and at the start of `compact_context` (so the summary request and the `FixedByteCounter`
+cut both see the pointer). The strategy numbers are unchanged: `retain_ratio` stays **0.20**; elision is what
+makes a 0.20 budget usable again (simulation for session 3: cut 37 / retained 0 tokens → cut 32 / retained
+18,483 tokens, 88% of the budget, summary request 67,466 → 39,208 tokens).
+
+**Idempotent and non-destructive**: a pointer is far below the threshold, so a second pass changes nothing;
+the on-disk session log keeps the full body, and a restored session elides again on the next compaction.
+The tool result / tool call pairing is never broken. The model is told exactly where to read the text back
+(`[content omitted: N bytes written to "path" -- re-read with read(path="path", start_line=1, line_count=150)]`).
+
+Tests: `runtime/elide.rs` unit tests (6) and `tests/runtime_recovery.rs`
+(`oversized_write_payload_is_elided_before_the_request_is_built`,
+`compaction_summary_request_does_not_carry_an_oversized_write_body`).
+

@@ -215,6 +215,99 @@ pub fn count_tools(tools: &[&crate::tool::ToolDefinition]) -> u64 {
         .sum()
 }
 
+/// Fixed static-prefix allowance, in **provider** tokens.
+///
+/// Fitted on two real sessions (23 request / `usage.input_tokens` pairs — see
+/// `reports/compaction-analysis/token-calibration-report-v2.html`): the intercept of
+/// `input_tokens ≈ a · payload_bytes + P` lands at `P ≈ 33,500`. It is everything a request
+/// carries that does **not** grow with the conversation: the system prompt, the tool schemas,
+/// and the always-on context injections (memory core, skills catalog, task ledger).
+pub const STATIC_PREFIX_TOKENS: u64 = 33_500;
+
+/// Payload bytes per provider token for the fixed estimator (`÷3`).
+///
+/// `÷3` is deliberately on the **conservative (over-estimating)** side: the merged fit gave
+/// 3.32 bytes/token, and text that packs denser than that (Chinese conversation, ~3.6 B/token)
+/// is over-estimated by ~20%, which costs an early compaction rather than an over-window request.
+pub const BYTES_PER_TOKEN: u64 = 3;
+
+/// The payload bytes of one message: the quantity [`BYTES_PER_TOKEN`] divides.
+///
+/// Mirrors what the calibration measured on the session log: text + `reasoning_content` +
+/// tool-call name/arguments + tool results. Role wrappers, protocol framing and tool-schema
+/// JSON are **not** here — they belong to the [`STATIC_PREFIX_TOKENS`] intercept.
+#[must_use]
+pub(crate) fn message_bytes(message: &message::Message) -> u64 {
+    let content_bytes = |content: &message::MessageContent| -> u64 {
+        content
+            .as_parts()
+            .iter()
+            .map(|part| match part {
+                message::ContentPart::Text { text } => text.len() as u64,
+                // An image has no text length; give it the same standing allowance the
+                // heuristic counter gives it, expressed in bytes.
+                message::ContentPart::Image(_) => IMAGE_TOKENS * BYTES_PER_TOKEN,
+            })
+            .sum()
+    };
+    match message {
+        message::Message::System { content } | message::Message::ContextSummary { content } => {
+            content.len() as u64
+        }
+        message::Message::User { content } => content_bytes(content),
+        message::Message::Assistant {
+            content,
+            reasoning_content,
+            tool_calls,
+            ..
+        } => {
+            let mut total = content.as_ref().map_or(0, |text| text.len() as u64);
+            if let Some(reasoning) = reasoning_content {
+                total += reasoning.len() as u64;
+            }
+            for call in tool_calls {
+                total += (call.name.len() + call.arguments.len()) as u64;
+            }
+            total
+        }
+        message::Message::Tool { content, .. } => content.as_ref().map_or(0, &content_bytes),
+    }
+}
+
+/// The fixed provider-token estimate of a whole request: `33_500 + payload_bytes / 3`.
+///
+/// `System` messages are **skipped**: the static system prompt is already inside the
+/// [`STATIC_PREFIX_TOKENS`] intercept, and so are the always-on injections (they were part of
+/// the requests the intercept was fitted on).
+///
+/// This is the L1 estimator the compaction trigger and the retained-tail budget use. It is a
+/// single fixed formula on purpose — no per-model factor, no online intercept — because both
+/// inputs it is compared against (`context_window_tokens` and the retained tail) are decisions
+/// an operator has to be able to reason about by hand.
+#[must_use]
+pub fn estimate_request_tokens(messages: &[message::Message]) -> u64 {
+    let bytes: u64 = messages
+        .iter()
+        .filter(|message| !matches!(message, message::Message::System { .. }))
+        .map(message_bytes)
+        .sum();
+    STATIC_PREFIX_TOKENS + bytes / BYTES_PER_TOKEN
+}
+
+/// The fixed estimator as a per-message [`TokenCounter`] for the cut-point walk: one message
+/// costs `payload_bytes / 3`.
+///
+/// The intercept is a property of the **request**, not of any single message, so it is never
+/// returned here — a per-message constant would be multiplied by the message count.
+#[derive(Debug)]
+pub(crate) struct FixedByteCounter;
+
+impl TokenCounter for FixedByteCounter {
+    fn count_message(&self, message: &message::Message) -> u64 {
+        message_bytes(message) / BYTES_PER_TOKEN
+    }
+}
+
 /// Multiply a raw estimate back by the calibration factor.
 ///
 /// `factor` is multiplied back **once during aggregation**, not per-message inside

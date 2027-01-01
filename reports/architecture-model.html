@@ -1,0 +1,1032 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reinsman 架构模型 · 结构 / 数据流 / 状态</title>
+<style>
+  :root{
+    --bg:#f7f6f4; --card:#ffffff; --ink:#14181f; --ink-2:#3d4654; --muted:#68707d;
+    --line:#e2ded8; --line-2:#cfc9c0;
+    --app-f:#eef2ff; --app-s:#6366f1;
+    --sdk-f:#ecfdf5; --sdk-s:#0f9d70;
+    --store-f:#fffbeb; --store-s:#c2801a;
+    --ext-f:#f1f2f5; --ext-s:#6b7280;
+    --warn-f:#fef2f2; --warn-s:#dc2626;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; padding:36px 24px 80px; background:var(--bg); color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    line-height:1.62; -webkit-font-smoothing:antialiased;
+  }
+  main{max-width:1180px; margin:0 auto}
+  header.page{margin-bottom:34px}
+  header.page h1{font-size:27px; margin:0 0 8px; letter-spacing:-.2px}
+  header.page p.sub{margin:0; color:var(--muted); font-size:14px}
+  h2{font-size:19px; margin:42px 0 12px; padding-top:8px; border-top:1px solid var(--line)}
+  h2:first-of-type{border-top:none}
+  h3{font-size:15px; margin:22px 0 8px; color:var(--ink-2)}
+  p{margin:10px 0; font-size:14px; color:var(--ink-2)}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12.5px;
+       background:#f0eee9; padding:1px 5px; border-radius:4px; color:#3a3227}
+  figure{margin:20px 0 26px; background:var(--card); border:1px solid var(--line);
+         border-radius:12px; padding:16px 16px 10px}
+  figcaption{font-size:12.5px; color:var(--muted); margin-top:10px; padding-top:10px;
+             border-top:1px solid var(--line)}
+  figcaption b{color:var(--ink-2)}
+  svg{display:block; width:100%; height:auto}
+  svg text{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+  table{width:100%; border-collapse:collapse; margin:14px 0 22px; font-size:13px}
+  th,td{text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top}
+  th{color:var(--muted); font-weight:600; font-size:12px; letter-spacing:.02em}
+  td code{font-size:12px}
+  pre.tree{background:#1b1f27; color:#d7dde8; padding:16px 18px; border-radius:12px;
+           font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12.5px;
+           line-height:1.7; overflow-x:auto; margin:16px 0 24px}
+  pre.tree .c{color:#7d8798}
+  .lede{font-size:14px; color:var(--ink-2)}
+  .kpis{display:flex; gap:12px; flex-wrap:wrap; margin:18px 0 6px}
+  .kpi{flex:1 1 180px; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px}
+  .kpi .n{font-size:21px; font-weight:650; letter-spacing:-.3px}
+  .kpi .l{font-size:12px; color:var(--muted); margin-top:2px}
+  .note{background:#fffdf5; border:1px solid #eadfbf; border-radius:10px; padding:12px 14px;
+        font-size:13px; color:#5b4a22; margin:16px 0}
+  .note b{color:#3f3312}
+  ul.plain{margin:10px 0; padding-left:20px; font-size:14px; color:var(--ink-2)}
+  ul.plain li{margin:5px 0}
+</style>
+</head>
+<body>
+<main>
+
+<header class="page">
+  <h1>Reinsman 架构模型</h1>
+  <p class="sub">软件工程视图：分层结构 · 模块依赖 · 数据流（DFD）· 时序 · 状态机 · 数据模型 · 已知结构债</p>
+</header>
+
+<p class="lede">
+Reinsman 是一个 Rust 编写的 Coding Agent 应用（TUI + Tauri 桌面双界面）。它的架构可以一句话概括：
+<b>一个业务无关的 SDK 负责「Agent 怎么跑」（ReAct 循环、协议适配、工具、沙箱），一个应用层负责「产品怎么定义」（会话、任务台账、记忆、技能、子代理、界面）</b>。
+本报告按软件工程的图法建模，重画并补全了 <code>docs/architecture.md</code> 里已有的结构图，并新增了数据流图、数据模型与状态机。
+</p>
+
+<div class="kpis">
+  <div class="kpi"><div class="n">3 crates</div><div class="l">应用 / SDK / 工具宏</div></div>
+  <div class="kpi"><div class="n">22.8k + 7.4k</div><div class="l">应用层 / SDK 源码行数</div></div>
+  <div class="kpi"><div class="n">1 pub</div><div class="l">应用层对外暴露的唯一函数 <code>run()</code></div></div>
+  <div class="kpi"><div class="n">13 变体</div><div class="l">SDK → 界面的 <code>AgentEvent</code></div></div>
+  <div class="kpi"><div class="n">3 个</div><div class="l">已知模块环（未修）</div></div>
+</div>
+
+<h2>1. 整体分层结构</h2>
+
+<p class="lede">
+依赖方向自上而下，不允许反向（除三处已知环，见第 7 节）。<code>lib.rs</code> 是门面：除 <code>run()</code> 外全部 <code>pub(crate)</code>，
+所以这张图（以及整个模块树）是内部结构，不是对外 API。
+</p>
+
+<div style="display:flex; flex-direction:column; gap:0; margin:18px 0 6px">
+
+  <div style="border:1px solid var(--line-2); background:var(--card); border-radius:12px; padding:12px 14px">
+    <div style="font-size:12px; font-weight:600; color:#6b7280; letter-spacing:.04em">入口 · <code>main.rs</code>（5 行壳）→ <code>lib.rs::run()</code></div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px">
+      <span style="font-size:12.5px; background:#f4f4ff; border:1px solid var(--app-s); color:#3730a3; border-radius:8px; padding:5px 9px">读 .env / <code>prompt::workspace_root()</code></span>
+      <span style="font-size:12.5px; background:#f4f4ff; border:1px solid var(--app-s); color:#3730a3; border-radius:8px; padding:5px 9px">建 tokio runtime</span>
+      <span style="font-size:12.5px; background:#f4f4ff; border:1px solid var(--app-s); color:#3730a3; border-radius:8px; padding:5px 9px"><code>AgentFactory::assemble(working_dir)</code></span>
+      <span style="font-size:12.5px; background:#f4f4ff; border:1px solid var(--app-s); color:#3730a3; border-radius:8px; padding:5px 9px">Mode::Tui / Mode::Desktop</span>
+    </div>
+  </div>
+
+  <div style="text-align:center; color:var(--muted); font-size:12px; padding:6px 0">↓ 装配出「造 Agent 的能力」，交给界面</div>
+
+  <div style="border:1px solid var(--line-2); background:var(--card); border-radius:12px; padding:12px 14px">
+    <div style="font-size:12px; font-weight:600; color:#6b7280; letter-spacing:.04em">接口层 · <code>interface/</code></div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px">
+      <span style="font-size:12.5px; background:#f4f4ff; border:1px solid var(--app-s); color:#3730a3; border-radius:8px; padding:5px 9px">tui/ 主循环·app·ui·update·command·markdown·selection</span>
+      <span style="font-size:12.5px; background:#f4f4ff; border:1px solid var(--app-s); color:#3730a3; border-radius:8px; padding:5px 9px">desktop/ Tauri shell·wire + React web/</span>
+      <span style="font-size:12.5px; background:#eef7ff; border:1px solid #0ea5e9; color:#075985; border-radius:8px; padding:5px 9px">session/ 多会话编排（两端共用）</span>
+      <span style="font-size:12.5px; background:#eef7ff; border:1px solid #0ea5e9; color:#075985; border-radius:8px; padding:5px 9px">view/ Item·RenderPart（界面无关）</span>
+      <span style="font-size:12.5px; background:#eef7ff; border:1px solid #0ea5e9; color:#075985; border-radius:8px; padding:5px 9px">runtime/ 桌面共享运行态</span>
+    </div>
+  </div>
+
+  <div style="text-align:center; color:var(--muted); font-size:12px; padding:6px 0">↓ 调用工厂 <code>build_agent(messages)</code></div>
+
+  <div style="border:1px solid var(--line-2); background:var(--card); border-radius:12px; padding:12px 14px">
+    <div style="font-size:12px; font-weight:600; color:#6b7280; letter-spacing:.04em">能力层 · 应用层的「产品决策」</div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px">
+      <span style="font-size:12.5px; background:#f4f4ff; border:1px solid var(--app-s); color:#3730a3; border-radius:8px; padding:5px 9px">tools/ bash·read·write·edit·grep·web_search·media·todo·recall·skill</span>
+      <span style="font-size:12.5px; background:#f4f4ff; border:1px solid var(--app-s); color:#3730a3; border-radius:8px; padding:5px 9px">memory/ store·index·vector·embed·curator·provider</span>
+      <span style="font-size:12.5px; background:#f4f4ff; border:1px solid var(--app-s); color:#3730a3; border-radius:8px; padding:5px 9px">skills/ parse·discovery·catalog·runtime·provider</span>
+      <span style="font-size:12.5px; background:#f4f4ff; border:1px solid var(--app-s); color:#3730a3; border-radius:8px; padding:5px 9px">subagent/ manager·store·tool</span>
+      <span style="font-size:12.5px; background:#f4f4ff; border:1px solid var(--app-s); color:#3730a3; border-radius:8px; padding:5px 9px">eval/（feature=eval 门控）</span>
+    </div>
+  </div>
+
+  <div style="text-align:center; color:var(--muted); font-size:12px; padding:6px 0">↓ 读写状态与配置</div>
+
+  <div style="border:1px solid var(--line-2); background:var(--card); border-radius:12px; padding:12px 14px">
+    <div style="font-size:12px; font-weight:600; color:#6b7280; letter-spacing:.04em">领域层与基础设施层</div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px">
+      <span style="font-size:12.5px; background:#f4f4ff; border:1px solid var(--app-s); color:#3730a3; border-radius:8px; padding:5px 9px">domain/ session·project·status·models·model_providers·todo·workspace_search</span>
+      <span style="font-size:12.5px; background:#f4f4ff; border:1px solid var(--app-s); color:#3730a3; border-radius:8px; padding:5px 9px">infra/ settings·storage·prompt_template·log·artifact</span>
+    </div>
+  </div>
+
+  <div style="text-align:center; color:var(--muted); font-size:12px; padding:6px 0">↓ 全部经由 SDK 公共契约（唯一外部依赖）</div>
+
+  <div style="border:1px solid var(--sdk-s); background:var(--sdk-f); border-radius:12px; padding:12px 14px">
+    <div style="font-size:12px; font-weight:600; color:#0b6b4e; letter-spacing:.04em">SDK 层 · <code>reinsman-sdk</code>（业务无关的基本能力）</div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px">
+      <span style="font-size:12.5px; background:#fff; border:1px solid var(--sdk-s); color:#0b6b4e; border-radius:8px; padding:5px 9px">runtime/ Agent·compaction·context·event·prompt·error</span>
+      <span style="font-size:12.5px; background:#fff; border:1px solid var(--sdk-s); color:#0b6b4e; border-radius:8px; padding:5px 9px">adapter/ chat_completions·responses·anthropic_messages·tool_calling·sse</span>
+      <span style="font-size:12.5px; background:#fff; border:1px solid var(--sdk-s); color:#0b6b4e; border-radius:8px; padding:5px 9px">tool/ Tool·ToolManager·ToolContext</span>
+      <span style="font-size:12.5px; background:#fff; border:1px solid var(--sdk-s); color:#0b6b4e; border-radius:8px; padding:5px 9px">sandbox/ · workspace/ · message/ · token/ · error.rs</span>
+    </div>
+  </div>
+
+  <div style="text-align:center; color:var(--muted); font-size:12px; padding:6px 0">↗ 被标注的 <code>#[tool]</code> 函数经宏层展开成 <code>impl Tool</code>（<code>reinsman-sdk-macros</code>）</div>
+
+  <div style="border:1px solid var(--store-s); background:var(--store-f); border-radius:12px; padding:12px 14px">
+    <div style="font-size:12px; font-weight:600; color:#8a5a06; letter-spacing:.04em">持久层（全部落在用户目录，工作区里不放运行时文件）</div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px">
+      <span style="font-size:12.5px; background:#fff; border:1px solid var(--store-s); color:#8a5a06; border-radius:8px; padding:5px 9px">~/.reinsman/config.toml</span>
+      <span style="font-size:12.5px; background:#fff; border:1px solid var(--store-s); color:#8a5a06; border-radius:8px; padding:5px 9px">projects.json</span>
+      <span style="font-size:12.5px; background:#fff; border:1px solid var(--store-s); color:#8a5a06; border-radius:8px; padding:5px 9px">workspaces/&lt;uuid_v5(canonical path)&gt;/sessions/*.jsonl</span>
+      <span style="font-size:12.5px; background:#fff; border:1px solid var(--store-s); color:#8a5a06; border-radius:8px; padding:5px 9px">memory/（global + workspace 两级）</span>
+      <span style="font-size:12.5px; background:#fff; border:1px solid var(--store-s); color:#8a5a06; border-radius:8px; padding:5px 9px">artifacts/</span>
+      <span style="font-size:12.5px; background:#fff; border:1px solid var(--store-s); color:#8a5a06; border-radius:8px; padding:5px 9px">.agents/（子代理 sidecar）</span>
+    </div>
+  </div>
+</div>
+
+<figure>
+  <svg viewBox="0 0 1180 380" role="img" aria-label="分层依赖与装配关系图">
+    <defs>
+      <marker id="m1" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0,0 9,3.5 0,7" fill="#6366f1"/></marker>
+      <marker id="m1g" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0,0 9,3.5 0,7" fill="#0f9d70"/></marker>
+      <marker id="m1s" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0,0 9,3.5 0,7" fill="#c2801a"/></marker>
+    </defs>
+
+    <!-- 左侧层标签 -->
+    <g font-size="11" fill="#68707d" text-anchor="end">
+      <text x="112" y="46">入口</text>
+      <text x="112" y="126">接口层</text>
+      <text x="112" y="206">能力层</text>
+      <text x="112" y="286">领域 / 基础设施</text>
+      <text x="112" y="356">SDK 契约</text>
+    </g>
+
+    <!-- 层带 -->
+    <rect x="128" y="22" width="1010" height="48" rx="10" fill="#f8f8ff" stroke="#c7cbf5"/>
+    <rect x="128" y="102" width="1010" height="48" rx="10" fill="#f8f8ff" stroke="#c7cbf5"/>
+    <rect x="128" y="182" width="1010" height="48" rx="10" fill="#f8f8ff" stroke="#c7cbf5"/>
+    <rect x="128" y="262" width="1010" height="48" rx="10" fill="#f8f8ff" stroke="#c7cbf5"/>
+    <rect x="128" y="332" width="1010" height="40" rx="10" fill="#ecfdf5" stroke="#0f9d70"/>
+
+    <!-- 层内节点 -->
+    <g font-size="12" fill="#1f2430" text-anchor="middle">
+      <rect x="150" y="32" width="200" height="28" rx="7" fill="#eef2ff" stroke="#6366f1"/><text x="250" y="50">lib.rs / main.rs · Mode 选择</text>
+      <rect x="370" y="32" width="180" height="28" rx="7" fill="#eef2ff" stroke="#6366f1"/><text x="460" y="50">bootstrap::AgentFactory</text>
+
+      <rect x="150" y="112" width="180" height="28" rx="7" fill="#eef2ff" stroke="#6366f1"/><text x="240" y="130">tui/</text>
+      <rect x="345" y="112" width="200" height="28" rx="7" fill="#eef2ff" stroke="#6366f1"/><text x="445" y="130">desktop/ (Tauri + web/)</text>
+      <rect x="560" y="112" width="180" height="28" rx="7" fill="#e0f2fe" stroke="#0ea5e9"/><text x="650" y="130">interface/session/</text>
+      <rect x="755" y="112" width="150" height="28" rx="7" fill="#e0f2fe" stroke="#0ea5e9"/><text x="830" y="130">view/</text>
+      <rect x="920" y="112" width="190" height="28" rx="7" fill="#e0f2fe" stroke="#0ea5e9"/><text x="1015" y="130">interface/runtime/</text>
+
+      <rect x="150" y="192" width="180" height="28" rx="7" fill="#eef2ff" stroke="#6366f1"/><text x="240" y="210">tools/</text>
+      <rect x="345" y="192" width="170" height="28" rx="7" fill="#eef2ff" stroke="#6366f1"/><text x="430" y="210">memory/</text>
+      <rect x="530" y="192" width="170" height="28" rx="7" fill="#eef2ff" stroke="#6366f1"/><text x="615" y="210">skills/</text>
+      <rect x="715" y="192" width="170" height="28" rx="7" fill="#eef2ff" stroke="#6366f1"/><text x="800" y="210">subagent/</text>
+      <rect x="900" y="192" width="210" height="28" rx="7" fill="#f4f4f5" stroke="#6b7280"/><text x="1005" y="210">eval/ (feature 门控)</text>
+
+      <rect x="150" y="272" width="420" height="28" rx="7" fill="#eef2ff" stroke="#6366f1"/>
+      <text x="360" y="290">domain/ session · project · status · models · todo</text>
+      <rect x="585" y="272" width="420" height="28" rx="7" fill="#eef2ff" stroke="#6366f1"/>
+      <text x="795" y="290">infra/ settings · storage · prompt_template · log · artifact</text>
+
+      <text x="633" y="357" fill="#0b6b4e">reinsman-sdk：runtime · adapter · tool · sandbox · workspace · message · token · error</text>
+    </g>
+
+    <!-- 层间依赖箭头 -->
+    <g stroke="#6366f1" stroke-width="1.6" fill="none">
+      <path d="M250 60 L250 102" marker-end="url(#m1)"/>
+      <path d="M460 60 L460 102" marker-end="url(#m1)"/>
+      <path d="M1015 140 L1015 182" marker-end="url(#m1)"/>
+      <path d="M240 220 L240 262" marker-end="url(#m1)"/>
+      <path d="M615 220 L615 262" marker-end="url(#m1)"/>
+      <path d="M360 300 L360 332" marker-end="url(#m1g)"/>
+      <path d="M795 300 L795 332" marker-end="url(#m1g)"/>
+    </g>
+    <g font-size="10.5" fill="#68707d">
+      <text x="258" y="84">选中界面</text>
+      <text x="468" y="84">装配</text>
+      <text x="1023" y="166">共享运行态</text>
+      <text x="248" y="246">能力读领域状态</text>
+      <text x="623" y="246">记忆/技能读配置与存储</text>
+      <text x="368" y="322">唯一外部依赖</text>
+    </g>
+
+    <!-- 宏层（虚线，间接依赖） -->
+    <rect x="880" y="22" width="240" height="28" rx="7" fill="#fff7ed" stroke="#c2410c"/>
+    <text x="1000" y="40" font-size="12" fill="#9a3412" text-anchor="middle">reinsman-sdk-macros #[tool]</text>
+    <path d="M1000 50 C 1000 78, 700 300, 760 330" stroke="#c2410c" stroke-width="1.4" stroke-dasharray="5 4" fill="none" marker-end="url(#m1g)"/>
+    <text x="700" y="330" font-size="10.5" fill="#9a3412">编译期展开为 impl Tool</text>
+  </svg>
+  <figcaption><b>图 1 · 分层依赖与装配关系。</b>实线 = 编译期依赖 / 调用；虚线 = 宏的间接展开。层间不交叉引用；
+  SDK 不做任何持久化（不持会话），磁盘只由 <code>domain</code> / <code>infra</code> 读写。</figcaption>
+</figure>
+
+<figure>
+  <svg viewBox="0 0 1180 300" role="img" aria-label="已知的三个模块环">
+    <defs>
+      <marker id="m2r" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0,0 9,3.5 0,7" fill="#dc2626"/></marker>
+    </defs>
+    <text x="20" y="24" font-size="12.5" fill="#3d4654">已知结构债：三处生产模块环（打破它们需要搬类型，不是搬目录）</text>
+
+    <g>
+      <rect x="30" y="60" width="180" height="40" rx="8" fill="#fef2f2" stroke="#dc2626"/>
+      <text x="120" y="85" font-size="12.5" text-anchor="middle" fill="#1f2430">infra/settings</text>
+      <rect x="250" y="60" width="180" height="40" rx="8" fill="#fef2f2" stroke="#dc2626"/>
+      <text x="340" y="85" font-size="12.5" text-anchor="middle" fill="#1f2430">infra/storage</text>
+      <path d="M210 72 L250 72" stroke="#dc2626" stroke-width="1.5" marker-end="url(#m2r)"/>
+      <path d="M250 88 L210 88" stroke="#dc2626" stroke-width="1.5" marker-end="url(#m2r)"/>
+      <text x="120" y="122" font-size="11" fill="#68707d">路径解析 ↔ 配置根</text>
+    </g>
+
+    <g>
+      <rect x="470" y="60" width="200" height="40" rx="8" fill="#fef2f2" stroke="#dc2626"/>
+      <text x="570" y="85" font-size="12.5" text-anchor="middle" fill="#1f2430">domain/models</text>
+      <rect x="710" y="60" width="230" height="40" rx="8" fill="#fef2f2" stroke="#dc2626"/>
+      <text x="825" y="85" font-size="12.5" text-anchor="middle" fill="#1f2430">domain/model_providers</text>
+      <path d="M670 72 L710 72" stroke="#dc2626" stroke-width="1.5" marker-end="url(#m2r)"/>
+      <path d="M710 88 L670 88" stroke="#dc2626" stroke-width="1.5" marker-end="url(#m2r)"/>
+      <text x="560" y="122" font-size="11" fill="#68707d">模型目录 ↔ 供应商绑定</text>
+    </g>
+
+    <g>
+      <rect x="470" y="180" width="200" height="40" rx="8" fill="#fef2f2" stroke="#dc2626"/>
+      <text x="570" y="205" font-size="12.5" text-anchor="middle" fill="#1f2430">bootstrap</text>
+      <rect x="710" y="180" width="230" height="40" rx="8" fill="#fef2f2" stroke="#dc2626"/>
+      <text x="825" y="205" font-size="12.5" text-anchor="middle" fill="#1f2430">subagent</text>
+      <path d="M670 192 L710 192" stroke="#dc2626" stroke-width="1.5" marker-end="url(#m2r)"/>
+      <path d="M710 208 L670 208" stroke="#dc2626" stroke-width="1.5" marker-end="url(#m2r)"/>
+      <text x="560" y="242" font-size="11" fill="#68707d">工厂造子 Agent ↔ 管理器持工厂</text>
+    </g>
+  </svg>
+  <figcaption><b>图 2 · 模块环。</b>三处环都在应用层内部，不影响 SDK 的边界；但它们让「依赖方向向下」这条规则出现例外，
+  也让未来拆 crate 必须先做类型搬迁。</figcaption>
+</figure>
+
+<h2>2. 一次模型调用的数据流（时序）</h2>
+
+<p class="lede">
+关键分工：<b>Agent 只写自己的私有工作集 <code>self.messages</code>，业务日志由应用层监听 <code>MessageAdded</code> 单向写盘</b>。
+这是整条数据流里最重要的一条约束——「记录权」交给应用层，「改写权」不外借。
+</p>
+
+<figure>
+  <svg viewBox="0 0 1180 720" role="img" aria-label="一次 run_stream 的时序图">
+    <defs>
+      <marker id="m3" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0,0 9,3.5 0,7" fill="#6366f1"/></marker>
+      <marker id="m3s" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0,0 9,3.5 0,7" fill="#0f9d70"/></marker>
+    </defs>
+
+    <!-- lifeline heads -->
+    <g font-size="11.5" text-anchor="middle">
+      <rect x="15" y="16" width="180" height="40" rx="8" fill="#eef2ff" stroke="#6366f1"/>
+      <text x="105" y="33">界面（TUI / webview）</text><text x="105" y="48" font-size="10" fill="#68707d">send / submit</text>
+
+      <rect x="215" y="16" width="180" height="40" rx="8" fill="#e0f2fe" stroke="#0ea5e9"/>
+      <text x="305" y="33">SessionManager · Session</text><text x="305" y="48" font-size="10" fill="#68707d">begin_turn / apply_event</text>
+
+      <rect x="415" y="16" width="190" height="40" rx="8" fill="#ecfdf5" stroke="#0f9d70"/>
+      <text x="510" y="33">Agent::run_stream_content</text><text x="510" y="48" font-size="10" fill="#0b6b4e">SDK ReAct 主循环</text>
+
+      <rect x="615" y="16" width="180" height="40" rx="8" fill="#f4f4ff" stroke="#6366f1"/>
+      <text x="705" y="33">ContextProvider 链</text><text x="705" y="48" font-size="10" fill="#68707d">todo → memory → skills</text>
+
+      <rect x="815" y="16" width="180" height="40" rx="8" fill="#ecfdf5" stroke="#0f9d70"/>
+      <text x="905" y="33">adapter / 模型服务</text><text x="905" y="48" font-size="10" fill="#0b6b4e">encode → HTTP → decode</text>
+
+      <rect x="1005" y="16" width="160" height="40" rx="8" fill="#fffbeb" stroke="#c2801a"/>
+      <text x="1085" y="33">ToolManager / 工具</text><text x="1085" y="48" font-size="10" fill="#8a5a06">ToolContext</text>
+    </g>
+
+    <!-- lifelines -->
+    <g stroke="#c9cdd6" stroke-width="1.2" stroke-dasharray="6 6">
+      <line x1="105" y1="56" x2="105" y2="690"/>
+      <line x1="305" y1="56" x2="305" y2="690"/>
+      <line x1="510" y1="56" x2="510" y2="690"/>
+      <line x1="705" y1="56" x2="705" y2="690"/>
+      <line x1="905" y1="56" x2="905" y2="690"/>
+      <line x1="1085" y1="56" x2="1085" y2="690"/>
+    </g>
+
+    <!-- 旁注：压缩分支 -->
+    <rect x="330" y="68" width="360" height="26" rx="6" fill="#fffdf5" stroke="#eadfbf" stroke-dasharray="4 3"/>
+    <text x="510" y="85" font-size="10.5" fill="#7a5f22" text-anchor="middle">若 compaction_pending：先走压缩（见图 9）</text>
+
+    <g stroke="#6366f1" stroke-width="1.6" fill="none" marker-end="url(#m3)">
+      <line x1="105" y1="118" x2="300" y2="118"/>
+      <line x1="305" y1="152" x2="505" y2="152"/>
+      <line x1="510" y1="186" x2="310" y2="186"/>
+      <line x1="510" y1="254" x2="700" y2="254"/>
+      <line x1="705" y1="288" x2="515" y2="288"/>
+      <line x1="510" y1="356" x2="900" y2="356"/>
+      <line x1="905" y1="424" x2="515" y2="424"/>
+      <line x1="510" y1="458" x2="310" y2="458"/>
+    </g>
+    <g font-size="11" fill="#3d4654" text-anchor="middle">
+      <text x="200" y="112">消息 + 可选 @ 引用</text>
+      <text x="405" y="146">取走 Agent → run_stream_content(content)</text>
+      <text x="410" y="180">MessageAdded(User)</text>
+      <text x="605" y="248">provide() 任务台账 / 记忆 / 技能</text>
+      <text x="610" y="282">尾部 system 文本</text>
+      <text x="705" y="350">invoke(ModelRequest { messages, tools })</text>
+      <text x="710" y="418">AdapterEvent::Finished(ModelResponse, Usage)</text>
+      <text x="410" y="452">MessageAdded(Assistant) + ContextUsage + Usage</text>
+    </g>
+
+    <!-- 自调用注释 -->
+    <g stroke="#0ea5e9" stroke-width="1.4" fill="none" marker-end="url(#m3)">
+      <path d="M305 214 L345 214 L345 232 L308 232" />
+    </g>
+    <text x="352" y="222" font-size="10.5" fill="#075985">items 追加 + store.append(JSONL) + usage 记录</text>
+
+    <g stroke="#0f9d70" stroke-width="1.4" fill="none" marker-end="url(#m3s)">
+      <path d="M510 320 L550 320 L550 338 L513 338"/>
+    </g>
+    <text x="557" y="327" font-size="10.5" fill="#0b6b4e">active_messages() 修整 + token 估算（count_messages_with）</text>
+
+    <text x="915" y="392" font-size="10.5" fill="#0b6b4e">↑ 期间逐块产出 ContentDelta / ReasoningDelta / Retrying</text>
+    <rect x="840" y="372" width="330" height="1" fill="none"/>
+
+    <!-- loop 框 -->
+    <rect x="60" y="486" width="1100" height="128" rx="8" fill="none" stroke="#c2801a" stroke-dasharray="6 4"/>
+    <text x="70" y="502" font-size="11" fill="#8a5a06">loop  [assistant 带 tool_calls]</text>
+
+    <g stroke="#c2801a" stroke-width="1.6" fill="none" marker-end="url(#m3)">
+      <line x1="510" y1="524" x2="1080" y2="524"/>
+    </g>
+    <g stroke="#6366f1" stroke-width="1.6" fill="none" marker-end="url(#m3)">
+      <line x1="1085" y1="556" x2="515" y2="556"/>
+      <line x1="510" y1="588" x2="310" y2="588"/>
+      <line x1="510" y1="616" x2="900" y2="616"/>
+    </g>
+    <g font-size="10.8" fill="#3d4654" text-anchor="middle">
+      <text x="795" y="518">ToolStarted + 并发 invoke(call, ToolContext)（FuturesUnordered）</text>
+      <text x="800" y="550">ToolFinished(ok, output, structured, error_kind, elapsed_ms)</text>
+      <text x="410" y="582">MessageAdded(Tool) ×N（与 call_id 严格配对）</text>
+      <text x="705" y="610">下一轮 invoke（回到 ↑）</text>
+    </g>
+
+    <g stroke="#6366f1" stroke-width="1.6" fill="none" marker-end="url(#m3)">
+      <line x1="510" y1="648" x2="310" y2="648"/>
+      <line x1="305" y1="678" x2="110" y2="678"/>
+    </g>
+    <g font-size="11" fill="#3d4654" text-anchor="middle">
+      <text x="410" y="642">Finished(RunResult { messages, stop_reason, usage })</text>
+      <text x="205" y="672">restore_agent + broadcast → UI 渲染</text>
+    </g>
+  </svg>
+  <figcaption><b>图 3 · 一次 <code>run_stream</code> 的时序。</b>注意三处单向性：
+  (1) <code>Agent</code> 只 push 自己的 <code>self.messages</code>，落盘由 <code>Session::apply_event</code> 收到 <code>MessageAdded</code> 后完成；
+  (2) <code>ContextProvider</code> 只影响本轮请求视图，不回写历史；
+  (3) 工具结果是「先发给模型、后发给界面」，但两者同源（<code>ToolFinished</code> 的 <code>output</code> 与 <code>Message::Tool</code> 内容一致）。</figcaption>
+</figure>
+
+<h2>3. ReAct 主循环的控制流（活动图）</h2>
+
+<figure>
+  <svg viewBox="0 0 1180 780" role="img" aria-label="ReAct 主循环活动图">
+    <defs>
+      <marker id="m4" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0,0 9,3.5 0,7" fill="#6366f1"/></marker>
+      <marker id="m4w" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0,0 9,3.5 0,7" fill="#dc2626"/></marker>
+    </defs>
+
+    <!-- 主链 -->
+    <g font-size="12" fill="#1f2430" text-anchor="middle">
+      <rect x="110" y="30" width="400" height="46" rx="10" fill="#ecfdf5" stroke="#0f9d70"/>
+      <text x="310" y="50">run_stream_content(task)</text>
+      <text x="310" y="66" font-size="10.5" fill="#0b6b4e">pushing User 消息 + MessageAdded</text>
+
+      <polygon points="160,180 230,146 370,146 440,180 370,214 230,214" fill="#fffdf5" stroke="#c2801a"/>
+      <text x="300" y="184" font-size="12">compaction_pending ?</text>
+
+      <rect x="110" y="252" width="400" height="46" rx="10" fill="#eef2ff" stroke="#6366f1"/>
+      <text x="310" y="272">active_messages() → count_messages_with + count_tools</text>
+      <text x="310" y="288" font-size="10.5" fill="#68707d">系统提示 + 最近一个 ContextSummary 之后 + 注入的尾部 system</text>
+
+      <rect x="110" y="326" width="400" height="46" rx="10" fill="#eef2ff" stroke="#6366f1"/>
+      <text x="310" y="346">adapter::invoke ← ModelRequest</text>
+      <text x="310" y="362" font-size="10.5" fill="#68707d">encode → HTTP（流）→ SSE 解码</text>
+
+      <polygon points="160,452 230,418 370,418 440,452 370,486 230,486" fill="#fffdf5" stroke="#c2801a"/>
+      <text x="300" y="456" font-size="12">传输中断 / 未完成？</text>
+
+      <rect x="110" y="530" width="400" height="50" rx="10" fill="#ecfdf5" stroke="#0f9d70"/>
+      <text x="310" y="550">persist：push Assistant + stamp_reasoning_receipt</text>
+      <text x="310" y="566" font-size="10.5" fill="#0b6b4e">yield MessageAdded / ContextUsage / Usage</text>
+
+      <polygon points="160,656 230,622 370,622 440,656 370,690 230,690" fill="#fffdf5" stroke="#c2801a"/>
+      <text x="300" y="660" font-size="12">tool_calls 非空？</text>
+
+      <rect x="110" y="716" width="400" height="42" rx="10" fill="#eef2ff" stroke="#6366f1"/>
+      <text x="310" y="742">Finished(RunResult) → 退出</text>
+    </g>
+
+    <!-- 分支块 -->
+    <g font-size="11.5" fill="#1f2430" text-anchor="middle">
+      <rect x="560" y="120" width="570" height="110" rx="10" fill="#fffdf5" stroke="#c2801a"/>
+      <text x="845" y="142">compact_context_with_retry（最多重试一次）</text>
+      <text x="845" y="164" font-size="10.8" fill="#5b4a22">CompactionStarted → MessageAdded(ContextSummary)</text>
+      <text x="845" y="182" font-size="10.8" fill="#5b4a22">→ CompactionFinished → Usage</text>
+      <text x="845" y="204" font-size="10.8" fill="#dc2626">start_index = start_index.min(messages.len())</text>
+      <text x="845" y="220" font-size="10.5" fill="#68707d">（重建后 slice 不越界，这条 clamping 是硬要求）</text>
+
+      <rect x="560" y="400" width="570" height="70" rx="10" fill="#fef2f2" stroke="#dc2626"/>
+      <text x="845" y="424">重试 / 续写恢复（有界：请求前重试 + 至多 2 次续写）</text>
+      <text x="845" y="444" font-size="10.8" fill="#7f1d1d">已完成工具结果保留；不完整调用片段丢弃；续写注入 stream_recovery.md</text>
+      <text x="845" y="460" font-size="10.8" fill="#7f1d1d">（不重放工具组，不重发原始任务）</text>
+
+      <rect x="560" y="620" width="570" height="70" rx="10" fill="#eef2ff" stroke="#6366f1"/>
+      <text x="845" y="644">FuturesUnordered 并发调用工具</text>
+      <text x="845" y="664" font-size="10.8" fill="#3d4654">yield ToolStarted → ToolContext 注入 → ToolFinished</text>
+      <text x="845" y="680" font-size="10.8" fill="#3d4654">追加 Message::Tool ×N（与 call_id 一一配对）</text>
+    </g>
+
+    <!-- 连接 -->
+    <g stroke="#6366f1" stroke-width="1.6" fill="none" marker-end="url(#m4)">
+      <line x1="310" y1="76" x2="310" y2="146"/>
+      <line x1="310" y1="214" x2="310" y2="252"/>
+      <line x1="310" y1="298" x2="310" y2="326"/>
+      <line x1="310" y1="372" x2="310" y2="418"/>
+      <line x1="310" y1="486" x2="310" y2="530"/>
+      <line x1="310" y1="580" x2="310" y2="622"/>
+      <line x1="310" y1="690" x2="310" y2="716"/>
+      <path d="M440 180 L560 175"/>
+      <path d="M440 452 L560 435"/>
+      <path d="M440 656 L560 655"/>
+    </g>
+    <g stroke="#c2801a" stroke-width="1.4" fill="none" marker-end="url(#m4)">
+      <path d="M845 230 L845 268 L515 275" />
+    </g>
+    <g stroke="#dc2626" stroke-width="1.4" fill="none" marker-end="url(#m4w)">
+      <path d="M845 470 L845 490 L905 490 L905 480 L515 400" />
+    </g>
+    <g stroke="#6366f1" stroke-width="1.5" fill="none" marker-end="url(#m4)">
+      <path d="M560 690 L60 690 L60 276 L105 276"/>
+    </g>
+
+    <g font-size="10.5" fill="#8a5a06">
+      <text x="915" y="240">yes</text>
+      <text x="915" y="440">yes</text>
+      <text x="915" y="676">yes</text>
+      <text x="325" y="650" fill="#68707d">no</text>
+    </g>
+    <text x="70" y="676" font-size="10.5" fill="#6366f1">下一轮（回到模型调用）</text>
+    <text x="470" y="700" font-size="10.5" fill="#68707d">no → 结束</text>
+  </svg>
+  <figcaption><b>图 4 · ReAct 主循环控制流。</b>三个决策点：压缩（用量达到 <code>trigger_ratio</code> 后置位，下一轮开头执行）、
+  传输中断（有界恢复）、工具调用（并发、结果配对后回到模型）。<code>max_steps</code> 检查在循环头部，超限时追加一条普通 assistant 提示并
+  以 <code>StopReason::MaxStepsReached</code> 正常收尾，不视为错误。</figcaption>
+</figure>
+
+<h2>4. 数据流图（DFD）</h2>
+
+<figure>
+  <svg viewBox="0 0 1180 720" role="img" aria-label="Reinsman 一级数据流图">
+    <defs>
+      <marker id="m5" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0,0 9,3.5 0,7" fill="#6366f1"/></marker>
+      <marker id="m5s" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0,0 9,3.5 0,7" fill="#64748b"/></marker>
+      <marker id="m5o" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0,0 9,3.5 0,7" fill="#c2801a"/></marker>
+      <marker id="m5d" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0,0 9,3.5 0,7" fill="#dc2626"/></marker>
+    </defs>
+
+    <!-- 外部实体 -->
+    <g font-size="11.5" text-anchor="middle" fill="#1f2430">
+      <rect x="30" y="40" width="180" height="56" rx="6" fill="#f1f2f5" stroke="#64748b"/>
+      <text x="120" y="64">用户</text><text x="120" y="80" font-size="10" fill="#68707d">TUI / Desktop</text>
+
+      <rect x="900" y="40" width="230" height="56" rx="6" fill="#f1f2f5" stroke="#64748b"/>
+      <text x="1015" y="64">模型服务</text><text x="1015" y="80" font-size="10" fill="#68707d">ChatCompletions / Responses / Anthropic</text>
+
+      <rect x="30" y="620" width="230" height="56" rx="6" fill="#f1f2f5" stroke="#64748b"/>
+      <text x="145" y="644">工作区源码 + 子进程</text><text x="145" y="660" font-size="10" fill="#68707d">sandbox 执行环境</text>
+    </g>
+
+    <!-- 处理 -->
+    <g font-size="11.5" text-anchor="middle" fill="#1f2430">
+      <rect x="250" y="34" width="180" height="68" rx="10" fill="#eef2ff" stroke="#6366f1"/>
+      <text x="340" y="58">P1 会话编排</text><text x="340" y="74" font-size="10" fill="#68707d">SessionManager</text><text x="340" y="89" font-size="10" fill="#68707d">取/还 Agent · 切会话</text>
+
+      <rect x="480" y="34" width="180" height="68" rx="10" fill="#eef2ff" stroke="#6366f1"/>
+      <text x="570" y="58">P2 请求装配</text><text x="570" y="74" font-size="10" fill="#68707d">active_messages + 注入</text><text x="570" y="89" font-size="10" fill="#68707d">+ token 估算</text>
+
+      <rect x="700" y="34" width="180" height="68" rx="10" fill="#ecfdf5" stroke="#0f9d70"/>
+      <text x="790" y="58">P3 协议适配</text><text x="790" y="74" font-size="10" fill="#0b6b4e">codec(encode/decode)</text><text x="790" y="89" font-size="10" fill="#0b6b4e">流式事件归一</text>
+
+      <rect x="480" y="208" width="180" height="68" rx="10" fill="#eef2ff" stroke="#6366f1"/>
+      <text x="570" y="232">P4 工具执行</text><text x="570" y="248" font-size="10" fill="#68707d">ToolManager + 沙箱</text><text x="570" y="263" font-size="10" fill="#68707d">并发 · 结果配对</text>
+
+      <rect x="250" y="208" width="180" height="68" rx="10" fill="#eef2ff" stroke="#6366f1"/>
+      <text x="340" y="232">P5 上下文压缩</text><text x="340" y="248" font-size="10" fill="#68707d">plan_cut + 摘要请求</text><text x="340" y="263" font-size="10" fill="#68707d">摘要重建工作集</text>
+
+      <rect x="740" y="208" width="200" height="68" rx="10" fill="#eef2ff" stroke="#6366f1"/>
+      <text x="840" y="232">P6 事件投影 + 持久化</text><text x="840" y="248" font-size="10" fill="#68707d">apply_event：items / usage</text><text x="840" y="263" font-size="10" fill="#68707d">/ status / JSONL append</text>
+
+      <rect x="930" y="340" width="180" height="68" rx="10" fill="#eef2ff" stroke="#6366f1"/>
+      <text x="1020" y="364">P7 记忆策展</text><text x="1020" y="380" font-size="10" fill="#68707d">curator / consolidate</text><text x="1020" y="395" font-size="10" fill="#68707d">确定性自检后合并</text>
+
+      <rect x="60" y="340" width="180" height="68" rx="10" fill="#eef2ff" stroke="#6366f1"/>
+      <text x="150" y="364">P8 子代理调度</text><text x="150" y="380" font-size="10" fill="#68707d">spawn / fork</text><text x="150" y="395" font-size="10" fill="#68707d">同 factory 造子 Agent</text>
+    </g>
+
+    <!-- 数据存储 -->
+    <g font-size="11" text-anchor="middle" fill="#1f2430">
+      <rect x="480" y="470" width="230" height="58" rx="4" fill="#fffbeb" stroke="#c2801a"/>
+      <line x1="492" y1="470" x2="492" y2="528" stroke="#c2801a" stroke-width="1.4"/>
+      <text x="607" y="492">D1 会话日志</text><text x="607" y="510" font-size="9.8" fill="#8a5a06">sessions/&lt;name&gt;.jsonl + .title</text>
+
+      <rect x="750" y="470" width="180" height="58" rx="4" fill="#fffbeb" stroke="#c2801a"/>
+      <line x1="762" y1="470" x2="762" y2="528" stroke="#c2801a" stroke-width="1.4"/>
+      <text x="850" y="492">D2 记忆库</text><text x="850" y="510" font-size="9.8" fill="#8a5a06">core.md · index.md · entries</text>
+
+      <rect x="250" y="470" width="190" height="58" rx="4" fill="#fffbeb" stroke="#c2801a"/>
+      <line x1="262" y1="470" x2="262" y2="528" stroke="#c2801a" stroke-width="1.4"/>
+      <text x="350" y="492">D3 任务台账</text><text x="350" y="510" font-size="9.8" fill="#8a5a06">TodoStore（内存，每 Agent 一份）</text>
+
+      <rect x="60" y="470" width="160" height="58" rx="4" fill="#fffbeb" stroke="#c2801a"/>
+      <line x1="72" y1="470" x2="72" y2="528" stroke="#c2801a" stroke-width="1.4"/>
+      <text x="145" y="492">D4 技能</text><text x="145" y="510" font-size="9.8" fill="#8a5a06">SKILL.md 目录 + 激活集</text>
+
+      <rect x="960" y="470" width="150" height="58" rx="4" fill="#fffbeb" stroke="#c2801a"/>
+      <line x1="972" y1="470" x2="972" y2="528" stroke="#c2801a" stroke-width="1.4"/>
+      <text x="1040" y="492">D5 Artifacts</text><text x="1040" y="510" font-size="9.8" fill="#8a5a06">按 id 索引的字节库</text>
+
+      <rect x="750" y="616" width="210" height="56" rx="4" fill="#fffbeb" stroke="#c2801a"/>
+      <line x1="762" y1="616" x2="762" y2="672" stroke="#c2801a" stroke-width="1.4"/>
+      <text x="860" y="638">D6 全局配置</text><text x="860" y="656" font-size="9.8" fill="#8a5a06">config.toml · projects.json</text>
+    </g>
+
+    <!-- 数据流 -->
+    <g stroke="#6366f1" stroke-width="1.5" fill="none" marker-end="url(#m5)">
+      <line x1="210" y1="60" x2="245" y2="60"/>
+      <line x1="250" y1="86" x2="215" y2="86"/>
+      <line x1="430" y1="60" x2="475" y2="60"/>
+      <line x1="660" y1="60" x2="695" y2="60"/>
+      <line x1="880" y1="60" x2="895" y2="60"/>
+      <line x1="570" y1="102" x2="570" y2="203"/>
+      <line x1="620" y1="208" x2="620" y2="107"/>
+      <line x1="640" y1="284" x2="640" y2="465"/>
+      <line x1="700" y1="230" x2="735" y2="230"/>
+      <line x1="760" y1="276" x2="500" y2="276"/>
+      <line x1="350" y1="276" x2="350" y2="465"/>
+      <line x1="430" y1="242" x2="475" y2="242"/>
+      <line x1="60" y1="374" x2="455" y2="280"/>
+    </g>
+    <g stroke="#64748b" stroke-width="1.4" fill="none" marker-end="url(#m5s)">
+      <line x1="897" y1="86" x2="885" y2="86"/>
+    </g>
+    <g stroke="#c2801a" stroke-width="1.4" fill="none" marker-end="url(#m5o)">
+      <path d="M600 268 L600 300 L460 300 L460 470"/>
+      <path d="M660 246 L700 246 L700 440 L1035 440 L1035 468"/>
+      <path d="M430 226 C 380 250, 350 400, 360 452"/>
+    </g>
+    <g stroke="#dc2626" stroke-width="1.3" stroke-dasharray="5 4" fill="none" marker-end="url(#m5d)">
+      <path d="M790 34 L790 14 L340 14 L340 30"/>
+      <path d="M480 500 L455 500 L455 130 L430 130"/>
+      <path d="M840 208 L840 180 L790 180 L790 106"/>
+      <path d="M430 240 L700 170 L700 30" />
+      <path d="M850 468 L850 300 L670 300 L630 150 L630 106"/>
+      <path d="M930 372 L880 372 L880 300 L900 300"/>
+    </g>
+
+    <!-- 长路径：工具执行到工作区 -->
+    <path d="M480 262 L455 262 L455 700 L145 700 L145 678" stroke="#c2801a" stroke-width="1.4" fill="none" marker-end="url(#m5o)"/>
+
+    <g font-size="10.3" fill="#3d4654">
+      <text x="228" y="54" >输入 + @引用</text>
+      <text x="222" y="102">条目 / 状态快照</text>
+      <text x="452" y="54">本轮任务 + 工作集</text>
+      <text x="677" y="54">ModelRequest</text>
+      <text x="886" y="54">编码后请求</text>
+      <text x="580" y="150">tool_calls</text>
+      <text x="632" y="150">Tool 结果</text>
+      <text x="648" y="360">append / truncate</text>
+      <text x="717" y="224">AgentEvent</text>
+      <text x="630" y="270">items / usage</text>
+      <text x="358" y="360">todo 工具写入台账</text>
+      <text x="452" y="236">压缩请求</text>
+      <text x="250" y="330">spawn / fork</text>
+      <text x="528" y="330" fill="#8a5a06">台账 + 记忆 + 技能文本</text>
+      <text x="915" y="404" fill="#8a5a06">media → artifact 文件</text>
+      <text x="470" y="694" fill="#8a5a06">sandbox 执行（cwd / 超时 / network=off）</text>
+      <text x="470" y="12" fill="#a11d1d">AgentEvent 流（MessageAdded / Usage / 压缩事件）</text>
+      <text x="245" y="146" fill="#a11d1d">load() 恢复工作集</text>
+      <text x="700" y="196" fill="#a11d1d">Usage / ContextUsage</text>
+      <text x="600" y="298" fill="#a11d1d">摘要请求（剥离 reasoning）</text>
+      <text x="850" y="318" fill="#a11d1d">记忆注入（core + index）</text>
+      <text x="900" y="386" fill="#a11d1d">agent.complete 抽取</text>
+      <text x="640" y="600" fill="#8a5a06">会话日志</text>
+    </g>
+    <g stroke="#c2801a" stroke-width="1.4" fill="none" marker-end="url(#m5o)">
+      <line x1="990" y1="470" x2="990" y2="300" />
+    </g>
+    <path d="M990 300 L900 300 L900 232" stroke="#c2801a" stroke-width="1.4" fill="none" marker-end="url(#m5o)"/>
+  </svg>
+  <figcaption><b>图 5 · 一级数据流图（DFD）。</b>方块 = 外部实体，圆角块 = 处理（P1–P8），左竖线块 = 数据存储（D1–D6）。
+  实线紫 = 主业务流，实线琥珀 = 落入存储的写入，红色虚线 = 事件回流 / 派生读取。
+  为保持可读，省略了同类边（如 skills 激活集注入、记忆向量检索、artifact 读回前端）——它们走的是与标注边相同的通道。
+  关键点：<b>SDK 一侧没有数据存储</b>，所有 D 都被应用层读写；<b>D1 是业务唯一真相源</b>，<code>Agent.messages</code> 只是它的投影。</figcaption>
+</figure>
+
+<h2>5. 请求视图的装配管线（数据变换）</h2>
+
+<figure>
+  <svg viewBox="0 0 1180 400" role="img" aria-label="active_messages 装配管线">
+    <defs>
+      <marker id="m6" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0,0 9,3.5 0,7" fill="#6366f1"/></marker>
+    </defs>
+
+    <g font-size="10.8" text-anchor="middle" fill="#1f2430">
+      <rect x="20" y="96" width="168" height="118" rx="10" fill="#ecfdf5" stroke="#0f9d70"/>
+      <text x="104" y="122" font-size="11.5">① self.messages</text>
+      <text x="104" y="146" font-size="10" fill="#0b6b4e">SDK 私有工作集</text>
+      <text x="104" y="164" font-size="10" fill="#0b6b4e">原始 Message 列表</text>
+      <text x="104" y="182" font-size="10" fill="#68707d">（压缩后被重建）</text>
+
+      <rect x="212" y="96" width="168" height="118" rx="10" fill="#eef2ff" stroke="#6366f1"/>
+      <text x="296" y="122" font-size="11.5">② active_history()</text>
+      <text x="296" y="146" font-size="10" fill="#3d4654">保留 system +</text>
+      <text x="296" y="164" font-size="10" fill="#3d4654">最后一个 ContextSummary</text>
+      <text x="296" y="182" font-size="10" fill="#3d4654">之后的全部消息</text>
+
+      <rect x="404" y="96" width="168" height="118" rx="10" fill="#eef2ff" stroke="#6366f1"/>
+      <text x="488" y="122" font-size="11.5">③ 结构修整</text>
+      <text x="488" y="146" font-size="10" fill="#3d4654">去 file_id（改走解析器）</text>
+      <text x="488" y="164" font-size="10" fill="#3d4654">丢掉空 assistant</text>
+      <text x="488" y="182" font-size="10" fill="#3d4654">补齐 tool 调用/结果配对</text>
+
+      <rect x="596" y="96" width="168" height="118" rx="10" fill="#eef2ff" stroke="#6366f1"/>
+      <text x="680" y="122" font-size="11.5">④ ContextProvider</text>
+      <text x="680" y="143" font-size="10" fill="#3d4654">todo → memory → skills</text>
+      <text x="680" y="161" font-size="10" fill="#3d4654">按序拼接，作为</text>
+      <text x="680" y="179" font-size="10" fill="#3d4654">尾部 system 追加</text>
+
+      <rect x="788" y="96" width="168" height="118" rx="10" fill="#eef2ff" stroke="#6366f1"/>
+      <text x="872" y="122" font-size="11.5">⑤ image_resolver</text>
+      <text x="872" y="146" font-size="10" fill="#3d4654">file_id → data URL</text>
+      <text x="872" y="164" font-size="10" fill="#3d4654">只在本轮视图里展开</text>
+      <text x="872" y="182" font-size="10" fill="#68707d">日志里永远只存引用</text>
+
+      <rect x="980" y="96" width="180" height="118" rx="10" fill="#ecfdf5" stroke="#0f9d70"/>
+      <text x="1070" y="122" font-size="11.5">⑥ token + codec</text>
+      <text x="1070" y="146" font-size="10" fill="#0b6b4e">count_messages_with</text>
+      <text x="1070" y="164" font-size="10" fill="#0b6b4e">+ count_tools</text>
+      <text x="1070" y="182" font-size="10" fill="#0b6b4e">→ encode_request → HTTP</text>
+    </g>
+
+    <g stroke="#6366f1" stroke-width="1.6" fill="none" marker-end="url(#m6)">
+      <line x1="188" y1="155" x2="208" y2="155"/>
+      <line x1="380" y1="155" x2="400" y2="155"/>
+      <line x1="572" y1="155" x2="592" y2="155"/>
+      <line x1="764" y1="155" x2="784" y2="155"/>
+      <line x1="956" y1="155" x2="976" y2="155"/>
+    </g>
+
+    <!-- 前缀稳定性标注 -->
+    <path d="M24 250 L 774 250" stroke="#0f9d70" stroke-width="2"/>
+    <path d="M24 258 L 774 258" stroke="#0f9d70" stroke-width="1" stroke-dasharray="0"/>
+    <text x="400" y="278" font-size="11" fill="#0b6b4e" text-anchor="middle">稳定前缀区：前缀缓存命中（工具定义按名排序、消息不 relocation、system 不搬家）</text>
+
+    <path d="M 792 250 L 1156 250" stroke="#c2801a" stroke-width="2"/>
+    <text x="974" y="278" font-size="11" fill="#8a5a06" text-anchor="middle">每轮可变尾部（注入文本 / 新消息）</text>
+
+    <text x="20" y="34" font-size="12" fill="#3d4654">输入：磁盘日志 + 会话工作集</text>
+    <text x="20" y="54" font-size="10.5" fill="#68707d">同一条管线被 run_stream（每轮）与 compress_context（摘要请求）复用；后者额外剥掉 reasoning_content 与 reasoning_receipt</text>
+  </svg>
+  <figcaption><b>图 6 · 请求视图装配管线。</b>这条管线决定了「模型看到什么」，也是 KV 前缀缓存的边界：
+  ①②③ 段是稳定前缀，④⑤ 是每轮追加的尾部。<code>ContextProvider</code> 只改本轮的视图，<b>不回写 <code>self.messages</code></b>，
+  所以压缩不会丢台账、也不会因为注入而污染历史。</figcaption>
+</figure>
+
+<h2>6. 事件流与扇出（AgentEvent → 双界面）</h2>
+
+<figure>
+  <svg viewBox="0 0 1180 460" role="img" aria-label="AgentEvent 事件扇出图">
+    <defs>
+      <marker id="m7" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0,0 9,3.5 0,7" fill="#6366f1"/></marker>
+      <marker id="m7b" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0,0 9,3.5 0,7" fill="#0ea5e9"/></marker>
+    </defs>
+
+    <g font-size="11.5" text-anchor="middle" fill="#1f2430">
+      <rect x="20" y="150" width="170" height="72" rx="10" fill="#ecfdf5" stroke="#0f9d70"/>
+      <text x="105" y="176">AgentEvent</text>
+      <text x="105" y="194" font-size="10" fill="#0b6b4e">run_stream 产出</text>
+      <text x="105" y="210" font-size="10" fill="#0b6b4e">13 个变体</text>
+
+      <rect x="240" y="150" width="200" height="72" rx="10" fill="#e0f2fe" stroke="#0ea5e9"/>
+      <text x="340" y="176">Session::apply_event</text>
+      <text x="340" y="194" font-size="10" fill="#075985">TUI 与桌面共用的</text>
+      <text x="340" y="210" font-size="10" fill="#075985">唯一事件写入口</text>
+
+      <rect x="500" y="30" width="240" height="56" rx="10" fill="#eef2ff" stroke="#6366f1"/>
+      <text x="620" y="54">items（渲染视图）</text>
+      <text x="620" y="72" font-size="10" fill="#68707d">Item::Message / Item::Tools</text>
+
+      <rect x="500" y="108" width="240" height="56" rx="10" fill="#fffbeb" stroke="#c2801a"/>
+      <text x="620" y="132">store.append（JSONL）</text>
+      <text x="620" y="150" font-size="10" fill="#8a5a06">仅 MessageAdded；空 assistant 丢弃</text>
+
+      <rect x="500" y="186" width="240" height="56" rx="10" fill="#eef2ff" stroke="#6366f1"/>
+      <text x="620" y="210">usage / context_usage / status</text>
+      <text x="620" y="228" font-size="10" fill="#68707d">StateKeeper 是运行态唯一写者</text>
+
+      <rect x="500" y="264" width="240" height="56" rx="10" fill="#eef2ff" stroke="#6366f1"/>
+      <text x="620" y="288">events.send(broadcast 256)</text>
+      <text x="620" y="306" font-size="10" fill="#68707d">每 Session 一条通道</text>
+
+      <rect x="800" y="248" width="350" height="60" rx="10" fill="#eef2ff" stroke="#6366f1"/>
+      <text x="975" y="272">TUI：主循环直接消费</text>
+      <text x="975" y="292" font-size="10" fill="#68707d">App 状态机 → ui.rs 渲染（同线程，不订阅通道）</text>
+
+      <rect x="800" y="330" width="350" height="76" rx="10" fill="#eef2ff" stroke="#6366f1"/>
+      <text x="975" y="354">Desktop：per project::session 的 pump 任务</text>
+      <text x="975" y="374" font-size="10" fill="#68707d">wire::AgentEventWire::with_route(project, session)</text>
+      <text x="975" y="392" font-size="10" fill="#68707d">→ app.emit("agent://event") → React 按路由分发</text>
+    </g>
+
+    <g stroke="#6366f1" stroke-width="1.6" fill="none" marker-end="url(#m7)">
+      <line x1="190" y1="186" x2="236" y2="186"/>
+      <path d="M440 168 C 470 150, 470 70, 496 62"/>
+      <path d="M440 180 C 470 165, 470 140, 496 136"/>
+      <path d="M440 196 C 470 200, 470 205, 496 212"/>
+      <path d="M440 208 C 470 230, 470 280, 496 288"/>
+      <path d="M740 292 C 770 292, 770 280, 796 278"/>
+      <path d="M740 300 C 770 340, 770 360, 796 366"/>
+    </g>
+    <path d="M620 292 L 620 320 L 660 320" stroke="#0ea5e9" stroke-width="1.3" stroke-dasharray="5 4" fill="none" marker-end="url(#m7b)"/>
+    <text x="672" y="336" font-size="10.3" fill="#075985">Lagged（落后超过 256 条）→ 重新 snapshot 对齐</text>
+  </svg>
+  <figcaption><b>图 7 · 事件扇出。</b>同一条 <code>AgentEvent</code> 流在应用层被投影成四类副作用（渲染条目 / 落盘 / 统计 / 扇出），
+  两个界面消费的是同一个投影结果——这是 TUI 与桌面「共享 LCA 而不是各写一套」的具体落点。
+  桌面端多了路由标签（<code>project::session</code>），因为一个进程里有多个项目、多个会话并行。</figcaption>
+</figure>
+
+<h2>7. 状态机</h2>
+
+<figure>
+  <svg viewBox="0 0 1180 430" role="img" aria-label="回合状态机与会话生命周期状态图">
+    <defs>
+      <marker id="m8" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0,0 9,3.5 0,7" fill="#6366f1"/></marker>
+      <marker id="m8r" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0,0 9,3.5 0,7" fill="#dc2626"/></marker>
+    </defs>
+
+    <text x="20" y="24" font-size="12.5" fill="#3d4654">A · 回合状态（Session.status: StateKeeper 是为唯一写者）</text>
+
+    <g font-size="11.5" text-anchor="middle" fill="#1f2430">
+      <circle cx="120" cy="96" r="34" fill="#eef2ff" stroke="#6366f1"/>
+      <text x="120" y="100">Idle</text>
+
+      <circle cx="330" cy="96" r="38" fill="#ecfdf5" stroke="#0f9d70"/>
+      <text x="330" y="100">Running</text>
+
+      <circle cx="560" cy="96" r="38" fill="#fffdf5" stroke="#c2801a"/>
+      <text x="560" y="100">Compacting</text>
+
+      <circle cx="330" cy="204" r="42" fill="#fef2f2" stroke="#dc2626"/>
+      <text x="330" y="200">Interrupted</text>
+      <text x="330" y="216" font-size="9.8" fill="#7f1d1d">Esc / 取消</text>
+    </g>
+
+    <g stroke="#6366f1" stroke-width="1.5" fill="none" marker-end="url(#m8)">
+      <path d="M154 96 L288 96"/>
+      <path d="M560 62 C 500 30, 400 30, 350 60"/>
+      <path d="M330 58 C 330 40, 560 40, 558 58"/>
+      <line x1="288" y1="204" x2="160" y2="120"/>
+    </g>
+    <g stroke="#dc2626" stroke-width="1.4" fill="none" marker-end="url(#m8r)">
+      <line x1="330" y1="134" x2="330" y2="162"/>
+    </g>
+    <g font-size="10.3" fill="#3d4654">
+      <text x="220" y="88">send / begin_turn</text>
+      <text x="215" y="226">finish_interrupted_turn</text>
+      <text x="440" y="40" fill="#8a5a06">CompactionStarted</text>
+      <text x="440" y="72" fill="#8a5a06">CompactionFinished</text>
+      <text x="345" y="150" fill="#a11d1d">用户按 Esc</text>
+    </g>
+
+    <text x="20" y="292" font-size="12.5" fill="#3d4654">B · 会话生命周期（懒创建，避免「打开没聊」也留空文件）</text>
+
+    <g font-size="11.5" text-anchor="middle" fill="#1f2430">
+      <rect x="60" y="320" width="200" height="56" rx="10" fill="#eef2ff" stroke="#6366f1"/>
+      <text x="160" y="344">Lazy（已定名未落盘）</text>
+      <text x="160" y="362" font-size="9.8" fill="#68707d">LazySessionStore</text>
+
+      <rect x="340" y="320" width="220" height="56" rx="10" fill="#fffbeb" stroke="#c2801a"/>
+      <text x="450" y="344">Materialized（已落盘）</text>
+      <text x="450" y="362" font-size="9.8" fill="#8a5a06">sessions/&lt;name&gt;.jsonl + .title</text>
+
+      <rect x="640" y="320" width="200" height="56" rx="10" fill="#f4f4f5" stroke="#6b7280"/>
+      <text x="740" y="344">Archived（桌面项目）</text>
+      <text x="740" y="362" font-size="9.8" fill="#68707d">只释放运行态，不删盘</text>
+
+      <rect x="920" y="320" width="180" height="56" rx="10" fill="#fef2f2" stroke="#dc2626"/>
+      <text x="1010" y="344">Deleted</text>
+      <text x="1010" y="362" font-size="9.8" fill="#7f1d1d">删日志 + 尽力删 sidecar</text>
+    </g>
+
+    <g stroke="#6366f1" stroke-width="1.5" fill="none" marker-end="url(#m8)">
+      <line x1="260" y1="348" x2="336" y2="348"/>
+      <line x1="560" y1="348" x2="636" y2="348"/>
+      <path d="M740 320 C 740 290, 470 290, 456 316"/>
+      <line x1="840" y1="348" x2="916" y2="348"/>
+    </g>
+    <g font-size="10.3" fill="#3d4654">
+      <text x="298" y="336">首次 append</text>
+      <text x="598" y="336">release_runtime</text>
+      <text x="596" y="286">restore</text>
+      <text x="878" y="336">delete</text>
+      <text x="450" y="404">rename 只改 .title sidecar，不改文件名与内容（避免已打开句柄指向旧 inode）</text>
+    </g>
+  </svg>
+  <figcaption><b>图 8 · 状态机。</b>A 是「一轮对话」的运行态，B 是「一个会话」的生命周期。
+  被中断的一轮会丢弃半截文本并产出空 assistant，这类消息在持久化边界被 <code>is_unsendable</code> 拦掉——否则下一次请求必然非法。</figcaption>
+</figure>
+
+<h2>8. 数据模型（实体关系）</h2>
+
+<figure>
+  <svg viewBox="0 0 1180 470" role="img" aria-label="数据模型实体关系图">
+    <defs>
+      <marker id="m9" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0,0 9,3.5 0,7" fill="#c2801a"/></marker>
+    </defs>
+
+    <g font-size="10.6" fill="#1f2430">
+      <rect x="20" y="40" width="210" height="104" rx="8" fill="#fffbeb" stroke="#c2801a"/>
+      <text x="34" y="62" font-size="11.5">Project</text>
+      <text x="34" y="82">id = 规范化路径（唯一）</text>
+      <text x="34" y="98">name</text>
+      <text x="34" y="114">archived: bool</text>
+      <text x="34" y="130">extra_paths（附加源目录）</text>
+
+      <rect x="300" y="40" width="230" height="104" rx="8" fill="#fffbeb" stroke="#c2801a"/>
+      <text x="314" y="62" font-size="11.5">Session</text>
+      <text x="314" y="82">name / label(.title sidecar)</text>
+      <text x="314" y="98">preview · modified_ms · turns</text>
+      <text x="314" y="114">存储：workspaces/&lt;uuid&gt;/sessions/</text>
+      <text x="314" y="130">运行态：Agent(Option) · items · store</text>
+
+      <rect x="610" y="40" width="270" height="130" rx="8" fill="#fffbeb" stroke="#c2801a"/>
+      <text x="624" y="62" font-size="11.5">Message（JSONL 一行一条）</text>
+      <text x="624" y="82">role: system | user | assistant</text>
+      <text x="624" y="98">　　　| tool | context_summary</text>
+      <text x="624" y="114">content · reasoning_content</text>
+      <text x="624" y="130">reasoning_receipt {origin, prefix_digest, payload}</text>
+      <text x="624" y="146">tool_calls[] / (tool_call_id, content)</text>
+      <text x="624" y="162">图片只存 file_id 引用，不存字节</text>
+
+      <rect x="610" y="220" width="270" height="82" rx="8" fill="#fffbeb" stroke="#c2801a"/>
+      <text x="624" y="242" font-size="11.5">UsageRecord</text>
+      <text x="624" y="262">input / output / cached（Option 语义）</text>
+      <text x="624" y="278">cache_reported_input_tokens（覆盖率）</text>
+      <text x="624" y="294">compaction: bool（压缩调用单独标记）</text>
+
+      <rect x="930" y="40" width="230" height="104" rx="8" fill="#fffbeb" stroke="#c2801a"/>
+      <text x="944" y="62" font-size="11.5">MemoryEntry</text>
+      <text x="944" y="82">id · type · text · tags</text>
+      <text x="944" y="98">supersedes（时间冲突不删史）</text>
+      <text x="944" y="114">valid_from</text>
+      <text x="944" y="130">global 级 / workspace 级两层</text>
+
+      <rect x="300" y="220" width="230" height="82" rx="8" fill="#fffbeb" stroke="#c2801a"/>
+      <text x="314" y="242" font-size="11.5">Artifact</text>
+      <text x="314" y="262">id（RenderPart 只按 id 引用）</text>
+      <text x="314" y="278">mime · 路径（workspaces/&lt;uuid&gt;/artifacts/）</text>
+      <text x="314" y="294">可重生成，不算会话状态</text>
+
+      <rect x="20" y="220" width="210" height="82" rx="8" fill="#fffbeb" stroke="#c2801a"/>
+      <text x="34" y="242" font-size="11.5">SubagentRecord</text>
+      <text x="34" y="262">id · kind: spawn | fork</text>
+      <text x="34" y="278">status · parent_session</text>
+      <text x="34" y="294">落 .agents/（index.jsonl + &lt;id&gt;.jsonl）</text>
+
+      <rect x="20" y="350" width="210" height="82" rx="8" fill="#fffbeb" stroke="#c2801a"/>
+      <text x="34" y="372" font-size="11.5">Skill</text>
+      <text x="34" y="392">name · description（frontmatter）</text>
+      <text x="34" y="408">root（SKILL.md 目录）· resources</text>
+      <text x="34" y="424">激活集每会话一份</text>
+    </g>
+
+    <g stroke="#c2801a" stroke-width="1.4" fill="none" marker-end="url(#m9)">
+      <line x1="230" y1="92" x2="296" y2="92"/>
+      <line x1="530" y1="92" x2="606" y2="96"/>
+      <line x1="530" y1="120" x2="606" y2="240"/>
+      <line x1="230" y1="270" x2="296" y2="262"/>
+      <line x1="530" y1="262" x2="606" y2="262"/>
+      <line x1="920" y1="92" x2="926" y2="92"/>
+      <path d="M 450 148 L 450 190 L 130 190 L 130 216"/>
+      <path d="M 450 148 L 450 190 L 450 300 L 240 300" stroke-dasharray="4 3"/>
+      <path d="M 130 306 L 130 346" stroke-dasharray="4 3"/>
+    </g>
+    <g font-size="10.2" fill="#8a5a06">
+      <text x="240" y="84">1 : N</text>
+      <text x="556" y="84">1 : N</text>
+      <text x="556" y="190">1 : N</text>
+      <text x="240" y="262">N : 1</text>
+      <text x="556" y="256">1 : N</text>
+      <text x="600" y="330" fill="#68707d">策展把会话轨迹提炼成 entry</text>
+      <text x="600" y="360" fill="#68707d">任务台账 TodoStore 只在内存，随 Agent 存活（不落盘）</text>
+    </g>
+  </svg>
+  <figcaption><b>图 9 · 数据模型。</b>所有实体都是「文件 + 内存投影」两种形态之一：
+  <code>Project</code> / <code>Session</code> / <code>Message</code> / <code>UsageRecord</code> / <code>MemoryEntry</code> / <code>Skill</code> / <code>SubagentRecord</code> 落在磁盘，
+  <code>TodoStore</code> 只在内存（这也是「切换会话后台账自然收敛」的原因）。</figcaption>
+</figure>
+
+<h3>磁盘布局</h3>
+
+<pre class="tree">~/.reinsman/                        <span class="c"># 全局状态根（TUI 与桌面共用同一个）</span>
+├── config.toml                     <span class="c"># [provider] / [memory] / [compression] …（写入后 chmod 600）</span>
+├── projects.json                   <span class="c"># 桌面多项目注册表（id = 规范化路径）</span>
+├── memory/                         <span class="c"># 全局记忆：core.md / index.md / entries（读时合并，写落主根）</span>
+└── workspaces/&lt;uuid_v5(canonical path)&gt;/
+    ├── sessions/&lt;name&gt;.jsonl        <span class="c"># 业务唯一真相源：一行一条 Message</span>
+    ├── sessions/&lt;name&gt;.title        <span class="c"># 标题 sidecar（rename 只动这个）</span>
+    ├── sessions/&lt;name&gt;.usage        <span class="c"># 用量记录（含 compaction 标记）</span>
+    ├── memory/                      <span class="c"># 工作区级记忆</span>
+    ├── artifacts/                   <span class="c"># RenderPart 可打开的字节（按 id 寻址）</span>
+    └── .agents/                     <span class="c"># 子代理索引与轨迹（index.jsonl + &lt;id&gt;.jsonl）</span>
+
+&lt;workspace&gt;/                         <span class="c"># 源码目录：不放 Reinsman 运行时文件</span>
+├── Agent.md                        <span class="c"># 项目指南，被系统提示内联（{{project_guide}}）</span>
+└── .agents/skills/&lt;name&gt;/SKILL.md  <span class="c"># Agent Skills 标准的技能目录</span></pre>
+
+<h2>9. 模块职责索引</h2>
+
+<table>
+  <thead><tr><th>层</th><th>模块</th><th>职责（一句话）</th><th>对外契约</th></tr></thead>
+  <tbody>
+    <tr><td>入口</td><td><code>lib.rs</code> / <code>main.rs</code></td><td>读 .env、建 runtime、装配工厂、按模式交给界面</td><td>仅 <code>run()</code></td></tr>
+    <tr><td>装配</td><td><code>bootstrap.rs</code></td><td>把配置/提示/压缩策略/工具/能力运行时装配成「造 Agent 的工厂」</td><td><code>AgentFactory::build_agent</code> → <code>BuiltAgent</code></td></tr>
+    <tr><td>装配</td><td><code>prompt.rs</code></td><td>系统提示 = 人设 + 工作区 + <code>Agent.md</code>（模板 <code>include_str!</code> + 占位符渲染）</td><td><code>SystemPrompt</code> 函数</td></tr>
+    <tr><td>接口</td><td><code>interface/tui/</code></td><td>state machine + ratatui 渲染 + 键位/鼠标/命令/选区/Markdown</td><td>消费 <code>AgentEvent</code></td></tr>
+    <tr><td>接口</td><td><code>interface/desktop/</code></td><td>Tauri 命令壳 + <code>AgentEventWire</code> + React 前端（构建期打包）</td><td><code>agent_*</code> 命令 / <code>agent://event</code></td></tr>
+    <tr><td>接口</td><td><code>interface/session/</code></td><td>多会话编排：每会话独立 Agent、事件扇出、切换/新建/删除</td><td><code>SessionManager</code> · <code>Session</code></td></tr>
+    <tr><td>接口</td><td><code>interface/view.rs</code></td><td>界面无关的渲染视图（Item / RenderPart / ToolGroup）</td><td>双端共用</td></tr>
+    <tr><td>能力</td><td><code>tools/</code></td><td>模型可见动作：bash / read / write / edit / grep / web_search / media / todo / recall / skill</td><td><code>#[tool]</code> 生成的 <code>Tool</code></td></tr>
+    <tr><td>能力</td><td><code>memory/</code></td><td>常驻 <code>core.md</code> + 关键词检索 <code>index.md</code> + 会话末策展 + 冲突字段</td><td><code>MemoryContextProvider</code> / <code>MemoryRuntime</code></td></tr>
+    <tr><td>能力</td><td><code>skills/</code></td><td>技能目录扫一次 + 按需激活 + 按需读资源（渐进披露）</td><td><code>SkillContextProvider</code> / <code>SkillRuntime</code></td></tr>
+    <tr><td>能力</td><td><code>subagent/</code></td><td>同进程子 Agent（spawn/fork），零 SDK 改动，递归由「不注册 subagent 工具」结构性挡住</td><td><code>SubagentManager</code> / <code>SubagentTool</code></td></tr>
+    <tr><td>领域</td><td><code>domain/session.rs</code></td><td>会话日志的 JSONL 存储 + 目录扫描 + 懒创建 + title sidecar</td><td><code>SessionStore</code> / <code>SessionCatalog</code></td></tr>
+    <tr><td>领域</td><td><code>domain/status.rs</code></td><td>运行态投影（存活/健康/活动/进度）的单一写者</td><td><code>StateKeeper</code></td></tr>
+    <tr><td>领域</td><td><code>domain/project.rs</code></td><td>多项目注册表（增删改归档），只记「项目在哪」</td><td><code>ProjectRegistry</code></td></tr>
+    <tr><td>领域</td><td><code>domain/todo.rs</code></td><td>任务台账：模型自维护、XML 渲染、尾部注入、压缩后仍存活</td><td><code>TodoStore</code> + <code>ContextProvider</code></td></tr>
+    <tr><td>基础设施</td><td><code>infra/settings.rs</code></td><td>配置：内置默认 &lt; config.toml &lt; 环境变量；可回写并收紧权限</td><td><code>Settings::load</code> / <code>save_provider</code></td></tr>
+    <tr><td>基础设施</td><td><code>infra/storage.rs</code></td><td>把「工作区」映射成稳定命名空间（uuid_v5 规范化路径）</td><td><code>StoragePaths</code></td></tr>
+    <tr><td>基础设施</td><td><code>infra/artifact.rs</code></td><td>聊天页可打开的字节监牢（只按 id 寻址，不暴露路径）</td><td><code>ArtifactStore</code></td></tr>
+    <tr><td>SDK</td><td><code>runtime/</code></td><td>ReAct 主循环、压缩、事件、系统提示、错误收敛</td><td><code>Agent</code> / <code>AgentEvent</code> / <code>ContextProvider</code></td></tr>
+    <tr><td>SDK</td><td><code>adapter/</code></td><td>三协议 codec（encode / decode / stream）+ 工具调用归一</td><td><code>ModelConfig</code> / <code>invoke</code></td></tr>
+    <tr><td>SDK</td><td><code>tool/</code></td><td>工具注册表、定义排序（前缀缓存友好）、<code>ToolContext</code></td><td><code>ToolManager</code></td></tr>
+    <tr><td>SDK</td><td><code>sandbox/</code></td><td>执行意图 + 后端抽象 + 降级透明上报 + 外层超时</td><td><code>Sandbox</code> / <code>SandboxSpec</code></td></tr>
+    <tr><td>宏</td><td><code>reinsman-sdk-macros</code></td><td>把异步函数展开成 <code>Arguments</code> + <code>impl Tool</code> + 生命周期钩子</td><td><code>#[tool]</code></td></tr>
+  </tbody>
+</table>
+
+<h2>10. 模型评述：这套架构的取舍</h2>
+
+<h3>结构性优点</h3>
+<ul class="plain">
+  <li><b>唯一真相源明确。</b>会话日志是业务真相（磁盘 JSONL），<code>Agent.messages</code> 只是它的工作投影；「谁可以写」被限制成两个入口（构造 seed + <code>truncate_messages</code>），其余全靠单向事件上报。</li>
+  <li><b>注入改走「尾部追加」。</b>台账 / 记忆 / 技能 / 激活文本全部经 <code>ContextProvider</code> 拼到请求尾部，不回写历史，既不搬动前缀（缓存命中），也天然活过压缩。</li>
+  <li><b>协议差异被关在适配层。</b><code>Message</code> 不随协议变化；三协议共用一套消息模型 + 一份「何时重放 reasoning」的策略表。</li>
+  <li><b>能力放应用层，SDK 只留缝。</b><code>ContextProvider</code> 是唯一被抽象出来的能力缝，<code>todo</code> / <code>memory</code> / <code>skills</code> 三个产品决策都挂在它上面，SDK 零改动。</li>
+  <li><b>双界面共享 LCA 而非复制。</b><code>interface/session/</code> + <code>view.rs</code> 让 TUI 与桌面共用同一套事件投影与多会话编排。</li>
+</ul>
+
+<h3>已知结构债与风险</h3>
+<table>
+  <thead><tr><th>项</th><th>现状</th><th>影响</th></tr></thead>
+  <tbody>
+    <tr><td>三个模块环</td><td><code>settings↔storage</code>、<code>models↔model_providers</code>、<code>bootstrap↔subagent</code></td><td>依赖方向规则有例外；未来拆 crate 需先搬类型</td></tr>
+    <tr><td>沙箱后端</td><td>只有 <code>ProcessBackend</code>（无隔离），降级如实上报</td><td>安全边界目前只存在于文档，真实隔离未落地</td></tr>
+    <tr><td><code>encode_messages</code> 位置</td><td>写在适配层，作者自注「本该在消息侧」</td><td>协议新增时逻辑会继续长在适配器里</td></tr>
+    <tr><td>事件通道容量</td><td>broadcast 256，落后即 <code>Lagged</code></td><td>前端必须有「重取快照」的兜底路径（已实现）</td></tr>
+    <tr><td>索引即隐式约定</td><td>主循环里「记一个 index + 中途重建容器」是脆弱模式</td><td>压缩分支必须 <code>start_index.min(len)</code>，历史上有过越界 panic</td></tr>
+    <tr><td><code>Option&lt;u64&gt;</code> 报表语义</td><td>「未上报」与「0」必须区分</td><td>任何 <code>unwrap_or(0)</code> 都会污染缓存命中率</td></tr>
+  </tbody>
+</table>
+
+<div class="note">
+<b>阅读建议：</b>把图 3（时序）与图 6（装配管线）一起看，能理解「为什么注入必须放尾部」；
+把图 5（DFD）与图 9（数据模型）一起看，能理解「为什么 SDK 不持有会话也能恢复现场」。
+图 4（活动图）里的三个决策点，对应运行时加固的三条硬约束：压缩切点不落在工具消息上、工具调用与结果必须配对、中断后不重放工具组。
+</div>
+
+</main>
+</body>
+</html>

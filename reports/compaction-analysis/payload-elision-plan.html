@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>压缩方案：大载荷工具调用/结果替换为磁盘指针（retain_ratio 保持 0.20）</title>
+<style>
+:root{--ink:#111827;--mut:#6b7280;--line:#e5e7eb;--bg:#f8fafc;--card:#fff;--acc:#2563eb;--warn:#b45309;--warnbg:#fef3c7;--ok:#15803d;--okbg:#dcfce7;--bad:#b91c1c;--badbg:#fee2e2}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.72 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--bg)}
+main{max-width:960px;margin:0 auto;padding:32px 20px 72px}
+h1{font-size:27px;line-height:1.3;margin:0 0 6px}
+p.sub{color:var(--mut);font-size:14px;margin:0 0 22px}
+h2{font-size:20px;margin:38px 0 10px;padding-top:4px;border-top:1px solid var(--line)}
+h3{font-size:16px;margin:24px 0 8px}
+p{margin:10px 0}
+code{font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#eef2f7;padding:1px 5px;border-radius:4px}
+pre{font:12.5px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#0f172a;color:#e2e8f0;padding:14px 16px;border-radius:8px;overflow-x:auto;white-space:pre-wrap;word-break:break-word}
+pre code{background:none;padding:0;color:inherit}
+b{font-weight:600}
+small{color:var(--mut)}
+table{width:100%;border-collapse:collapse;margin:14px 0;font-size:13.5px;background:var(--card)}
+th,td{border:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}
+th{background:#f1f5f9;font-weight:600;font-size:13px}
+td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+figure{margin:20px 0;padding:14px;background:var(--card);border:1px solid var(--line);border-radius:8px}
+figcaption{color:var(--mut);font-size:12.5px;margin-top:8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin:14px 0}
+.banner{background:var(--warnbg);border:1px solid #fcd34d;color:#78350f;border-radius:8px;padding:12px 16px;margin:0 0 20px;font-size:14px}
+.okbox{background:var(--okbg);border:1px solid #86efac;color:#14532d;border-radius:8px;padding:12px 16px;margin:14px 0;font-size:14px}
+.badbox{background:var(--badbg);border:1px solid #fca5a5;color:#7f1d1d;border-radius:8px;padding:12px 16px;margin:14px 0;font-size:14px}
+.kpis{display:flex;gap:12px;flex-wrap:wrap;margin:18px 0 8px}
+.kpi{flex:1 1 180px;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+.kpi .v{font-size:22px;font-weight:700;letter-spacing:-.02em}
+.kpi .l{font-size:12.5px;color:var(--mut);margin-top:2px}
+ul,ol{padding-left:22px}
+li{margin:5px 0}
+.lg2{font-size:12px;fill:#6b7280}
+.ft{font-size:13px;fill:#111827;font-weight:600}
+.lb{font-size:12px;fill:#111827}
+.s0{fill:#cbd5e1}.s1{fill:#2563eb}.s2{fill:#818cf8}.s3{fill:#f59e0b}.sbig{fill:#b91c1c}
+.dash{stroke:#b91c1c;stroke-width:1.4;stroke-dasharray:5 4}
+.dash2{stroke:#111827;stroke-width:1.2;stroke-dasharray:3 3}
+.dot{fill:#b91c1c}
+q{display:block;border-left:3px solid var(--line);padding-left:12px;color:var(--mut);margin:12px 0}
+</style></head><body><main>
+
+<h1>压缩方案：把大载荷工具调用/结果换成磁盘指针</h1>
+<p class="sub">retain_ratio 保持 <b>0.20</b> ｜ 数据：会话 <code>20270101-234932</code> 压缩时点（rows 0..36，window 104,858）｜ 2026-01-02</p>
+
+<div class="banner"><b>先更正一件事：0.50 是错的，已撤销。</b> 代码现在回到 <code>compaction.rs:14</code> 的 <code>RETAIN_RATIO = 0.20</code>，语义是「<b>只对保留尾</b>的预算，不减静态前缀、不减摘要」（<code>agent.rs:683-714</code>）。上一轮把 0.5 放开，是拿全局比例去修一条 <b>41,126 token 的单条消息</b>——下面的数据证明它一点用都没有（图 3 / 表 1 的 G 行：压缩后请求 82,569，几乎回到触发线 83,886）。同时，旧报告 <code>compaction-optimization-report.html</code> §2.3 / §2.5 里「0.20 → 0.50」的叙述现在是过时结论，是否回改等你定。</div>
+
+<div class="kpis">
+  <div class="kpi"><div class="v">0.20</div><div class="l">retain_ratio 已恢复（撤销 0.50）</div></div>
+  <div class="kpi"><div class="v">48.4%</div><div class="l">一条 write 调用占 active 历史的 token 占比</div></div>
+  <div class="kpi"><div class="v">41,126 → 63</div><div class="l">替换后（换掉 arguments，再省 reasoning）</div></div>
+  <div class="kpi"><div class="v">0 → 5 行</div><div class="l">保留尾能留住的最近历史（0.2 预算内）</div></div>
+</div>
+
+<h2>1. 为什么 0.50 不合理：改比例治不了「一条消息比预算还大」</h2>
+
+<p>当前这套口径是固定的：<code>input_tokens ≈ 33,500 + (正文 + reasoning 字节) / 3</code>（<code>token/mod.rs:225,232,288-295</code>）。本轮 window = 104,858，于是两条线是：</p>
+
+<table>
+<tr><th>量</th><th>算法</th><th>值</th><th>含义</th></tr>
+<tr><td>压缩触发线</td><td>0.80 × window</td><td class="num">83,886</td><td>provider 报的 used 越过它，下一轮开始前压一次</td></tr>
+<tr><td>保留尾预算</td><td>0.20 × window</td><td class="num">20,972</td><td>压缩后留在请求里的最近历史（provider token）</td></tr>
+<tr><td>单条 write 调用</td><td>实测</td><td class="num">41,126</td><td>= 预算的 <b>1.96 倍</b></td></tr>
+<tr><td>静态前缀</td><td>实测拟合</td><td class="num">33,500</td><td>系统提示 + 工具 schema + 常驻注入，占窗口 32%</td></tr>
+</table>
+
+<p>把比例从 0.20 抬到 0.50，预算变成 52,429——刚好装下那 41,126。<b>但这不是修好，这是把病灶固定下来</b>：压缩后下一个请求变成 82,569 token，而压缩前的请求是 71,375（实测 #14 = 77,814）。也就是说压缩只买回 1.3% 的空间，紧接着立刻又要压。</p>
+
+<figure id="f2"><svg viewBox="0 0 880 236" width="100%" height="auto" role="img" aria-label="图 2：压缩后下一个请求的 token 构成——A 把尾预算整块浪费（0/20,972），G 把 41k 正文塞回尾里"><line x1="640.0" y1="14" x2="640.0" y2="202" class="dash"/><line x1="800.0" y1="14" x2="800.0" y2="202" class="dash2"/><text x="636.0" y="10" class="lb" text-anchor="end">触发线 83,886（0.80·window）</text><text x="796.0" y="10" class="lb" text-anchor="end">window 104,858</text><text x="0" y="42" class="lb">实测（旧代码）</text><rect x="196" y="26" width="255.6" height="22" class="s0"/><rect x="451.6" y="26" width="18.2" height="22" class="s3"/><rect x="469.8" y="26" width="319.9" height="22" class="s1"/><text x="795.7" y="42" class="lb">77,814</text><text x="0" y="76" class="lb">A 现状 0.20</text><rect x="196" y="60" width="255.6" height="22" class="s0"/><rect x="451.6" y="60" width="18.2" height="22" class="s3"/><rect x="469.8" y="60" width="0.0" height="22" class="s1"/><text x="475.8" y="76" class="lb">35,884</text><text x="0" y="110" class="lb">B 方案 0.20+指针</text><rect x="196" y="94" width="255.6" height="22" class="s0"/><rect x="451.6" y="94" width="18.2" height="22" class="s3"/><rect x="469.8" y="94" width="141.0" height="22" class="s1"/><text x="616.8" y="110" class="lb">54,367</text><text x="0" y="144" class="lb">C B+省略旧推理</text><rect x="196" y="128" width="255.6" height="22" class="s0"/><rect x="451.6" y="128" width="18.2" height="22" class="s3"/><rect x="469.8" y="128" width="115.0" height="22" class="s1"/><text x="590.8" y="144" class="lb">50,957</text><text x="0" y="178" class="lb">G 已撤销 0.50</text><rect x="196" y="162" width="255.6" height="22" class="s0"/><rect x="451.6" y="162" width="18.2" height="22" class="s3"/><rect x="469.8" y="162" width="356.2" height="22" class="s1"/><text x="831.9" y="178" class="lb">82,569</text><text x="196" y="218" class="lg2">■ 静态前缀 33,500&#160;&#160;&#160;<tspan class="c3">■ 摘要 2,384</tspan>&#160;&#160;&#160;<tspan class="c1">■ 保留尾</tspan></text></svg><figcaption>图 2：压缩后下一个请求的 token 构成——A 把尾预算整块浪费（0/20,972），G 把 41k 正文塞回尾里</figcaption></figure>
+
+<p>反过来，用回 0.20（A 行）也难受：预算 20,972 装不下 41,126，<code>plan_cut</code> 只能把切点一路顶到 <code>messages.len()</code>，<b>保留尾 0 行</b>——20,972 的预算利用率 0%。压缩后请求确实降到 35,884，代价是最近 5 轮工作（rows 32..36）全部变成一段摘要，而且压缩调用自己要吞下 67,466 token（要把 71 KB 的 HTML 喂给摘要器）。</p>
+
+<div class="badbox"><b>症结</b>：一个比例参数只能决定「预算多大」，决定不了「单条消息多大」。病灶是那条 write 调用里 71,101 字节的文件正文——它本来就已经落盘在 <code>reports/architecture-model.html</code>，工具结果里也写了这个路径，留在上下文里是纯死重。</div>
+
+<h2>2. 这条 write 调用长什么样（取证）</h2>
+
+<figure id="f1"><svg viewBox="0 0 880 226" width="100%" height="auto" role="img" aria-label="图 1：一条 write 调用的字节解剖——97.9% 是 arguments 里的文件正文与 reasoning"><text x="0" y="16" class="ft">row35（一条 write 调用）123,379 字节 / 41,126 token</text><rect x="0" y="30" width="497.1" height="30" class="s1"/><rect x="497.1" y="30" width="302.5" height="30" class="s2"/><text x="8" y="50" class="lb">arguments 76,659 B（含转义后的 HTML 正文 71,101 B）</text><text x="505.1" y="50" class="lb">reasoning 46,649 B</text><text x="0" y="84" class="ft">替换 arguments 里的超大字符串 → 64 字节指针（reasoning 仍在）</text><rect x="0" y="92" width="302.5" height="30" class="s2"/><rect x="302.5" y="92" width="0.4" height="30" class="s1"/><text x="8" y="112" class="lb">reasoning 46,649 B（15,549 token）</text><text x="312.5" y="112" class="lb">指针 64 B</text><text x="0" y="152" class="ft">若同时省略旧 reasoning（本方案的可选项 C）</text><rect x="0" y="160" width="3" height="30" class="s3"/><text x="14" y="180" class="lb">63 token（原长的 0.15%）；读回 200 行 ≈ 15,337 B ≈ 5,112 token</text><text x="839.5" y="52" class="lb">← 正文已落盘在 reports/architecture-model.html</text><text x="0" y="215" class="ft">工具结果（row36）只有 268 字节：{"path":"reports/architecture-model.html","bytes":71101,"lines":1032,...} —— 本体从来不在结果里</text></svg><figcaption>图 1：一条 write 调用的字节解剖——97.9% 是 arguments 里的文件正文与 reasoning</figcaption></figure>
+
+<p>逐项核对会话日志（<code>…/sessions/20270101-234932.jsonl</code> 第 36 行，0 基 row35）：</p>
+<ul>
+<li><b>一条 tool_call</b>：<code>name = "write"</code>，<code>arguments</code> 是 JSON 字符串 <b>76,659 B</b>；里面两个字段——<code>content</code> 71,101 B（63,156 字符 / 1,033 行）和 <code>path</code> 31 B（<code>reports/architecture-model.html</code>）。（arguments 比 content 多出的 5.5 KB 是 JSON 转义：HTML 换行变成 <code>
+</code>。）</li>
+<li><b>reasoning_content 46,649 B</b>（42,176 字符）——ChatCompletions 的 reasoning 明文回放（<code>adapter/mod.rs:61-62,322-328</code> + <code>chat_completions/mod.rs:48-49</code>），所以它也算进 provider 的 <code>input_tokens</code>。</li>
+<li><b>工具结果（row36）只有 268 B</b>：<code>{"action":"created","bytes":71101,"lines":1032,"path":"reports/architecture-model.html","parts":[…]}</code>——<code>write</code> 的返回值本来就是回执（<code>crates/reinsman/src/tools/write.rs:92-109</code>），文件正文从来不进结果。</li>
+<li><code>read</code> 能读回它：参数 <code>path</code> / <code>start_line</code> / <code>line_count</code>（默认 150，上限 2000），且路径受 workspace 约束、拒绝绝对路径和 <code>..</code>（<code>tools/read.rs:162-168</code>）——所以指针<b>必须</b>是 workspace 相对路径，而 write 的 <code>path</code> 正好就是。</li>
+</ul>
+
+<div class="okbox"><b>关键</b>：write 的载荷不需要另存一份。文件已经在 <code>path</code> 上，结果里也有 <code>path</code>／<code>lines</code>。<b>指针替换是零落盘、零新文件的</b>——把 arguments 里那个超长的 <code>content</code> 字段换成一串指向 <code>path</code> 的文字就行。</div>
+
+<h2>3. 方案</h2>
+
+<h3>3.1 判定规则</h3>
+<ol>
+<li><b>阈值</b>：字符串字段 > <b>1,024 字节</b>（本数据集上唯一命中就是 row35 的 <code>content</code>，见 §5 的敏感性说明）。</li>
+<li><b>范围</b>：① <code>Assistant.tool_calls[].arguments</code> 里超阈值的<b>字符串字段</b>（递归 JSON 对象）；② <code>Tool.content</code> 超阈值且是纯文本时的正文。<b>不动</b> role、顺序、<code>tool_call.id</code>、<code>name</code>——工具调用与结果必须配对（memory 里的硬约束）。</li>
+<li><b>指针目标</b>：能从一个已在场的 <code>path</code> 找回原文的（<code>write</code> / <code>edit</code> / <code>read</code>）→ 指 <code>path</code>，<b>不落盘</b>；否则（<code>bash</code> / <code>grep</code>）→ 落盘 spill，见 §3.4。</li>
+<li><b>幂等</b>：指针本身只有 64 字节，第二次扫描不会再命中。</li>
+</ol>
+
+<h3>3.2 指针文本</h3>
+<pre><code>// write / edit：同一条 arguments 里就有 path（row35 的实际结果）
+{"path":"reports/architecture-model.html",
+ "content":"&lt;omitted 71101 bytes (1033 lines); the file is on disk at reports/architecture-model.html — read it with read(path=\"reports/architecture-model.html\", start_line=1, line_count=150)&gt;"}
+
+// read：把原来的调用参数再念一遍，模型可原样重放
+"&lt;omitted 15113 bytes; re-run read(path=\"src/foo.rs\", start_line=120, line_count=200)&gt;"
+
+// bash / grep 结果（无 path 可用，spill）
+"&lt;omitted 16020 bytes, 412 lines; full output at .reinsman/spill/20270101-234932/&lt;tool_call_id&gt;.txt (read it with read)&gt;"</code></pre>
+
+<p>替换后 row35 的 arguments 从 76,659 B 掉到约 150 B（含 path 与指针），整条消息 123,379 B → 15,613 token（reasoning 还在）。</p>
+
+<h3>3.3 挂点：压缩时刻、<code>compute_cut</code> 之前，原地改写 <code>self.messages</code></h3>
+
+<p>实现上是一个纯函数 + 一个调用点：</p>
+<pre><code>// crates/reinsman-sdk/src/runtime/elide.rs（新增，或并进 compaction.rs）
+pub(crate) struct ElidePolicy { pub threshold_bytes: usize }
+pub(crate) fn elide_oversized_payloads(messages: &mut [Message], policy: &ElidePolicy) -&gt; ElideStats;
+
+// agent.rs  compact_context()  开头，紧跟 `let mut history = self.active_history()?` 之前
+self.elide_payloads();          // 原地改写 self.messages（A 类，与压缩同一次前缀重写）
+let history = self.active_history();
+let budget = self.retain_budget()?;
+let plan = plan_cut(&amp;history, budget, &amp;token::FixedByteCounter)?;   // 这里看到的已经是缩小后的字节</code></pre>
+
+<ul>
+<li><b>为什么必须在 <code>self.messages</code> 上改、而不只是改副本</b>：保留尾里的消息是原样留在 <code>self.messages</code> 的。只改「计算用副本」的话，下一轮发出去的还是 71 KB——白改。而压缩本身已经在重建 <code>self.messages</code>（<code>agent.rs:1013-1025</code>），这次改写在同一个时刻发生，<b>不额外破坏 KV cache 前缀</b>。</li>
+<li><b>为什么放在 <code>compute_cut</code> 之前</b>：一处改动，下游全自动生效——<code>FixedByteCounter</code>、<code>token::message_bytes</code>（<code>:240-275</code>）、<code>estimate_request_tokens</code>（<code>:288-295</code>，发送前粗估门）、摘要请求的字节数、<code>trim_compaction_tool_outputs</code>（<code>agent.rs:1063-1119</code>）的输入，全都看到缩小后的值。</li>
+<li><b>为什么不在生成时封顶（L1a）</b>：那会在前缀<em>中途</em>改写一条刚生成的调用，直接打断 KV cache，而且模型下一步可能正想引用刚写的内容。留作 P1，本轮只做压缩时刻。</li>
+<li><b>为什么不动 <code>trim_compaction_tool_outputs</code></b>：它只作用于摘要请求的<b>副本</b>、只截 <code>Tool</code> 结果、不碰 arguments，也不是指针（是头尾摘录）。保留为超窗兜底，不冲突。</li>
+<li><b>业务日志不受影响</b>：<code>SessionStore</code> 的 JSONL 仍是全文（<code>MessageAdded</code> 之后不再回写）。恢复会话时 blob 会回来，<b>下次压缩再 elide 一次</b>——同样的规则、同样幂等。这是有意的：磁盘上的日志不该被压缩策略篡改。</li>
+</ul>
+
+<h3>3.4 无 path 可用的载荷（P1，spill）</h3>
+
+<p><code>bash</code> 输出、<code>grep</code> 结果这类大文本没有回指路径，只能落盘再指。落盘位置有硬约束：<code>read</code> 只接受 workspace 内的相对路径（<code>workspace/mod.rs</code> 的 <code>resolve</code> 拒绝绝对路径与 <code>..</code>），所以 spill 必须放 <b><code>&lt;workspace&gt;/.reinsman/spill/&lt;session&gt;/&lt;tool_call_id&gt;.txt</code></b>，否则模型根本读不到指针指的东西。代价是会往用户工作区写文件（建议同时写一条 <code>.gitignore</code> 或复用已有的忽略规则）。<b>这条需要你拍板</b>（见 §6）。P0 只做有 path 的那一半就已经覆盖本数据的 100%（row35）。</p>
+
+<h2>4. 同一组数据的前后对比</h2>
+
+<p>都用会话 <code>20270101-234932</code> 压缩时点（rows 0..36 = 84,920 token）重放 <code>plan_cut</code>（含「切点不落 Tool、超大工具组整组压掉」两条规则），前缀 33,500、摘要 7,154 B（实测 row37）÷3 = 2,384、模板 1,200 B。</p>
+
+<table>
+<tr><th>策略</th><th>尾预算</th><th>切点</th><th>压掉行</th><th>保留行</th><th>保留 token</th><th>预算利用</th><th>压缩请求输入</th><th>压缩后请求</th><th>说明</th></tr>
+<tr><td><b>实测（旧代码）</b></td><td class="num">—</td><td class="num">34</td><td class="num">33</td><td class="num">2</td><td class="num">41,204</td><td class="num">—</td><td class="num">35,992</td><td class="num">77,814</td><td>压缩后请求反而比压缩前（71,375）大</td></tr><tr><td><b>A 现状：0.20，不替换</b></td><td class="num">20,972</td><td class="num">37</td><td class="num">37</td><td class="num">0</td><td class="num">0</td><td class="num">0%</td><td class="num">67,466</td><td class="num">35,884</td><td>尾预算 20,972 装不下 41,126 → 一条都留不下，预算利用率 0%</td></tr><tr><td><b>B 方案：0.20 + 指针</b></td><td class="num">20,972</td><td class="num">32</td><td class="num">32</td><td class="num">5</td><td class="num">18,483</td><td class="num">88%</td><td class="num">39,208</td><td class="num">54,367</td><td>row35 41,126 → 15,613 token，5 行最近历史进预算</td></tr><tr><td><b>C 可选：B + 摘要请求省略旧 reasoning</b></td><td class="num">20,972</td><td class="num">19</td><td class="num">19</td><td class="num">18</td><td class="num">15,073</td><td class="num">72%</td><td class="num">26,875</td><td class="num">50,957</td><td>保留尾也剥掉 reasoning，post 再降 3,410</td></tr><tr><td><b>G 已撤销：0.50（tail-only）</b></td><td class="num">52,429</td><td class="num">29</td><td class="num">29</td><td class="num">8</td><td class="num">46,685</td><td class="num">89%</td><td class="num">37,145</td><td class="num">82,569</td><td>预算刚好装下 41,126 → 压缩只买回 1.3% 空间</td></tr>
+</table>
+
+<figure id="f3"><svg viewBox="0 0 880 208" width="100%" height="auto" role="img" aria-label="图 3：三条策略的切点位置——row35 一条就把 0.2 尾预算全部吃掉"><rect x="0.0" y="49" width="0.8" height="26" class="s0"/><rect x="0.3" y="49" width="4.9" height="26" class="s1"/><rect x="5.7" y="49" width="1.0" height="26" class="s2"/><rect x="7.4" y="49" width="16.6" height="26" class="s2"/><rect x="24.6" y="49" width="2.1" height="26" class="s1"/><rect x="27.3" y="49" width="25.3" height="26" class="s2"/><rect x="53.2" y="49" width="10.8" height="26" class="s2"/><rect x="64.6" y="49" width="2.1" height="26" class="s1"/><rect x="67.3" y="49" width="5.6" height="26" class="s2"/><rect x="73.5" y="49" width="49.7" height="26" class="s2"/><rect x="123.8" y="49" width="1.2" height="26" class="s1"/><rect x="125.6" y="49" width="22.5" height="26" class="s2"/><rect x="148.7" y="49" width="11.3" height="26" class="s2"/><rect x="160.6" y="49" width="4.5" height="26" class="s1"/><rect x="165.6" y="49" width="3.8" height="26" class="s2"/><rect x="170.0" y="49" width="30.1" height="26" class="s2"/><rect x="200.7" y="49" width="1.4" height="26" class="s1"/><rect x="202.7" y="49" width="19.8" height="26" class="s2"/><rect x="223.1" y="49" width="35.0" height="26" class="s2"/><rect x="258.7" y="49" width="1.0" height="26" class="s1"/><rect x="260.3" y="49" width="5.9" height="26" class="s2"/><rect x="266.8" y="49" width="1.8" height="26" class="s2"/><rect x="269.1" y="49" width="7.4" height="26" class="s2"/><rect x="277.1" y="49" width="1.4" height="26" class="s1"/><rect x="279.1" y="49" width="12.1" height="26" class="s2"/><rect x="291.8" y="49" width="9.6" height="26" class="s2"/><rect x="301.9" y="49" width="2.5" height="26" class="s1"/><rect x="305.0" y="49" width="39.7" height="26" class="s2"/><rect x="345.3" y="49" width="14.2" height="26" class="s2"/><rect x="360.1" y="49" width="6.6" height="26" class="s1"/><rect x="367.4" y="49" width="12.0" height="26" class="s2"/><rect x="379.9" y="49" width="5.0" height="26" class="s2"/><rect x="385.5" y="49" width="9.7" height="26" class="s1"/><rect x="395.7" y="49" width="10.3" height="26" class="s2"/><rect x="406.6" y="49" width="4.5" height="26" class="s2"/><rect x="411.8" y="40" width="387.5" height="44" class="sbig"/><text x="417.8" y="68" class="lb">row35 · write 41,126 token（48.4%）</text><rect x="799.3" y="49" width="0.8" height="26" class="s2"/><line x1="360.1" y1="40" x2="360.1" y2="112" class="dash"/><circle cx="360.1" cy="112" r="4" class="dot"/><text x="352.1" y="126" class="lb" text-anchor="end">G 0.50：切点 29</text><line x1="385.5" y1="40" x2="385.5" y2="134" class="dash"/><circle cx="385.5" cy="134" r="4" class="dot"/><text x="377.5" y="148" class="lb" text-anchor="end">B 0.20+指针：切点 32</text><line x1="800.0" y1="40" x2="800.0" y2="156" class="dash"/><circle cx="800.0" cy="156" r="4" class="dot"/><text x="792.0" y="170" class="lb" text-anchor="end">A 0.20 现状：切点 37</text><text x="0" y="24" class="ft">active history rows 0..36：84,920 token（其中 reasoning 17,884）</text><text x="0" y="196" class="lg2">切点右侧 = 保留进下一个请求的部分。row35 是唯一超过尾预算（20,972）的单条消息：它把 A 的切点顶到最右端（保留 0 行）</text></svg><figcaption>图 3：三条策略的切点位置——row35 一条就把 0.2 尾预算全部吃掉</figcaption></figure><figure id="f4"><svg viewBox="0 0 880 210" width="100%" height="auto" role="img" aria-label="图 4：压缩调用自己的输入（要送进摘要器的 token）——A 比 B 贵 72%，因为要把 71 KB HTML 喂给摘要器"><text x="0" y="36" class="lb">实测 #13</text><rect x="196" y="20" width="426.8" height="24" class="s1"/><text x="628.8" y="37" class="lb">35,992</text><text x="0" y="72" class="lb">A 现状 0.20</text><rect x="196" y="56" width="800.0" height="24" class="s1"/><text x="1002.0" y="73" class="lb">67,466</text><text x="0" y="108" class="lb">B 方案 0.20+指针</text><rect x="196" y="92" width="464.9" height="24" class="s1"/><text x="666.9" y="109" class="lb">39,208</text><text x="0" y="144" class="lb">C B+省略旧推理</text><rect x="196" y="128" width="318.7" height="24" class="s1"/><text x="520.7" y="145" class="lb">26,875</text><text x="0" y="180" class="lb">G 已撤销 0.50</text><rect x="196" y="164" width="440.5" height="24" class="s1"/><text x="642.5" y="181" class="lb">37,145</text></svg><figcaption>图 4：压缩调用自己的输入（要送进摘要器的 token）——A 比 B 贵 72%，因为要把 71 KB HTML 喂给摘要器</figcaption></figure>
+
+<div class="card"><b>怎么读这张表</b>
+<ul>
+<li><b>B 相对 A 的收益是两件</b>：① 压缩调用便宜 <b>42%</b>（67,466 → 39,208，不用再喂 71 KB HTML 给摘要器）；② 尾预算真的用起来了 <b>88%</b>（18,483 / 20,972），最近 5 轮工作留在上下文里，而不是全变成摘要。</li>
+<li><b>B 的「压缩后请求」54,367 比 A 的 35,884 大，不是回退</b>：A 大是因为它把 20,972 的预算整块扔了（保留 0 行）。这套口径的不变量是「<code>前缀 + 摘要 + 保留尾 ≤ 前缀 + 摘要 + 0.2·window</code>」，B 严格遵守，A 违反了设计的意图（预算不用）。</li>
+<li><b>C 是叠加项</b>：把旧 reasoning 也剥掉（只在压缩后保留的旧消息上做，与现在摘要请求剥 reasoning <code>agent.rs:955-970</code> 同源）。post 再降 3,410 token。要不要做，看下面 §6。</li>
+<li><b>G（0.50，已撤销）说明问题</b>：它唯一的效果是把 41,126 的正文塞回保留尾，压缩后请求 82,569——离触发线 83,886 只差 1.3%。</li>
+</ul></div>
+
+<p class="sub">口径说明：压缩请求输入 = 被压掉那一段（不含 reasoning）+ current_task + 模板估算，÷3；压缩后请求 = 33,500 + 摘要 2,384 + 保留尾。完整的 0.20 vs 0.50 与「旧算法 vs 0.20」全程重放见 <code>compaction-optimization-report.html</code>（其中 0.50 部分已作废）与本轮 <code>/tmp/g/plan.json</code>。</p>
+
+<h2>5. 阈值敏感性（同组数据）</h2>
+
+<table>
+<tr><th>阈值</th><th>命中字段</th><th>说明</th></tr>
+<tr><td class="num">400 B</td><td>只有 row35 的 <code>write.content</code></td><td rowspan="4">本数据集里 <code>Assistant.tool_calls[].arguments</code> 超 1 KB 的字段<b>只有</b> row35 的 <code>content</code>（71,101 B），下一个最大的 arguments 字段是 0。所以 400 / 800 / 1,024 / 2,000 四个阈值在这里结果完全相同；阈值只影响别的会话里的小写入（例如 <code>edit</code> 的 <code>new_string</code>）。<b>建议 1,024</b>：低于它的小写入保留正文更利于模型续写。</td></tr>
+<tr><td class="num">800 B</td><td>同上</td></tr>
+<tr><td class="num">1,024 B（建议）</td><td>同上</td></tr>
+<tr><td class="num">2,000 B</td><td>同上</td></tr>
+</table>
+
+<h2>6. 实现清单</h2>
+
+<table>
+<tr><th>位置</th><th>改动</th><th>说明</th></tr>
+<tr><td><code>runtime/elide.rs</code>（新）</td><td><code>ElidePolicy</code> + <code>elide_oversized_payloads(&amp;mut [Message]) -&gt; ElideStats</code></td><td>遍历 Assistant.tool_calls 的 arguments（递归 JSON 对象）、Tool.content；字符串字段 &gt; 1,024 B 换成指针；有 <code>path</code> 时就地生成指针，否则回落 spill（P1）</td></tr>
+<tr><td><code>runtime/agent.rs</code></td><td><code>Agent::elide_payloads(&amp;mut self)</code>，在 <code>compact_context()</code> 开头调用（<code>:882</code> 之前）</td><td>一次压缩一次改写；<code>ElideStats</code> 可记进 <code>crate::log::info!</code>，便于事后核对省了多少</td></tr>
+<tr><td><code>runtime/compaction.rs</code></td><td><b>不动</b>（保持 0.20 / tail-only）</td><td>本轮已恢复；只需把 <code>:204</code> <code>background_len</code> 的 doc 措辞对齐</td></tr>
+<tr><td><code>token/mod.rs</code></td><td><b>不动</b></td><td><code>message_bytes</code> 已经按 arguments 字节计，自动受益</td></tr>
+<tr><td>测试</td><td><code>tests/runtime_compaction.rs</code> 新增 4 条：① 超大 write content 被换成含 path 的指针、<code>path</code> 与 <code>id</code> 不变；② 小于阈值不动、二次调用幂等；③ 工具配对不变（tool 消息数、id 一一对应）；④ 端到端：带一条超大 write 的历史经 elide 后 <code>plan_cut</code> 保住最近一组、压缩后请求 ≤ 前缀+摘要+0.2·window</td><td>不新增公共 API；<code>elide_*</code> 保持 <code>pub(crate)</code></td></tr>
+<tr><td>文档</td><td><code>docs/compaction.md</code> 增一节「大载荷指针替换」；<code>Agent.md</code> §Compaction 一行带过</td><td>与 <code>documented</code> 约定一致</td></tr>
+</table>
+
+<h2>7. 风险与需要你拍板的事</h2>
+
+<ol>
+<li><b>spill 路径</b>：<code>&lt;workspace&gt;/.reinsman/spill/…</code> 还是另开一个 <code>read</code> 可访问的目录？P0 可以完全不 spill（只做 write/edit/read 的 path 指针），把这条推到 P1。</li>
+<li><b>C 要不要一起做</b>：压缩后剥掉保留尾里的旧 reasoning（再省 3,410 token）。会改历史语义（模型看不到自己之前的思考），建议先只做 B，拿 eval 数据说话。</li>
+<li><b>阈值 1,024 B</b> 是否合适（本数据集不敏感，见 §5）。</li>
+<li><b>模型会不会「不读就猜」</b>：这是指针方案唯一的真风险。缓解：指针文本里直接写上 <code>read(path=…, start_line=…, line_count=…)</code> 的可用参数（§3.2）；并在 eval 的 Q3（事实召回）里加断言。目前的 <code>write</code> 结果本来就只回执不含正文，模型已经在天天面对「原文不在上下文、有 path」这件事，所以这不是新的行为模式。</li>
+<li><b>对发送前粗估门的影响</b>：elide 之后 <code>estimate_request_tokens</code> 会下降，压缩触发会被推迟——这是期望行为（少压一次），但要用 eval 观察是否导致「压得太晚」。判据沿用已有的三条：质量非劣（2pp）+ 费用 ↓ ≥ 20% + 压缩频率 ↓ ≥ 50%。</li>
+<li><b>未验证项</b>：摘要长度 7,154 B 来自旧算法实测，elide 后摘要可能变短（未测）；<code>trim_compaction_tool_outputs</code> 在本例 94,372 的预算下不触发，所以 B 的 39,208 没有被 trim 影响；阈值/规则只在会话 3 验证过（会话 1 无实测压缩）。</li>
+</ol>
+
+<p class="sub">数据文件：<code>/tmp/g/plan.json</code>（本页所有数字）、<code>/tmp/g/plan_data.py</code>（复算脚本）、<code>/tmp/g/compare.json</code>（0.20 全程重放）；日志快照 <code>/tmp/snap3/20270101-234932.{jsonl,usage}</code>，原件在 <code>~/.reinsman/workspaces/91ccf2c1-5223-5571-8554-84ec812b0220/sessions/</code>。</p>
+
+</main></body></html>

@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>压缩算法优化报告：window 优先级与前后对比（Reinsman）</title>
+<style>
+:root{--ink:#111827;--mut:#6b7280;--line:#e5e7eb;--bg:#f8fafc;--card:#fff;--acc:#2563eb;--warn:#b45309;--warnbg:#fef3c7;--ok:#15803d;--okbg:#dcfce7}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB",sans-serif;color:var(--ink);background:var(--bg)}
+main{max-width:960px;margin:0 auto;padding:32px 20px 72px}
+h1{font-size:26px;line-height:1.3;margin:0 0 6px}
+h2{font-size:19px;margin:38px 0 10px;padding-top:14px;border-top:1px solid var(--line)}
+h3{font-size:15.5px;margin:22px 0 8px}
+p{margin:9px 0}
+.sub{color:var(--mut);font-size:13.5px;margin-bottom:18px}
+code{font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:#eef2f7;padding:1px 5px;border-radius:4px}
+pre{font:12.5px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;background:#0f172a;color:#e2e8f0;padding:12px 14px;border-radius:8px;overflow-x:auto}
+pre b{color:#7dd3fc;font-weight:400}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin:14px 0}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:18px 0 6px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.kpi .v{font-size:21px;font-weight:650;letter-spacing:-.4px}
+.kpi .l{font-size:12px;color:var(--mut);margin-top:2px}
+table{border-collapse:collapse;width:100%;font-size:13px;margin:12px 0}
+th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:right}
+th{background:#f1f5f9;font-weight:600;color:#334155;font-size:12px}
+td:first-child,th:first-child{text-align:left}
+tbody tr:hover{background:#f8fafc}
+figure{margin:18px 0;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px}
+figcaption{font-size:12.5px;color:var(--mut);margin-top:8px}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--mut);margin:6px 0 0 4px}
+.lg i{display:inline-block;width:22px;vertical-align:middle;margin-right:5px}
+.flag{background:var(--warnbg);border-left:3px solid var(--warn);padding:10px 14px;border-radius:0 8px 8px 0;margin:14px 0;font-size:14px}
+.ok{background:var(--okbg);border-left:3px solid var(--ok);padding:10px 14px;border-radius:0 8px 8px 0;margin:14px 0;font-size:14px}
+ul,ol{margin:8px 0 8px 20px;padding:0}
+li{margin:5px 0}
+.small{font-size:12.5px;color:var(--mut)}
+</style></head><body><main>
+<h1>压缩算法优化报告：固定公式、window 优先级与同组数据前后对比</h1>
+<p class="sub">本轮按拍板口径「(正文 + reasoning) / 3 + 33.5k」推进压缩算法：先查清 context window 的真实来源与优先级，再落地 SDK 侧四处改动，最后用同一组会话数据（<code>20270101-231108</code> 11 轮、<code>20270101-234932</code> 15 轮）离线重放，对比优化前后。所有数字由 <code>&lt;session&gt;.jsonl</code> / <code>.usage</code> 直接算出；「优化后」一列是同一份日志上的模拟重放，模拟器与实现同一套公式。</p>
+
+<div class="kpis">
+<div class="kpi"><div class="v">104,858</div><div class="l">本次会话实际 window（provider 模型定义）</div></div>
+<div class="kpi"><div class="v">83,886</div><div class="l">触发线 = 0.80 × window</div></div>
+<div class="kpi"><div class="v">−54%</div><div class="l">压缩后第一轮请求（会话 3：77,814 → 35,914）</div></div>
+<div class="kpi"><div class="v">+1.9% / +3.3%</div><div class="l">固定公式相对 provider 真值的平均高估（两会话）</div></div>
+</div>
+
+<h2>1. context window 从哪来：三层优先级</h2>
+<p>结论先说：<b>provider 模型定义优先级最高</b>，与你的直觉一致。settings 层（<code>config.toml</code> + <code>.env</code>）只是<b>基点</b>，在内置默认之上；provider registry 一旦选中一个模型，<code>ConfiguredModel::config()</code> 在最后把 <code>context_window_tokens</code> 与 <code>supports_images</code> 写进 <code>ModelConfig</code>，覆盖掉 settings 的值。</p>
+<figure><svg viewBox="0 0 700 330" width="100%" height="auto" role="img">
+<rect width="700" height="330" fill="#ffffff"/>
+<text x="16" y="22" font-size="12" fill="#374151">context window 的取值优先级（代码序，从上到下依次覆盖）</text>
+<rect x="16" y="38" width="668" height="72" rx="8" fill="#dbeafe" stroke="#93c5fd"/>
+<text x="32" y="60" font-size="13" font-weight="600" fill="#1e3a8a">① provider 模型定义（最高，实测生效）</text>
+<text x="32" y="79" font-size="11.5" fill="#1e40af">~/.reinsman/model-providers.json → providers[].models[].context_window_tokens</text>
+<text x="32" y="96" font-size="11.5" fill="#1e40af">ConfiguredModel::config() 最后写入 config.context_window_tokens（model_providers.rs:407）</text>
+<text x="672" y="60" font-size="11.5" fill="#1e3a8a" text-anchor="end">本次会话 104,858</text>
+<rect x="16" y="120" width="668" height="72" rx="8" fill="#f1f5f9" stroke="#cbd5e1"/>
+<text x="32" y="142" font-size="13" font-weight="600" fill="#334155">② settings 层（回退 / 基点）</text>
+<text x="32" y="161" font-size="11.5" fill="#475569">~/.reinsman/config.toml [provider] context_window_tokens → .env 的 LOCAL_CONTEXT_WINDOW_TOKENS（env 覆盖文件）</text>
+<text x="32" y="178" font-size="11.5" fill="#475569">bootstrap.rs:203-217 只把 settings 的值当基点，provider 命中时会被覆盖</text>
+<rect x="16" y="202" width="668" height="52" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
+<text x="32" y="224" font-size="13" font-weight="600" fill="#334155">③ 内置默认</text>
+<text x="32" y="242" font-size="11.5" fill="#475569">DEFAULT_CONTEXT_WINDOW_TOKENS / 2 = 52,429（仅当前两层都没有值时使用）</text>
+<rect x="16" y="266" width="668" height="50" rx="8" fill="#fef3c7" stroke="#fcd34d"/>
+<text x="32" y="288" font-size="12.5" font-weight="600" fill="#92400e">漏点（本轮已修）：/login 是唯一绕过 provider registry 改 endpoint 的路径</text>
+<text x="32" y="305" font-size="11.5" fill="#92400e">model_config_for_login() 以前克隆 settings 基点的 500,000 → 已改为命中 registry 时用 provider 声明的 window</text>
+</svg><figcaption>图 1 · window 的三层优先级与本次修的漏点。<code>/login</code> 是唯一绕过 provider registry 改 endpoint 的路径。</figcaption></figure>
+
+<h3>1.1 三条主路径都走 provider 定义</h3>
+<table><thead><tr><th>路径</th><th>代码位置</th><th>window 写入点</th></tr></thead><tbody>
+<tr><td>会话恢复</td><td><code>interface/session/mod.rs:277-281</code></td><td><code>resolve(global, &amp;key)</code> 命中 → <code>agent.set_model_config(model.config())</code></td></tr>
+<tr><td>桌面切模型</td><td><code>interface/runtime/mod.rs:823-869</code></td><td><code>factory.model_config_for(entry)</code> → <code>configured.config()</code></td></tr>
+<tr><td>TUI <code>/model</code></td><td><code>interface/tui/app.rs:1106-1129</code></td><td>同上 <code>model_config_for(&amp;entry)</code></td></tr>
+</tbody></table>
+<p><code>bootstrap.rs:455-470</code>：<code>if let Some(configured) = &amp;entry.configured { return configured.config(); }</code>；只有拿不到 configured 的条目（legacy / remote catalog）才退回 <code>self.model_config</code>（此时 window 来自 settings，也就是 <code>.env</code> 的 500,000 或 <code>config.toml</code> 的 104,858）。</p>
+
+<h3>1.2 实测：本次会话 window = 104,858</h3>
+<p>用压缩触发点反推：call 11 的 <code>used = 68,565 + 919 = 69,484</code> 没触发，call 12 的 <code>used = 71,375 + 40,677 = 112,052</code> 触发 → window ∈ (86,855, 140,065]。候选中只有 104,858 落在区间内：52,429 会让 call 4 就压缩；262,144 与 500,000 从未触发。provider registry 里 <code>f4332b08</code> 的两个模型都写 104,858，与 <code>config.toml</code> 同值——按代码序归因于<b>provider 定义</b>（数据本身无法区分两者）。</p>
+<div class="flag"><b>对上一版报告的更正</b>：<code>token-calibration-report-v2.html</code> §1/§8/§9 写「window 来自 <code>~/.reinsman/config.toml</code>」。新证据表明 provider registry 的模型定义同样携带 104,858 且由 <code>ConfiguredModel::config()</code> 最后写入，按代码序应归因于 provider 定义（已同步改正该报告的措辞）。数值结论不变。</div>
+
+<h3>1.3 唯一漏点（本轮已修）</h3>
+<p><code>/login</code> 是唯一不经 provider registry 改 endpoint 的入口：<code>model_config_for_login()</code> 克隆 <code>self.model_config</code>（当时含 settings 的 500,000），只改 base_url / api_key / model，于是登录后的 window 落回 settings 值。<b>修法</b>：写完 base_url / api_key / model 后用 <code>key_for_config</code> + <code>resolve</code> 回查 registry，命中则取 provider 声明的 <code>context_window_tokens</code> 与 <code>supports_images</code>。另在 <code>assemble_in</code> 加了一行启动日志，标注 window 的取值与来源（TUI 持有终端时 <code>log::info!</code> 会被丢弃，桌面/CLI 可见）。新增测试 <code>login_takes_the_provider_declared_window_when_the_registry_has_one</code>。</p>
+
+<h2>2. 压缩算法优化：改了什么</h2>
+<h3>2.1 固定估算公式（拍板口径）</h3>
+<div class="card"><b>input_tokens ≈ 33,500 + (正文 + reasoning 字节) / 3</b><br>
+系数来自两会话 23 点合并拟合 <code>in = 0.30083·(B+R) + 33,532.4</code>（R² = 0.99313，约 3.32 B/token）。除数取 3 而不是 3.32：<b>故意偏保守</b>——中文对话约 3.6 B/token，会被高估约 20%；代码 / HTML / 英文 reasoning 约 3.0 B/token，刚好。等式里的常数项 33,500 是静态前缀（system prompt + 工具 schema + 常驻注入）。</div>
+<p>SDK 里的落点（<code>crates/reinsman-sdk/src/token/mod.rs</code>）：<code>STATIC_PREFIX_TOKENS = 33_500</code>、<code>BYTES_PER_TOKEN = 3</code>、<code>message_bytes()</code>（正文 + reasoning + 工具名与参数，图片按 <code>IMAGE_TOKENS × 3</code> 计字节）、<code>estimate_request_tokens()</code>（跳过 <code>Message::System</code>：静态前缀与常驻注入已经含在常数项里）、<code>FixedByteCounter</code>（把同一口径暴露成 <code>TokenCounter</code>，供 <code>plan_cut</code> 使用）。</p>
+
+<h3>2.2 发送前粗估门（与事后 provider usage 判据并存）</h3>
+<p><code>run_stream_content</code> 在 push 本轮 user 消息之后、循环发请求之前判一次：若 <code>estimate_request_tokens(active_history()) ≥ trigger_ratio × window</code> 就置 <code>compaction_pending</code>，紧接着生成器开头那段就压缩。原来的判据（在 <code>Finished</code> 分支里用 <code>input_tokens + output_tokens ≥ 0.80 × window</code>）保留不动——两者并存，不是替换。<code>window ≤ 33,500</code> 的模型不发本地门（常数项已经比窗口大，估出来永远超）。</p>
+
+<h3>2.3 retain 语义修正：0.20 → 0.50，并改成 token 单位</h3>
+<p>原来 <code>RETAIN_RATIO = 0.20</code> 的语义是「保留段预算 = window × 0.20」。在 104,858 的窗口下这意味着 20,971，而静态前缀 33,500 已经比它大 —— 预算恒为 0，保留段只剩最后一条消息（正是会话 3 里「压缩后请求反而变大」那件事的根）。现在：</p>
+<pre><b>retain_budget</b> = window × retain_ratio − STATIC_PREFIX_TOKENS − summary_tokens
+                = 52,429 − 33,500 − summary  ≈ 18.9k token ≈ 50 KB</pre>
+<p>文档写明这是「压缩后<b>整请求</b>的占用目标」，不是原始尾预算。修单位的同时也修掉了一个实现 bug：早先的 <code>retain_budget_bytes()</code> 返回字节，而 <code>plan_cut</code> 按 token 累加，预算被放大 3 倍。</p>
+
+<h3>2.4 plan_cut 三处修正</h3>
+<ol>
+<li><b>超大尾消息不再被无条件保留</b>：去掉 <code>acc &gt; 0</code> 守卫，第一条消息就超预算时切点落在它前面（整条进压缩段）。会话 3 里那条 40,677 token 的 <code>write</code> 调用就是反例：留在保留段就等于什么都没压。</li>
+<li><b>签名改 <code>&amp;dyn TokenCounter</code></b>：可以直接注入 <code>FixedByteCounter</code>，不再只能吃 <code>HeuristicCounter</code>（既有调用点传 <code>&amp;HeuristicCounter</code> 靠 unsize 强转，不必改）。</li>
+<li><b>超大工具组整组压掉</b>（本轮重放发现）：切点落在 <code>Tool</code> 上时，原来的配对回退会一路退回到那个 Assistant —— 如果正是这一组（40k 的 write + 它一行结果）撑爆了预算，回退等于把超大的组钉死在后每一轮里，压缩释放量为 0。现在的规则是：组装得下就回退保持配对；组本身就装不下，就<b>整组进压缩段</b>（cut 越过连续的 Tool 结果，可能到 <code>messages.len()</code>，保留段为空）。<code>keeps_consecutive_tool_results_together</code> 测试改成两条断言：预算装得下 → 整组保留、cut 落在 Assistant；预算装不下 → <code>cut == len</code>、保留段里没有 Tool。</li>
+</ol>
+
+<h3>2.5 改动文件</h3>
+<table><thead><tr><th>文件</th><th>改动</th></tr></thead><tbody>
+<tr><td><code>reinsman-sdk/src/token/mod.rs</code></td><td>新增 <code>STATIC_PREFIX_TOKENS</code> / <code>BYTES_PER_TOKEN</code> / <code>message_bytes</code> / <code>estimate_request_tokens</code> / <code>FixedByteCounter</code></td></tr>
+<tr><td><code>reinsman-sdk/src/runtime/compaction.rs</code></td><td><code>RETAIN_RATIO</code> 0.20 → 0.50；<code>plan_cut</code> 签名 + 超大尾消息 + 超大工具组规则</td></tr>
+<tr><td><code>reinsman-sdk/src/runtime/agent.rs</code></td><td>发送前粗估门；<code>retain_budget()</code>（token 单位）；<code>compaction_trigger()</code>；估算器接入 <code>compute_cut</code></td></tr>
+<tr><td><code>reinsman-sdk/tests/runtime_compaction.rs</code></td><td>两条测试改名/改写：<code>oversized_tail_message_is_compressed_not_pinned</code>、<code>calibration_does_not_shift_the_cut_point</code>；<code>keeps_consecutive_tool_results_together</code> 双断言</td></tr>
+<tr><td><code>reinsman/src/bootstrap.rs</code></td><td><code>model_config_for_login</code> 回查 provider window；启动日志标注 window 来源；新增 1 条测试</td></tr>
+</tbody></table>
+<p class="small">测试：<code>cargo test -p reinsman-sdk --all-targets</code> 全绿（lib 131、runtime_compaction 20 等）；<code>cargo test -p Reinsman --lib</code> 404 passed / 0 failed。注意 <code>plan_cut</code> 的 <code>counter</code> 参数类型从 <code>&amp;HeuristicCounter</code> 改为 <code>&amp;dyn TokenCounter</code>，属于公共签名变更（既有调用点无需改代码）。</p>
+
+<h2>3. 同组数据：优化前 vs 优化后</h2>
+<p>两个会话都在同一台机器、同一个 provider（<code>chat_completions</code>，104,858 窗口，0.80 触发线 = 83,886）、同一份日志上离线重放。「优化前」= 日志里的 provider 真值（<code>.usage</code>）；「优化后」= 模拟器按新算法逐轮重放。模拟器与实现共用同一套公式（<code>(正文+reasoning)/3 + 33,500</code>、<code>retain_budget</code>、<code>plan_cut</code> 的三条规则）。</p>
+
+<div class="ok"><b>一句话结论</b>：会话 3 的压缩从「压掉 34 行 / 36.9k token、却留下一条 40.7k 的 write 调用，压缩后请求反而从 71,375 涨到 77,814」变成「整组压掉，压缩后请求 35,914（−54%）」；会话 1 原来一次压缩都没触发（末轮 used = 83,009，刚好在触发线下），新门在第 11 轮提前一次触发，反事实模拟下该轮请求 84,415 → 52,960。</div>
+
+<figure><svg viewBox="0 0 700 260" width="100%" height="auto" role="img"><rect width="700" height="260" fill="#ffffff"/><line x1="62" y1="226.0" x2="684" y2="226.0" stroke="#eef0f4"/><text x="54" y="230.0" font-size="10.5" fill="#6b7280" text-anchor="end">0k</text><line x1="62" y1="174.0" x2="684" y2="174.0" stroke="#eef0f4"/><text x="54" y="178.0" font-size="10.5" fill="#6b7280" text-anchor="end">25k</text><line x1="62" y1="122.0" x2="684" y2="122.0" stroke="#eef0f4"/><text x="54" y="126.0" font-size="10.5" fill="#6b7280" text-anchor="end">50k</text><line x1="62" y1="70.0" x2="684" y2="70.0" stroke="#eef0f4"/><text x="54" y="74.0" font-size="10.5" fill="#6b7280" text-anchor="end">75k</text><line x1="62" y1="18.0" x2="684" y2="18.0" stroke="#eef0f4"/><text x="54" y="22.0" font-size="10.5" fill="#6b7280" text-anchor="end">100k</text><text x="62.0" y="248" font-size="10" fill="#9ca3af" text-anchor="middle">1</text><text x="124.2" y="248" font-size="10" fill="#9ca3af" text-anchor="middle">2</text><text x="186.4" y="248" font-size="10" fill="#9ca3af" text-anchor="middle">3</text><text x="248.6" y="248" font-size="10" fill="#9ca3af" text-anchor="middle">4</text><text x="310.8" y="248" font-size="10" fill="#9ca3af" text-anchor="middle">5</text><text x="373.0" y="248" font-size="10" fill="#9ca3af" text-anchor="middle">6</text><text x="435.2" y="248" font-size="10" fill="#9ca3af" text-anchor="middle">7</text><text x="497.4" y="248" font-size="10" fill="#9ca3af" text-anchor="middle">8</text><text x="559.6" y="248" font-size="10" fill="#9ca3af" text-anchor="middle">9</text><text x="621.8" y="248" font-size="10" fill="#9ca3af" text-anchor="middle">10</text><text x="684.0" y="248" font-size="10" fill="#9ca3af" text-anchor="middle">11</text><line x1="62" y1="51.5" x2="684" y2="51.5" stroke="#dc2626" stroke-width="1.4" stroke-dasharray="5 4"/><text x="66" y="45.5" font-size="10.5" fill="#dc2626">0.8×window = 83,886</text><path d="M 62.0 156.3 L 124.2 153.4 L 186.4 144.7 L 248.6 140.9 L 310.8 133.4 L 373.0 126.9 L 435.2 120.6 L 497.4 117.4 L 559.6 87.2 L 621.8 53.0 L 684.0 50.4" fill="none" stroke="#2563eb" stroke-width="2"/><circle cx="62.0" cy="156.3" r="2.8" fill="#2563eb"/><circle cx="124.2" cy="153.4" r="2.8" fill="#2563eb"/><circle cx="186.4" cy="144.7" r="2.8" fill="#2563eb"/><circle cx="248.6" cy="140.9" r="2.8" fill="#2563eb"/><circle cx="310.8" cy="133.4" r="2.8" fill="#2563eb"/><circle cx="373.0" cy="126.9" r="2.8" fill="#2563eb"/><circle cx="435.2" cy="120.6" r="2.8" fill="#2563eb"/><circle cx="497.4" cy="117.4" r="2.8" fill="#2563eb"/><circle cx="559.6" cy="87.2" r="2.8" fill="#2563eb"/><circle cx="621.8" cy="53.0" r="2.8" fill="#2563eb"/><circle cx="684.0" cy="50.4" r="2.8" fill="#2563eb"/><path d="M 62.0 156.1 L 124.2 153.5 L 186.4 145.8 L 248.6 142.6 L 310.8 135.4 L 373.0 129.5 L 435.2 123.7 L 497.4 120.2 L 559.6 90.7 L 621.8 57.0 L 684.0 54.7" fill="none" stroke="#94a3b8" stroke-width="2"/><circle cx="62.0" cy="156.1" r="2.8" fill="#94a3b8"/><circle cx="124.2" cy="153.5" r="2.8" fill="#94a3b8"/><circle cx="186.4" cy="145.8" r="2.8" fill="#94a3b8"/><circle cx="248.6" cy="142.6" r="2.8" fill="#94a3b8"/><circle cx="310.8" cy="135.4" r="2.8" fill="#94a3b8"/><circle cx="373.0" cy="129.5" r="2.8" fill="#94a3b8"/><circle cx="435.2" cy="123.7" r="2.8" fill="#94a3b8"/><circle cx="497.4" cy="120.2" r="2.8" fill="#94a3b8"/><circle cx="559.6" cy="90.7" r="2.8" fill="#94a3b8"/><circle cx="621.8" cy="57.0" r="2.8" fill="#94a3b8"/><circle cx="684.0" cy="54.7" r="2.8" fill="#94a3b8"/></svg><div class="legend"><span class="lg"><i style="border-top:2px solid #2563eb"></i>优化后估算（逐轮）</span><span class="lg"><i style="border-top:2px solid #94a3b8"></i>优化前实测（provider input_tokens）</span></div><figcaption>图 2 · 会话 1（11 轮，优化前 0 次压缩）。蓝线是固定公式逐轮的估算值，灰线是 provider 真值：平均偏差 +1.94%，最大 +3.05%。第 11 轮估算 84,415 ≥ 83,886 → 新门触发。</figcaption></figure>
+
+<figure><svg viewBox="0 0 700 260" width="100%" height="auto" role="img"><rect width="700" height="260" fill="#ffffff"/><line x1="62" y1="226.0" x2="684" y2="226.0" stroke="#eef0f4"/><text x="54" y="230.0" font-size="10.5" fill="#6b7280" text-anchor="end">0k</text><line x1="62" y1="174.0" x2="684" y2="174.0" stroke="#eef0f4"/><text x="54" y="178.0" font-size="10.5" fill="#6b7280" text-anchor="end">25k</text><line x1="62" y1="122.0" x2="684" y2="122.0" stroke="#eef0f4"/><text x="54" y="126.0" font-size="10.5" fill="#6b7280" text-anchor="end">50k</text><line x1="62" y1="70.0" x2="684" y2="70.0" stroke="#eef0f4"/><text x="54" y="74.0" font-size="10.5" fill="#6b7280" text-anchor="end">75k</text><line x1="62" y1="18.0" x2="684" y2="18.0" stroke="#eef0f4"/><text x="54" y="22.0" font-size="10.5" fill="#6b7280" text-anchor="end">100k</text><text x="62.0" y="248" font-size="10" fill="#9ca3af" text-anchor="middle">1</text><text x="106.4" y="248" font-size="10" fill="#9ca3af" text-anchor="middle">2</text><text x="150.9" y="248" font-size="10" fill="#9ca3af" text-anchor="middle">3</text><text x="195.3" y="248" font-size="10" fill="#9ca3af" text-anchor="middle">4</text><text x="239.7" y="248" font-size="10" fill="#9ca3af" text-anchor="middle">5</text><text x="284.1" y="248" font-size="10" fill="#9ca3af" text-anchor="middle">6</text><text x="328.6" y="248" font-size="10" fill="#9ca3af" text-anchor="middle">7</text><text x="373.0" y="248" font-size="10" fill="#9ca3af" text-anchor="middle">8</text><text x="417.4" y="248" font-size="10" fill="#9ca3af" text-anchor="middle">9</text><text x="461.9" y="248" font-size="10" fill="#9ca3af" text-anchor="middle">10</text><text x="506.3" y="248" font-size="10" fill="#9ca3af" text-anchor="middle">11</text><text x="550.7" y="248" font-size="10" fill="#9ca3af" text-anchor="middle">12</text><text x="595.1" y="248" font-size="10" fill="#9ca3af" text-anchor="middle">13</text><text x="639.6" y="248" font-size="10" fill="#9ca3af" text-anchor="middle">14</text><text x="684.0" y="248" font-size="10" fill="#9ca3af" text-anchor="middle">15</text><line x1="62" y1="51.5" x2="684" y2="51.5" stroke="#dc2626" stroke-width="1.4" stroke-dasharray="5 4"/><text x="66" y="45.5" font-size="10.5" fill="#dc2626">0.8×window = 83,886</text><path d="M 62.0 154.8 L 106.4 149.5 L 150.9 142.0 L 195.3 131.7 L 239.7 124.7 L 284.1 116.8 L 328.6 106.4 L 373.0 102.6 L 417.4 97.3 L 461.9 88.2 L 506.3 83.4 L 550.7 77.5 L 595.1 64.1 L 639.6 62.8 L 684.0 59.9" fill="none" stroke="#94a3b8" stroke-width="2"/><circle cx="62.0" cy="154.8" r="2.8" fill="#94a3b8"/><circle cx="106.4" cy="149.5" r="2.8" fill="#94a3b8"/><circle cx="150.9" cy="142.0" r="2.8" fill="#94a3b8"/><circle cx="195.3" cy="131.7" r="2.8" fill="#94a3b8"/><circle cx="239.7" cy="124.7" r="2.8" fill="#94a3b8"/><circle cx="284.1" cy="116.8" r="2.8" fill="#94a3b8"/><circle cx="328.6" cy="106.4" r="2.8" fill="#94a3b8"/><circle cx="373.0" cy="102.6" r="2.8" fill="#94a3b8"/><circle cx="417.4" cy="97.3" r="2.8" fill="#94a3b8"/><circle cx="461.9" cy="88.2" r="2.8" fill="#94a3b8"/><circle cx="506.3" cy="83.4" r="2.8" fill="#94a3b8"/><circle cx="550.7" cy="77.5" r="2.8" fill="#94a3b8"/><circle cx="595.1" cy="64.1" r="2.8" fill="#94a3b8"/><circle cx="639.6" cy="62.8" r="2.8" fill="#94a3b8"/><circle cx="684.0" cy="59.9" r="2.8" fill="#94a3b8"/><path d="M 62.0 156.3 L 106.4 150.9 L 150.9 142.1 L 195.3 129.0 L 239.7 120.9 L 284.1 112.0 L 328.6 99.2 L 373.0 95.1 L 417.4 89.6 L 461.9 76.8 L 506.3 71.2 L 550.7 65.4 L 595.1 64.5 L 639.6 62.9 L 684.0 59.7" fill="none" stroke="#2563eb" stroke-width="2"/><circle cx="62.0" cy="156.3" r="2.8" fill="#2563eb"/><circle cx="106.4" cy="150.9" r="2.8" fill="#2563eb"/><circle cx="150.9" cy="142.1" r="2.8" fill="#2563eb"/><circle cx="195.3" cy="129.0" r="2.8" fill="#2563eb"/><circle cx="239.7" cy="120.9" r="2.8" fill="#2563eb"/><circle cx="284.1" cy="112.0" r="2.8" fill="#2563eb"/><circle cx="328.6" cy="99.2" r="2.8" fill="#2563eb"/><circle cx="373.0" cy="95.1" r="2.8" fill="#2563eb"/><circle cx="417.4" cy="89.6" r="2.8" fill="#2563eb"/><circle cx="461.9" cy="76.8" r="2.8" fill="#2563eb"/><circle cx="506.3" cy="71.2" r="2.8" fill="#2563eb"/><circle cx="550.7" cy="65.4" r="2.8" fill="#2563eb"/><circle cx="595.1" cy="64.5" r="2.8" fill="#2563eb"/><circle cx="639.6" cy="62.9" r="2.8" fill="#2563eb"/><circle cx="684.0" cy="59.7" r="2.8" fill="#2563eb"/><path d="M 595.1 151.3 L 639.6 149.7 L 684.0 146.5" fill="none" stroke="#16a34a" stroke-width="2" stroke-dasharray="6 4"/><circle cx="595.1" cy="151.3" r="2.8" fill="#16a34a"/><circle cx="639.6" cy="149.7" r="2.8" fill="#16a34a"/><circle cx="684.0" cy="146.5" r="2.8" fill="#16a34a"/></svg><div class="legend"><span class="lg"><i style="border-top:2px solid #94a3b8"></i>优化前实测</span><span class="lg"><i style="border-top:2px solid #2563eb"></i>优化后估算（压缩前）</span><span class="lg"><i style="border-top:2px dashed #16a34a"></i>优化后估算（压缩后 / 模拟）</span></div><figcaption>图 3 · 会话 3（15 轮，优化前 1 次压缩）。灰线在第 13 次请求（压缩后第一轮）跳到 77,814 —— 比压缩前的 71,375 还大；绿箭头线是优化后的模拟：同一次压缩（第 13 次请求前），压缩后 35,914 → 36,679 → 38,209。红色虚线是 0.8×window 触发线。</figcaption></figure>
+
+<figure><svg viewBox="0 0 700 250" width="100%" height="auto" role="img"><rect width="700" height="250" fill="#ffffff"/><line x1="62" y1="198.0" x2="684" y2="198.0" stroke="#eef0f4"/><text x="54" y="202.0" font-size="10.5" fill="#6b7280" text-anchor="end">0k</text><line x1="62" y1="153.0" x2="684" y2="153.0" stroke="#eef0f4"/><text x="54" y="157.0" font-size="10.5" fill="#6b7280" text-anchor="end">22k</text><line x1="62" y1="108.0" x2="684" y2="108.0" stroke="#eef0f4"/><text x="54" y="112.0" font-size="10.5" fill="#6b7280" text-anchor="end">45k</text><line x1="62" y1="63.0" x2="684" y2="63.0" stroke="#eef0f4"/><text x="54" y="67.0" font-size="10.5" fill="#6b7280" text-anchor="end">67k</text><line x1="62" y1="18.0" x2="684" y2="18.0" stroke="#eef0f4"/><text x="54" y="22.0" font-size="10.5" fill="#6b7280" text-anchor="end">90k</text><rect x="145.5" y="42.4" width="64" height="155.6" fill="#94a3b8" rx="3"/><text x="177.5" y="36.4" font-size="11" fill="#111827" text-anchor="middle">77,814</text><text x="177.5" y="214.0" font-size="10.5" fill="#374151" text-anchor="middle">优化前（估算）</text><rect x="225.5" y="126.2" width="64" height="71.8" fill="#2563eb" rx="3"/><text x="257.5" y="120.2" font-size="11" fill="#111827" text-anchor="middle">35,914</text><text x="257.5" y="214.0" font-size="10.5" fill="#374151" text-anchor="middle">优化后（模拟）</text><text x="217.5" y="234.0" font-size="11.5" fill="#111827" text-anchor="middle">会话 3 · 第 13 次请求（压缩后第一轮）</text><rect x="456.5" y="33.3" width="64" height="164.7" fill="#94a3b8" rx="3"/><text x="488.5" y="27.3" font-size="11" fill="#111827" text-anchor="middle">82,365</text><text x="488.5" y="214.0" font-size="10.5" fill="#374151" text-anchor="middle">优化前（估算）</text><rect x="536.5" y="92.1" width="64" height="105.9" fill="#2563eb" rx="3"/><text x="568.5" y="86.1" font-size="11" fill="#111827" text-anchor="middle">52,960</text><text x="568.5" y="214.0" font-size="10.5" fill="#374151" text-anchor="middle">优化后（反事实模拟）</text><text x="528.5" y="234.0" font-size="11.5" fill="#111827" text-anchor="middle">会话 1 · 第 11 次请求</text></svg><figcaption>图 4 · 压缩后第一轮请求大小对比（同一估算口径）。会话 3：77,666（实测 77,814）→ 35,914；会话 1 是反事实——优化前一次都没压缩，第 11 轮 84,415（实测 82,365）→ 模拟的 52,960。</figcaption></figure>
+
+<h3>3.1 逐项对比</h3>
+<table><thead><tr><th>指标</th><th>会话 1（11 轮）</th><th>会话 3（15 轮）</th></tr></thead><tbody>
+<tr><td>window / 触发线</td><td>104,858 / 83,886</td><td>104,858 / 83,886</td></tr>
+<tr><td>估算偏差 mean / absmax</td><td>+1.94% / 3.05%</td><td>+3.33% / 8.54%</td></tr>
+<tr><td>压缩次数（前 → 后）</td><td>0 → 1（第 11 轮）</td><td>1 → 1（同一次，第 13 次请求前）</td></tr>
+<tr><td>压缩后首轮请求（前 → 后）</td><td>82,365（未压缩）→ 52,960</td><td>77,814 → 35,914（−54%）</td></tr>
+<tr><td>保留段（前 → 后）</td><td>—</td><td>3 行 / 123,615 B（含 40,677 token 的 write）→ 0 行</td></tr>
+<tr><td>被压掉的行数（前 → 后）</td><td>—</td><td>34 行 → 37 行</td></tr>
+<tr><td>压缩调用自身成本（前 → 后）</td><td>0 → 28,171（估算）</td><td>35,992（实测）→ 67,466（估算）</td></tr>
+<tr><td>会话总输入 token（前 → 后）</td><td>577,766 → 574,482（−0.6%）</td><td>914,966 → 853,054（−6.8%）</td></tr>
+<tr><td>逐轮峰值（前 → 后）</td><td>84,415 → 83,186</td><td>77,666 → 77,215</td></tr>
+</tbody></table>
+<p class="small">两张表里的「前 / 后」都在<b>同一个估算口径</b>下比较才公平：优化前的总输入用估算器重算成 577,766（会话 1）/ 910,843（会话 3，另加实测的压缩调用 35,992）；优化后是模拟值。估算器对会话 3 偏高约 3.3%，所以优化后的真实值应比 853,054 更低（约 825,800，−9.7%）。</p>
+
+<h3>3.2 为什么会话 3 的总量只降 6.8%</h3>
+<ul>
+<li>压缩发生在第 13 次请求前，后面只剩 3 轮 —— 释放出来的 ~41.7k token 只被复用了 3 次。</li>
+<li>但压缩调用本身变贵了（35,992 → 67,466）：因为现在压掉的是 37 行、包括那条 76,730 字节的 write 调用，而优化前只压了 34 行、把 write 留在了保留段。</li>
+<li>回收期 &lt; 1 轮：多付的 ~31.5k 压缩成本，只要压缩后再跑 1 轮（每轮省 ~41.7k）就赚回来。会话越长，收益越线性放大。</li>
+<li>会话 1 是边界样本：优化前末轮 used = 83,009，比触发线低 877 token；固定公式比真值高 2.5%（84,415）→ 新门提前一轮触发。该轮压缩成本 28,171 &lt; 省下的 31,455，故仍是 −0.6%。</li>
+</ul>
+
+<h3>3.3 重放暴露并修掉的缺口</h3>
+<p>第一版重放（工具配对回退仍是老逻辑）显示：会话 3 的模拟压缩后请求是 77,119，几乎等于优化前的 77,814 —— 因为 <code>plan_cut</code> 的「超大尾消息压掉」被「工具配对回退」抵消了：预算先装下最后那条 89 token 的 Tool 结果，再遇到 41,126 token 的 Assistant 调用时 break，切点落在 Tool 上 → 回退到 Assistant → 那条 write 组被钉在保留段里。补上「组本身超预算就整组压掉」后，保留段为空、压缩后 35,914。</p>
+
+<h2>4. 遗留与下一步</h2>
+<ul>
+<li><b>已拍板 / 已落地</b>：固定公式 ÷3 + 33.5k、发送前粗估门、retain 0.50、超大尾消息与超大工具组。</li>
+<li><b>待拍板（设计报告 §7 三件）</b>：α 起始值、工具结果封顶阈值（400 / 800 / 2,000 token）、是否接受两段式摘要。</li>
+<li><b>本轮未做</b>：P1-a 工具结果封顶（L1a）、P1-b 降级熔断、P2-a 归档档案、<code>estimate_request_tokens</code> 的 re-export 与单元测试。</li>
+<li><b>已知局限</b>：模拟器用固定的摘要长度代理（实测 5,198 B），未建模 KV cache 影响（压缩后 cached 掉 0、下一轮只恢复 29,696）；发送前门只看 <code>active_history()</code> 的正文+reasoning 字节，跳过所有 System 消息（含尾部注入）；<code>window ≤ 33,500</code> 的模型不启用本地门。</li>
+<li><b>报告更正</b>：<code>compaction-frequency-report.html</code> 的 726,952 是旧估算（修正口径为 825,072），且含「.env 被加载 → window 262,144」的旧结论，与实测矛盾；是否回改待你确认。</li>
+</ul>
+
+</main></body></html>

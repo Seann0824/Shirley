@@ -1028,10 +1028,15 @@ async fn over_budget_scratchpad_is_removed_before_tool_evidence() {
     );
 }
 
-/// The summary request drops reasoning unconditionally, not only when it overflows the window:
-/// reasoning is a draft of what was already said, so it never helps write a summary
-/// (`docs/reasoning-replay.html` §4.4 M4). Here the history is well under the budget, so the old
-/// "only strip when over budget" rule would have kept the text in the request.
+/// The summary request drops reasoning unconditionally, not only when the summary input is
+/// oversized: reasoning is a draft of what was already said, so it never helps write a summary
+/// (`docs/reasoning-replay.html` §4.4 M4). The reasoning text itself is tiny (17 bytes), so the
+/// old "only strip when over the window" rule would have kept it in the request.
+///
+/// The compaction trigger here comes from the provider usage (`input_tokens` 8,000 against the
+/// 0.8 × 10,000 line) rather than from an estimate; the 0.2 tail budget is 2,000 local tokens,
+/// and the oversized tail result (≈3,266 tokens) is exactly what pushes the cut past the whole
+/// fixture history, so the reasoning-bearing group is in the to-compress region.
 #[tokio::test]
 async fn summary_request_strips_reasoning_even_within_budget() {
     let server = Server::new(vec![
@@ -1060,7 +1065,8 @@ async fn summary_request_strips_reasoning_even_within_budget() {
             content: Some("important evidence must remain".into()),
         },
         // Keep another complete tool group at the tail so the reasoning-bearing group is in the
-        // to-compress region.
+        // to-compress region. This result alone is larger than the 0.2 tail budget, so the cut
+        // stops before it and the whole fixture history goes into the summary request.
         Message::Assistant {
             content: None,
             reasoning_receipt: None,
@@ -1073,7 +1079,7 @@ async fn summary_request_strips_reasoning_even_within_budget() {
         },
         Message::Tool {
             tool_call_id: "recent".into(),
-            content: Some("recent result".into()),
+            content: Some("recent result ".repeat(700).into()),
         },
     ];
     let mut agent = Agent::builder()
@@ -1094,4 +1100,125 @@ async fn summary_request_strips_reasoning_even_within_budget() {
     let text = requests[1]["messages"].to_string();
     assert!(text.contains("confirmed conclusion"));
     assert!(text.contains("important evidence must remain"));
+}
+
+/// Payload elision (`runtime/elide.rs`): the written file's text is already on disk, so the
+/// conversation keeps a pointer instead of a second copy. The request must not carry the 4 KB
+/// body, and the call must still name the same file (id / name / path untouched).
+#[tokio::test]
+async fn oversized_write_payload_is_elided_before_the_request_is_built() {
+    let server = Server::new(vec![reply(Some("done"), None, 5)]);
+    let body = "0123456789abcdef".repeat(256); // 4,096 bytes
+    let history = vec![
+        Message::User {
+            content: "write the report".into(),
+        },
+        Message::Assistant {
+            content: None,
+            reasoning_content: None,
+            reasoning_receipt: None,
+            tool_calls: vec![ToolCall {
+                id: "call-write".into(),
+                name: "write".into(),
+                arguments: json!({ "path": "reports/big.html", "content": body }).to_string(),
+            }],
+        },
+        Message::Tool {
+            tool_call_id: "call-write".into(),
+            content: Some(
+                json!({ "action": "created", "path": "reports/big.html", "bytes": 4096 })
+                    .to_string()
+                    .into(),
+            ),
+        },
+    ];
+    let mut agent = Agent::builder()
+        .model_config(config(&server.url, false))
+        .messages(history)
+        .tools(evidence_tools())
+        .build()
+        .unwrap();
+    agent.run("continue").await.unwrap();
+
+    let requests = server.requests.lock().unwrap();
+    let sent = requests[0]["messages"].to_string();
+    assert!(
+        !sent.contains(&body),
+        "the written body must not be sent again: {sent}"
+    );
+    assert!(sent.contains("content omitted"), "{sent}");
+    assert!(sent.contains("reports/big.html"), "{sent}");
+    let assistant = requests[0]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message.get("tool_calls").is_some())
+        .expect("the assistant tool call is still in the request");
+    let call = &assistant["tool_calls"][0];
+    assert_eq!(call["id"], "call-write");
+    assert_eq!(call["function"]["name"], "write");
+    let arguments: Value =
+        serde_json::from_str(call["function"]["arguments"].as_str().unwrap()).unwrap();
+    assert_eq!(arguments["path"], "reports/big.html");
+}
+
+/// The same rule applies to the summary request: a compaction must not pay for the written body
+/// one more time. Triggered by provider usage (`input_tokens` 8,000 against 0.8 × 10,000).
+#[tokio::test]
+async fn compaction_summary_request_does_not_carry_an_oversized_write_body() {
+    let server = Server::new(vec![
+        reply(None, Some("run"), 8000),
+        reply(Some("summary: report written"), None, 0),
+        reply(Some("done"), None, 5),
+    ]);
+    let mut model = config(&server.url, false);
+    model.context_window_tokens = Some(10_000);
+    let body = "0123456789abcdef".repeat(256); // 4,096 bytes
+    let history = vec![
+        Message::User {
+            content: "write the report".into(),
+        },
+        Message::Assistant {
+            content: None,
+            reasoning_content: None,
+            reasoning_receipt: None,
+            tool_calls: vec![ToolCall {
+                id: "call-write".into(),
+                name: "write".into(),
+                arguments: json!({ "path": "reports/big.html", "content": body }).to_string(),
+            }],
+        },
+        Message::Tool {
+            tool_call_id: "call-write".into(),
+            content: Some(
+                json!({ "action": "created", "path": "reports/big.html" })
+                    .to_string()
+                    .into(),
+            ),
+        },
+    ];
+    let mut agent = Agent::builder()
+        .model_config(model)
+        .messages(history)
+        .compaction_instruction("Preserve findings")
+        .tools(evidence_tools())
+        .build()
+        .unwrap();
+    agent.run("continue").await.unwrap();
+
+    let requests = server.requests.lock().unwrap();
+    assert!(requests.len() >= 2, "expected a summary request");
+    let summary_request = requests[1]["messages"].to_string();
+    assert!(
+        !summary_request.contains(&body),
+        "the summary request must not carry the written body: {summary_request}"
+    );
+    assert!(
+        summary_request.contains("content omitted"),
+        "{summary_request}"
+    );
+    assert!(
+        summary_request.contains("reports/big.html"),
+        "{summary_request}"
+    );
 }

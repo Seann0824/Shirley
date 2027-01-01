@@ -216,6 +216,28 @@ impl AgentFactory {
         model_config.context_window_tokens = Some(settings.context_window_tokens);
         model_config.supports_images = settings.supports_images;
 
+        // Which source the effective context window comes from. The priority order is:
+        //   1. the provider registry's per-model declaration (`~/.reinsman/model-providers.json`
+        //      -> `ModelDefinition.context_window_tokens`) — written last by
+        //      `ConfiguredModel::config()`, so it wins on every path that binds a provider model
+        //      (session restore, `/model`, desktop model switch);
+        //   2. the settings layer (`[provider]` in config.toml, overridden by `LOCAL_*` env vars,
+        //      including a `.env` file) — this is the base point above, used only when no
+        //      provider model is bound (legacy catalog / remote `/v1/models` / `/login`);
+        //   3. the built-in default (`DEFAULT_CONTEXT_WINDOW_TOKENS / 2`).
+        // Recorded once so a wrong window can be traced without re-reading three config files.
+        match crate::model_providers::default_config(&paths.global) {
+            Ok(Some(config)) => crate::log::info!(
+                "context window: {} (source: provider model definition; settings layer value {} is not used)",
+                config.context_window_tokens.unwrap_or(0),
+                settings.context_window_tokens
+            ),
+            _ => crate::log::info!(
+                "context window: {} (source: settings layer — no provider model is selected)",
+                settings.context_window_tokens
+            ),
+        }
+
         // Compression strategy: if config does not specify it, follow the SDK default (`CompactionConfig::default`).
         let compaction_config = settings.compression.to_sdk();
 
@@ -497,6 +519,21 @@ impl AgentFactory {
         config.api_key = api_key;
         if let Some(model) = model {
             config.model = model;
+        }
+        // The provider definition is the highest-priority source of a model's context window,
+        // and `/login` is the one path that changes the endpoint without going through the
+        // provider registry. If the endpoint / key / model it just filled is one the registry
+        // already declares, take the declared window (and image capability) instead of keeping
+        // the settings-layer value inherited from `self.model_config` — otherwise logging in to
+        // a provider that declares a smaller window keeps the old, larger one and compaction
+        // triggers far too late.
+        if let Some(key) =
+            crate::model_providers::key_for_config(self.model_providers_root(), &config)
+            && let Ok(Some(configured)) =
+                crate::model_providers::resolve(self.model_providers_root(), &key)
+        {
+            config.context_window_tokens = Some(configured.model.context_window_tokens);
+            config.supports_images = configured.model.supports_images;
         }
         config
     }
@@ -1266,6 +1303,58 @@ mod tests {
             None
         );
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// `/login` is the one path that changes the endpoint without going through the provider
+    /// registry — it used to keep the settings-layer window (from `self.model_config`). When the
+    /// endpoint / key / model it fills is declared in the registry, the provider's declared window
+    /// must win, because the provider definition is the highest-priority source.
+    #[test]
+    fn login_takes_the_provider_declared_window_when_the_registry_has_one() {
+        let root =
+            std::env::temp_dir().join(format!("reinsman-login-window-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let registry = serde_json::json!({
+            "providers": [{
+                "id": "p1",
+                "name": "DeepSeek",
+                "protocol": "chat_completions",
+                "base_url": "https://api.deepseek.com",
+                "default_model": "deepseek-flash",
+                "models": [{
+                    "id": "deepseek-flash",
+                    "name": "deepseek-flash",
+                    "context_window_tokens": 104858,
+                    "supports_images": false,
+                    "thinking": true
+                }]
+            }],
+            "default_selection": null
+        });
+        std::fs::write(
+            root.join("model-providers.json"),
+            serde_json::to_vec(&registry).unwrap(),
+        )
+        .unwrap();
+
+        let factory = factory(root.clone());
+        let base_url = "https://api.deepseek.com/v1/chat/completions".to_string();
+
+        // The registry declares this endpoint + model: its window and image capability win over
+        // the settings-layer base point (`factory.model_config` has neither set).
+        let matched = factory.model_config_for_login(base_url, None, Some("deepseek-flash".into()));
+        assert_eq!(matched.context_window_tokens, Some(104_858));
+        assert!(!matched.supports_images);
+
+        // An endpoint the registry does not know keeps the settings-layer values.
+        let unmatched = factory.model_config_for_login(
+            "http://localhost/v1/chat/completions".into(),
+            None,
+            Some("deepseek-flash".into()),
+        );
+        assert_eq!(unmatched.context_window_tokens, None);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     // ---- benchmark harness -------------------------------------------------

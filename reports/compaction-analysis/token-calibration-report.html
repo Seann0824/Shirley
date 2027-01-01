@@ -28,6 +28,7 @@ figcaption{font-size:12px;color:var(--muted);margin-top:8px;text-align:center}
 <body><div class="wrap">
 
 <h1>token 估算校准：用真实 usage 回填 bytes÷3</h1>
+<div class="flag" style="background:#fef3c7;border-left:3px solid #b45309;padding:10px 14px;border-radius:0 8px 8px 0;margin:14px 0;font-size:14px"><b>口径已更正 —— 本页的校准结论已被 <a href="token-calibration-report-v2.html">token-calibration-report-v2.html</a> 取代。</b> 本页把「正文 bytes」当全部输入，漏算了 ChatCompletions 下会随历史回传的 <code>reasoning_content</code>（旧会话里占 24% 字节）。因此：①「bytes÷3 低估约 21%」作废，计入 reasoning 后 ÷3 是保守上界（+2.3%）；② 静态前缀 P≈32,025 更正为 ≈33.5k；③ 阈值换算用的 window 262,144 更正为 104,858（触发线 83,886）；④「本次走 responses、reasoning 不回传」更正为 ChatCompletions + reasoning 回传。本页正文数字未回改，仅保留原始记录。</div>
 <p class="sub">数据来源：本次新落盘的 <code>.usage</code> sidecar（<code>&lt;state&gt;/workspaces/91ccf2c1-…/sessions/&lt;name&gt;.usage</code>，每行一次 provider 调用的 <code>input/output/cached/reasoning</code> 真值）。
 主数据会话 <code>20270101-231108</code>（11 次调用，无压缩），另有一个含压缩的会话 <code>20261230-123804</code>（19 条，见 §1.2 为何不能进拟合）。
 窗口 262,144（<code>.env</code> 的 responses 协议 + deepseek-flash）、触发线 0.80·window = 209,715。</p>

@@ -1,7 +1,16 @@
 use crate::message;
 use crate::token;
 
-/// The budget basis for the retained tail: 20% of the context window (`docs/compaction.md` 4.1).
+/// The **retained-tail** budget after compaction: 20% of the context window.
+///
+/// This is a budget for the **retained tail only** — the static prefix and the new summary are
+/// not subtracted from it (the measured static prefix is already ≈33.5k provider tokens = 32% of
+/// a 104,858 window, so a whole-request target at 0.20 would leave a negative tail). At the
+/// measured 104,858 window this is ≈21k provider tokens ≈ 63 KB of recent conversation.
+///
+/// A tail that does not fit this budget is not the budget's problem: an outsized tool-call
+/// payload (a `write` of a whole file) is expected to be elided to a pointer (see
+/// `docs/compaction.md`), not to be kept in full at the cost of dropping the rest of the tail.
 pub(super) const RETAIN_RATIO: f64 = 0.20;
 
 /// The threshold that triggers compaction: when this turn's (input + output) reaches
@@ -23,11 +32,11 @@ pub struct CompactionConfig {
     /// When this turn's usage `(input_tokens + output_tokens)` reaches
     /// `context_window * trigger_ratio`, compact before the next request.
     pub trigger_ratio: f64,
-    /// The budget basis for the retained tail (fraction of the context window, 0 < r < 1).
+    /// The budget for the **retained tail** (fraction of the context window, 0 < r < 1).
     /// Default `0.20`.
     ///
-    /// The tail kept after compaction (the recent conversation) is estimated against a token
-    /// budget of `context_window * retain_ratio`.
+    /// The messages kept verbatim after compaction may use up to `context_window * retain_ratio`
+    /// provider tokens. The static prefix and the new summary are **not** charged against it.
     pub retain_ratio: f64,
     /// The summary output template, **appended** after the caller's `compaction_instruction`.
     /// Default [`COMPACTION_TEMPLATE`] (structured XML + no speculation about "next steps").
@@ -212,12 +221,20 @@ fn background_len(messages: &[message::Message]) -> usize {
 /// Accumulate estimated tokens from the tail backwards until adding one more would exceed
 /// `budget`, giving the retained segment's start. Two corrections, **correctness over budget**:
 ///
-/// 1. **Keep at least one**: the last message unconditionally enters the retained segment, even if
-///    it alone exceeds the budget.
+/// 1. **An oversized tail message is dropped, not kept.** The walk stops before the first
+///    message that does not fit, even when nothing has been kept yet — so an assistant turn or
+///    tool result larger than the whole tail budget leaves `remain` empty instead of being
+///    pinned in every following request. (Before this rule, one 40.7k-token `write` call stayed
+///    retained across the compaction and made the post-compaction request *larger* than the
+///    pre-compaction one.)
 /// 2. **tool pairing**: the first message of the retained segment must not be a `Tool` result, or
 ///    an orphan `tool_call` appears and the API rejects the request with a 400. Roll back to the
-///    `Assistant{tool_calls}` that produced it; consecutive `Tool` results get swallowed into the
-///    retained segment together, so the pairing stays complete.
+///    `Assistant{tool_calls}` that produced it — **but only while that whole group still fits the
+///    budget**. When the group itself is what blew the budget (a 41k-token `write` call plus its
+///    one-line result), rolling back would pin the oversized group into every later request and
+///    compaction would free nothing, which is exactly rule 1's failure mode one level up. In that
+///    case the whole group goes into the compressed range: `cut` moves past its `Tool` results
+///    (possibly to `messages.len()`, leaving `remain` empty).
 ///
 /// **No extra constraint of "the cut must not cross the last `User`".** The real layout is
 /// `system, [history], USER(this turn's task), assistant(tool_calls), tool, tool, ...`, and the cut
@@ -229,7 +246,7 @@ fn background_len(messages: &[message::Message]) -> usize {
 pub fn plan_cut(
     messages: &[message::Message],
     budget: u64,
-    counter: &token::HeuristicCounter,
+    counter: &dyn token::TokenCounter,
 ) -> Option<CutPlan> {
     let head = background_len(messages);
     if head >= messages.len() {
@@ -239,9 +256,10 @@ pub fn plan_cut(
     let mut acc = 0u64;
     let mut cut = messages.len();
     for i in (head..messages.len()).rev() {
-        let cost = counter.estimate_message(&messages[i]);
-        // `acc > 0` keeps the first message unconditionally, implementing correction 1.
-        if acc > 0 && acc.saturating_add(cost) > budget {
+        let cost = counter.count_message(&messages[i]);
+        // Correction 1: no "keep at least one" — a single message that does not fit the
+        // budget is compressed instead of being pinned into every later request.
+        if acc.saturating_add(cost) > budget {
             break;
         }
         acc = acc.saturating_add(cost);
@@ -249,8 +267,25 @@ pub fn plan_cut(
     }
 
     // Correction 2: the retained segment must not start with a Tool result.
-    while cut > head && matches!(messages.get(cut), Some(message::Message::Tool { .. })) {
-        cut -= 1;
+    if matches!(messages.get(cut), Some(message::Message::Tool { .. })) {
+        let owner = (head..cut)
+            .rev()
+            .find(|&i| matches!(messages[i], message::Message::Assistant { .. }));
+        let group_cost = owner.map_or(u64::MAX, |a| {
+            (a..cut)
+                .map(|i| counter.count_message(&messages[i]))
+                .fold(0u64, u64::saturating_add)
+        });
+        match owner {
+            Some(a) if acc.saturating_add(group_cost) <= budget => cut = a,
+            _ => {
+                let mut j = cut;
+                while matches!(messages.get(j), Some(message::Message::Tool { .. })) {
+                    j += 1;
+                }
+                cut = j;
+            }
+        }
     }
 
     if cut <= head {

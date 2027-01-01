@@ -1,5 +1,6 @@
 use super::compaction::{CompactionConfig, CutPlan, plan_cut};
 use super::context::ContextProvider;
+use super::elide::{ElidePolicy, elide_oversized_payloads};
 use super::error::AgentError;
 use super::event::{AgentEvent, RunResult, StopReason};
 use super::prompt::{SystemPrompt, SystemPromptContext};
@@ -432,6 +433,21 @@ impl Agent {
             self.messages.push(user_message.clone());
             yield AgentEvent::MessageAdded(user_message);
 
+            // The previous round's tool calls / results are now part of the history: swap
+            // oversized payloads for pointers before anything measures or sends it, so the
+            // pre-send gate below sees the size that will actually go out.
+            self.elide_payloads();
+
+            // Pre-send gate: this turn's message is in, the request has not been built yet.
+            // The provider number is the truth but arrives only *after* a response, so a request
+            // that is already over the line (a huge tool result from the previous round, a
+            // session that grew while it was closed) would still be sent. Evaluated once per
+            // turn, before the loop: a compaction that turns out to be impossible clears the
+            // flag, and re-arming it inside the loop would spin.
+            if !self.compaction_pending && self.should_schedule_compaction_by_estimate() {
+                self.compaction_pending = true;
+            }
+
             let mut steps = 0usize;
             let mut recoveries = 0usize;
             let mut resuming = false;
@@ -471,6 +487,9 @@ impl Agent {
                     // compaction product, remain is this turn's conversation and tool chain.
                     start_index = start_index.min(self.messages.len());
                 }
+                // This round's tool call / result is in: elide before building the request (and
+                // before the estimate, which reads the same messages). Idempotent.
+                self.elide_payloads();
                 let mut active_messages = self.active_messages();
                 if resuming {
                     active_messages.push(message::Message::System {
@@ -670,7 +689,18 @@ impl Agent {
         })
     }
 
-    /// The current token budget for the retained tail: `context_window_tokens * 20%`.
+    /// The retained-tail budget, in **tokens** of the fixed estimator (`bytes / 3`), which is the
+    /// unit [`plan_cut`] walks in.
+    ///
+    /// This is the budget for the **tail only**: `retain_ratio · context_window`. The static
+    /// prefix ([`token::STATIC_PREFIX_TOKENS`]) and the new summary are not charged against it —
+    /// charging them would make the default 0.20 negative (the measured prefix alone is 33.5k
+    /// tokens of a 104,858 window). For that window the default leaves ≈21k provider tokens
+    /// (≈63 KB) of recent conversation.
+    ///
+    /// An outsized tool-call payload does not get a special exemption here: it is expected to be
+    /// elided to a pointer before the tail is measured (see `docs/compaction.md`), not kept in
+    /// full at the cost of the rest of the tail.
     ///
     /// Returns `None` when no window is configured (or it is 0), meaning **no compaction**.
     fn retain_budget(&self) -> Option<u64> {
@@ -684,35 +714,76 @@ impl Agent {
     /// configured, nothing compressible, or all messages already fit in the budget.
     fn compute_cut(&self, messages: &[message::Message]) -> Option<CutPlan> {
         let budget = self.retain_budget()?;
-        plan_cut(messages, budget, &self.token_counter)
+        plan_cut(messages, budget, &token::FixedByteCounter)
     }
 
-    fn should_schedule_compaction(&self, usage: &message::Usage) -> bool {
-        let Some(limit) = self
+    /// The inputs of the trigger test: `(window, trigger_ratio × 10000)`, or `None` when
+    /// compaction is disabled (no window, no compression instruction, out-of-range ratio).
+    ///
+    /// Both triggers below read the same gating, so "compaction is off" can never be true for
+    /// one of them and false for the other.
+    fn compaction_trigger(&self) -> Option<(u64, u128)> {
+        let limit = self
             .model_config
             .context_window_tokens
-            .filter(|&limit| limit > 0)
-        else {
-            return false;
-        };
+            .filter(|&limit| limit > 0)?;
         if self
             .compaction_instruction
             .as_deref()
             .is_none_or(|text| text.trim().is_empty())
         {
-            return false;
+            return None;
         }
-        // The next request will carry this turn's output. Use integer comparison to avoid float
-        // precision and overflow: threshold = limit * trigger_ratio, turned into the integer test
-        // (used / limit >= ratio).
-        let used = usage.input_tokens.saturating_add(usage.output_tokens);
         let ratio = self.compaction_config.trigger_ratio;
         if !(ratio > 0.0 && ratio <= 1.0) {
-            return false;
+            return None;
         }
         // Scale by 10000 for fixed-point comparison: 0.80 → 8000, avoiding f64 precision issues.
-        let scaled = (ratio * 10_000.0).round() as u128;
+        Some((limit, (ratio * 10_000.0).round() as u128))
+    }
+
+    /// Post-response trigger: provider-reported truth, `(input + output) ≥ ratio · window`.
+    ///
+    /// The next request will carry this turn's output, so `(input + output)` is what the next
+    /// request will cost before anything new is added.
+    fn should_schedule_compaction(&self, usage: &message::Usage) -> bool {
+        let Some((limit, scaled)) = self.compaction_trigger() else {
+            return false;
+        };
+        let used = usage.input_tokens.saturating_add(usage.output_tokens);
         (used as u128) * 10_000 >= (limit as u128) * scaled
+    }
+
+    /// Pre-send trigger: the fixed estimator, `33,500 + payload_bytes / 3 ≥ ratio · window`.
+    ///
+    /// This is the **same** threshold, measured one round earlier and with the local formula.
+    /// It needs no provider usage at all and no per-model correction constant: the static prefix
+    /// (system prompt + tool schemas + always-on injections) is inside the 33,500 intercept, so
+    /// the estimate is directly comparable with the whole window.
+    ///
+    /// Skipped when the window itself is not larger than the fixed prefix
+    /// ([`token::STATIC_PREFIX_TOKENS`]): there the intercept alone already exceeds the trigger,
+    /// so the gate would fire on every turn and could not tell "almost full" from "hopeless" —
+    /// compaction cannot shrink a fixed prefix, and the provider's own rejection is then the
+    /// honest answer.
+    fn should_schedule_compaction_by_estimate(&self) -> bool {
+        let Some((limit, scaled)) = self.compaction_trigger() else {
+            return false;
+        };
+        if limit <= token::STATIC_PREFIX_TOKENS {
+            return false;
+        }
+        let estimate = token::estimate_request_tokens(&self.active_history());
+        (estimate as u128) * 10_000 >= (limit as u128) * scaled
+    }
+
+    /// Swap oversized tool payloads in the working set for pointers to the file they came from.
+    ///
+    /// In place on `self.messages` (not on a copy): the pointer only pays off if the retained
+    /// tail and every later request shrink too, and compaction already rewrites this list, so the
+    /// prefix change costs no extra cache miss. See [`super::elide`].
+    fn elide_payloads(&mut self) {
+        elide_oversized_payloads(&mut self.messages, ElidePolicy::default());
     }
 
     /// Normal execution and compaction share the same working set; messages already replaced by a
@@ -826,6 +897,9 @@ impl Agent {
         client: &reqwest::Client,
     ) -> Result<(message::Usage, Option<message::Message>), AgentError> {
         // 1. Compute the cut and split into three segments.
+        // Oversized tool payloads become pointers first: the summary request is built from this
+        // history, so a 70 KB `write` body would otherwise be sent (and billed) one more time.
+        self.elide_payloads();
         let history = self.active_history();
         let Some(mut plan) = self.compute_cut(&history) else {
             // Nothing compressible (no window / only background left / already fits): no
