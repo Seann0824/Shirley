@@ -166,13 +166,23 @@ fn attach_products(
             || path.display().to_string(),
             |name| name.to_string_lossy().to_string(),
         );
+        let relative = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
         let _ = writeln!(
             text,
             "[file] {name} ({mime}, {} KB) - already shown to the human in the chat. Do not read \
              the bytes back; refer to it or let the human open it.",
             artifact.bytes / 1024
         );
-        parts.push(crate::artifact::part_for(&artifact, &name, artifact.bytes));
+        parts.push(crate::artifact::part_for_path(
+            &artifact,
+            &relative,
+            &name,
+            artifact.bytes,
+        ));
     }
 
     if parts.is_empty() {

@@ -1,0 +1,310 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Reinsman Eval Harness 架构设计图</title><style>
+:root{--bg:#0f1115;--bg2:#171a21;--ink:#e8eaf0;--muted:#9aa3b2;--line:#2b303b;--grid:#1e222b;
+--blue:#7aa2f7;--green:#4fd1a5;--amber:#e0af68;--purple:#8f7ae8;--red:#f2726f;}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.72 -apple-system,"PingFang SC","Noto Sans CJK SC",system-ui,sans-serif}
+.wrap{max-width:1040px;margin:0 auto;padding:44px 28px 80px}
+h1{font-size:29px;margin:0 0 6px;letter-spacing:.4px}
+h2{font-size:20px;margin:44px 0 12px;padding-top:14px;border-top:1px solid var(--line)}
+h3{font-size:16px;margin:26px 0 8px}
+.sub{color:var(--muted);font-size:13px;margin-bottom:26px}
+p{margin:10px 0} ul{margin:10px 0 10px 20px;padding:0} li{margin:6px 0}
+code{background:var(--bg2);padding:1px 6px;border-radius:4px;font-size:12.5px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.chart{width:100%;height:auto;margin:16px 0 8px;background:var(--bg2);border-radius:10px;padding:6px 4px}
+.tick{fill:var(--muted);font-size:10.5px;font-family:ui-monospace,Menlo,monospace}
+.mono{fill:var(--ink);font-size:11px;font-family:ui-monospace,Menlo,monospace}
+.lab{fill:var(--ink);font-size:12px}
+.lab2{fill:var(--ink);font-size:13px;font-weight:600}
+table{width:100%;border-collapse:collapse;font-size:13px;margin:14px 0}
+th,td{border-bottom:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:500}
+tbody tr:nth-child(even){background:var(--bg2)}
+.cap{color:var(--muted);font-size:12.5px;margin:2px 0 18px}
+.box{background:var(--bg2);border-left:3px solid var(--blue);border-radius:0 8px 8px 0;padding:12px 16px;margin:14px 0}
+.box.bad{border-left-color:var(--red)} .box.ok{border-left-color:var(--green)} .box.warn{border-left-color:var(--amber)}
+.tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid var(--line);color:var(--muted);margin-right:6px}
+.tag.p{color:var(--green);border-color:#22543f}
+.tag.v{color:var(--amber);border-color:#4a3a1e}
+.tag.s{color:var(--red);border-color:#4a2422}
+.tree{background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin:14px 0;
+font:12.5px/1.85 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink);overflow-x:auto}
+.tree i{color:var(--muted);font-style:normal}
+.tree b{color:var(--blue);font-weight:600}
+footer{color:var(--muted);font-size:12px;margin-top:48px;border-top:1px solid var(--line);padding-top:14px}
+</style></head><body><div class="wrap">
+
+<h1>Reinsman Eval Harness · 架构设计图</h1>
+<div class="sub">依据 <code>docs/eval-harness.md</code>（技术方案，<strong>尚未落地</strong>）· 同目录已落地的是 <code>docs/eval-locomo.md</code> 那条线 · 本图不来自猜测，每层都对应文档里的具体小节</div>
+
+<div class="box warn"><strong>先说清「harness」指什么。</strong>这里是<strong>评估用的 harness（Eval Harness）</strong>：用固定任务集反复跑 Reinsman 自己，产出可复现、可对比、可回归的分数。不是 Reinsman 作为 agent harness 的整体架构（那是 <code>docs/architecture.md</code>）。<br>
+<strong>再说清现状。</strong>整份设计里 <code>M0</code> 都没动工 —— 代码里只有另一条线（LoCoMo 记忆 eval）。所以下面画的是<strong>设计图</strong>，不是现状图；文末有一张「设计与代码对照表」，避免把图当事实。</div>
+
+<h2>0 一句话</h2>
+<p>把 Reinsman 自己当成 harness2 的 <strong>substrate</strong>，把任务集当成 <strong>benchmark</strong>，方法层只做四件事：<strong>跑 → 落盘 → 独立评分 → 出报告</strong>。三条硬边界撑住整套设计：<strong>跑的那一趟 answer-free</strong>、<strong>打分独立成另一趟</strong>、<strong>judge 失败是 None 不是 0</strong>。</p>
+
+<h2>1 三轴分层（最外层结构）</h2>
+<svg class="chart" viewBox="0 0 960 476" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" fill="#9aa3b2"/></marker></defs>
+
+<rect x="24" y="44" width="912" height="136" rx="10" fill="#7aa2f7" opacity="0.10"/>
+<rect x="24" y="44" width="912" height="136" rx="10" fill="none" stroke="#7aa2f7" opacity="0.55"/>
+<text x="40" y="70" class="lab2" fill="#7aa2f7">Method 层</text>
+<text x="122" y="70" class="tick">与任务集 / 被测对象都无关 —— 怎么跑、怎么落盘、怎么评分、怎么出报告（最稳定的一层）</text>
+
+<rect x="40" y="82" width="170" height="86" rx="8" fill="#0f1115" stroke="#2b303b"/>
+<text x="52" y="104" class="mono" fill="#7aa2f7">harness.rs</text>
+<text x="52" y="122" class="tick">HarnessSpec</text>
+<text x="52" y="140" class="tick">可编辑面 + 指纹</text>
+<text x="52" y="158" class="tick">变体名 base/prompt-v2</text>
+
+<rect x="218" y="82" width="170" height="86" rx="8" fill="#0f1115" stroke="#2b303b"/>
+<text x="230" y="104" class="mono" fill="#7aa2f7">runner.rs</text>
+<text x="230" y="122" class="tick">run_suite</text>
+<text x="230" y="140" class="tick">并发 · 超时 · 预算</text>
+<text x="230" y="158" class="tick">resume 按 run_id 跳过</text>
+
+<rect x="396" y="82" width="170" height="86" rx="8" fill="#0f1115" stroke="#2b303b"/>
+<text x="408" y="104" class="mono" fill="#7aa2f7">record.rs</text>
+<text x="408" y="122" class="tick">RunRecord</text>
+<text x="408" y="140" class="tick">磁盘布局 = 唯一事实</text>
+<text x="408" y="158" class="tick">Pending→Running→Done</text>
+
+<rect x="574" y="82" width="170" height="86" rx="8" fill="#0f1115" stroke="#2b303b"/>
+<text x="586" y="104" class="mono" fill="#7aa2f7">grade.rs</text>
+<text x="586" y="122" class="tick">Grader trait</text>
+<text x="586" y="140" class="tick">Deterministic / Judge</text>
+<text x="586" y="158" class="tick">独立一趟，runner 不碰</text>
+
+<rect x="752" y="82" width="170" height="86" rx="8" fill="#0f1115" stroke="#2b303b"/>
+<text x="764" y="104" class="mono" fill="#7aa2f7">report.rs</text>
+<text x="764" y="122" class="tick">Report</text>
+<text x="764" y="140" class="tick">按 task / domain 聚合</text>
+<text x="764" y="158" class="tick">--compare 逐 task diff</text>
+
+<line x1="240" y1="180" x2="240" y2="208" stroke="#9aa3b2" stroke-width="1.4" marker-end="url(#ah)"/>
+<text x="248" y="200" class="tick">驱动（调方法 → 拿结果）</text>
+<line x1="700" y1="180" x2="700" y2="208" stroke="#9aa3b2" stroke-width="1.4" marker-end="url(#ah)"/>
+<text x="708" y="200" class="tick">取任务 · 收产物</text>
+
+<rect x="24" y="214" width="450" height="170" rx="10" fill="#4fd1a5" opacity="0.10"/>
+<rect x="24" y="214" width="450" height="170" rx="10" fill="none" stroke="#4fd1a5" opacity="0.55"/>
+<text x="40" y="240" class="lab2" fill="#4fd1a5">Substrate 层</text>
+<text x="140" y="240" class="tick">eval/substrate.rs　被测对象 = Reinsman 自己</text>
+<text x="40" y="270" class="mono">surface() → HarnessSpec</text>
+<text x="330" y="270" class="tick">可编辑面的自述</text>
+<text x="40" y="294" class="mono">materialise() → Agent</text>
+<text x="330" y="294" class="tick">临时 workspace + 变体</text>
+<text x="40" y="318" class="mono">execute() → Trajectory</text>
+<text x="330" y="318" class="tick">消费 run_stream 事件</text>
+<text x="40" y="342" class="mono">read_trajectory()</text>
+<text x="330" y="342" class="tick">交给 grader 的证据入口</text>
+<text x="40" y="368" class="tick">换任务集 / 换被测配置都不用改这一层以上的调度逻辑</text>
+
+<rect x="498" y="214" width="438" height="170" rx="10" fill="#e0af68" opacity="0.10"/>
+<rect x="498" y="214" width="438" height="170" rx="10" fill="none" stroke="#e0af68" opacity="0.55"/>
+<text x="514" y="240" class="lab2" fill="#e0af68">Benchmark 层</text>
+<text x="612" y="240" class="tick">eval/bench/*.rs　任务集 = 数据 + 适配器</text>
+<text x="514" y="270" class="mono">tasks() · task_prompt() · task_files()</text>
+<text x="514" y="294" class="mono">validate() · deliverables() · score()</text>
+<text x="514" y="322" class="tick">local.rs —— 本地 coding 任务集（默认，基于 Agent.md 场景）</text>
+<text x="514" y="346" class="tick">jobbench.rs —— 可选适配</text>
+<text x="514" y="368" class="tick">换一套 coding task 只改这一层</text>
+
+<rect x="24" y="404" width="450" height="58" rx="10" fill="#8f7ae8" opacity="0.10"/>
+<rect x="24" y="404" width="450" height="58" rx="10" fill="none" stroke="#8f7ae8" opacity="0.5"/>
+<text x="40" y="430" class="lab2">SDK Agent::run_stream() → AgentEvent 流</text>
+<text x="40" y="448" class="tick">被测对象。评测语义全在 eval/ 里，SDK 公共契约一个都不改</text>
+
+<rect x="498" y="404" width="438" height="58" rx="10" fill="#e0af68" opacity="0.10"/>
+<rect x="498" y="404" width="438" height="58" rx="10" fill="none" stroke="#e0af68" opacity="0.5"/>
+<text x="514" y="430" class="lab2">任务数据：task.prompt（answer-free）+ files</text>
+<text x="514" y="448" class="tick">评分标准只在 grader 里，绝不落进 task.md / meta.json</text>
+
+<line x1="240" y1="384" x2="240" y2="400" stroke="#9aa3b2" stroke-width="1.4" marker-end="url(#ah)"/>
+<line x1="700" y1="384" x2="700" y2="400" stroke="#9aa3b2" stroke-width="1.4" marker-end="url(#ah)"/>
+</svg>
+<p class="cap">图 1　三轴解耦（照搬 harness2，映射到 Reinsman）。<strong>竖着看是依赖方向</strong>：Method 依赖 Substrate + Benchmark，反过来不依赖；<strong>横着看是可变性</strong>：越靠下越常换（换任务集、换 prompt 变体），越靠上越稳定。这就是它值得先切一刀的理由 —— 开发期真正天天换的是任务集和被测配置。</p>
+
+<h2>2 一次评测的完整数据流</h2>
+<svg class="chart" viewBox="0 0 960 396" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah2" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" fill="#9aa3b2"/></marker></defs>
+
+<rect x="24" y="52" width="168" height="96" rx="9" fill="#7aa2f7" opacity="0.12"/>
+<rect x="24" y="52" width="168" height="96" rx="9" fill="none" stroke="#7aa2f7" opacity="0.6"/>
+<text x="36" y="76" class="lab2" fill="#7aa2f7">① 入口</text>
+<text x="36" y="100" class="tick">Mode::Eval</text>
+<text x="36" y="118" class="tick">eval::run_eval(args)</text>
+<text x="36" y="136" class="tick">--suite / --k / --harness</text>
+
+<rect x="210" y="52" width="168" height="96" rx="9" fill="#7aa2f7" opacity="0.12"/>
+<rect x="210" y="52" width="168" height="96" rx="9" fill="none" stroke="#7aa2f7" opacity="0.6"/>
+<text x="222" y="76" class="lab2" fill="#7aa2f7">② preflight 体检</text>
+<text x="222" y="100" class="tick">HarnessSpec 合法</text>
+<text x="222" y="118" class="tick">model 可构造</text>
+<text x="222" y="136" class="tick">grader 可达 · 否则拒跑</text>
+
+<rect x="396" y="52" width="168" height="96" rx="9" fill="#7aa2f7" opacity="0.12"/>
+<rect x="396" y="52" width="168" height="96" rx="9" fill="none" stroke="#7aa2f7" opacity="0.6"/>
+<text x="408" y="76" class="lab2" fill="#7aa2f7">③ task × k 重复</text>
+<text x="408" y="100" class="tick">建临时 workspace</text>
+<text x="408" y="118" class="tick">写 task.files / setup</text>
+<text x="408" y="136" class="tick">Semaphore 并发 2–4</text>
+
+<rect x="582" y="52" width="168" height="96" rx="9" fill="#4fd1a5" opacity="0.12"/>
+<rect x="582" y="52" width="168" height="96" rx="9" fill="none" stroke="#4fd1a5" opacity="0.6"/>
+<text x="594" y="76" class="lab2" fill="#4fd1a5">④ 跑 Agent</text>
+<text x="594" y="100" class="tick">HarnessSpec → Agent</text>
+<text x="594" y="118" class="tick">run_stream 消费事件</text>
+<text x="594" y="136" class="tick">→ Step Action/Obs</text>
+
+<rect x="768" y="52" width="168" height="96" rx="9" fill="#4fd1a5" opacity="0.12"/>
+<rect x="768" y="52" width="168" height="96" rx="9" fill="none" stroke="#4fd1a5" opacity="0.6"/>
+<text x="780" y="76" class="lab2" fill="#4fd1a5">⑤ 落盘证据</text>
+<text x="780" y="100" class="tick">meta.json · task.md</text>
+<text x="780" y="118" class="tick">trajectory.md</text>
+<text x="780" y="136" class="tick">workspace/ 快照</text>
+
+<line x1="192" y1="100" x2="206" y2="100" stroke="#9aa3b2" stroke-width="1.5" marker-end="url(#ah2)"/>
+<line x1="378" y1="100" x2="392" y2="100" stroke="#9aa3b2" stroke-width="1.5" marker-end="url(#ah2)"/>
+<line x1="564" y1="100" x2="578" y2="100" stroke="#9aa3b2" stroke-width="1.5" marker-end="url(#ah2)"/>
+<line x1="750" y1="100" x2="764" y2="100" stroke="#9aa3b2" stroke-width="1.5" marker-end="url(#ah2)"/>
+
+<rect x="24" y="170" width="912" height="44" rx="8" fill="#f2726f" opacity="0.08"/>
+<rect x="24" y="170" width="912" height="44" rx="8" fill="none" stroke="#f2726f" stroke-dasharray="6 5" opacity="0.75"/>
+<text x="480" y="197" class="lab" fill="#f2726f" text-anchor="middle">硬边界：runner 绝不调用 grader —— 这一趟 answer-free（task.md / meta.json 不写评分标准）</text>
+
+<line x1="164" y1="214" x2="164" y2="228" stroke="#9aa3b2" stroke-width="1.5" stroke-dasharray="4 4" marker-end="url(#ah2)"/>
+<text x="172" y="226" class="tick">独立第二趟：只读磁盘上的 record</text>
+
+<rect x="24" y="232" width="280" height="96" rx="9" fill="#e0af68" opacity="0.12"/>
+<rect x="24" y="232" width="280" height="96" rx="9" fill="none" stroke="#e0af68" opacity="0.6"/>
+<text x="36" y="256" class="lab2" fill="#e0af68">⑥ grade_suite</text>
+<text x="36" y="280" class="tick">只遍历 status=Done 的 record</text>
+<text x="36" y="298" class="tick">产物从 workspace/ 里取</text>
+<text x="36" y="316" class="tick">与「跑」完全解耦的一趟</text>
+
+<rect x="334" y="232" width="280" height="96" rx="9" fill="#e0af68" opacity="0.12"/>
+<rect x="334" y="232" width="280" height="96" rx="9" fill="none" stroke="#e0af68" opacity="0.6"/>
+<text x="346" y="256" class="lab2" fill="#e0af68">⑦ Grader 两实现</text>
+<text x="346" y="280" class="tick">Deterministic：不过 = 真 0.0</text>
+<text x="346" y="298" class="tick">Judge：judge 挂 / 产物不可读</text>
+<text x="346" y="316" class="tick">→ None（没测成，不进分母）</text>
+
+<rect x="644" y="232" width="292" height="96" rx="9" fill="#7aa2f7" opacity="0.12"/>
+<rect x="644" y="232" width="292" height="96" rx="9" fill="none" stroke="#7aa2f7" opacity="0.6"/>
+<text x="656" y="256" class="lab2" fill="#7aa2f7">⑧ Report / 门禁</text>
+<text x="656" y="280" class="tick">按 task / domain / harness 聚合</text>
+<text x="656" y="298" class="tick">--compare 逐 task 出分数差</text>
+<text x="656" y="316" class="tick">report.md + report.json（给 CI 比阈值）</text>
+
+<line x1="304" y1="280" x2="330" y2="280" stroke="#9aa3b2" stroke-width="1.5" marker-end="url(#ah2)"/>
+<line x1="614" y1="280" x2="640" y2="280" stroke="#9aa3b2" stroke-width="1.5" marker-end="url(#ah2)"/>
+
+<text x="24" y="356" class="tick">分母语义：平均分 = sum(score where is_some) / count(score is_some) ——「未测成」单列，不拉低平均分，也不当成 0</text>
+<text x="24" y="378" class="tick">resume：run_id = task_id + harness.fingerprint + model + 第 k 次 → 已 Done 的直接跳过；预算超限剩余标 Skipped</text>
+</svg>
+<p class="cap">图 2　上半行是「跑」（runner），下半行是「评」（grader），中间那条红色虚线是<strong>硬边界</strong>而不是流程步骤。runner 从不知道评分标准是什么、也不知道任务该得几分；评分只读磁盘上已经冻结的证据。<strong>这条分离不是为了好看</strong>：将来要做盲选 / 行为对比（§10 的 P3），前提就是「跑」这一趟根本没见过分数。</p>
+
+<h2>3 Harness 注入 seam（设计里最关键的一块）</h2>
+<svg class="chart" viewBox="0 0 960 380" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah3" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" fill="#9aa3b2"/></marker></defs>
+
+<rect x="24" y="44" width="310" height="290" rx="10" fill="#7aa2f7" opacity="0.10"/>
+<rect x="24" y="44" width="310" height="290" rx="10" fill="none" stroke="#7aa2f7" opacity="0.55"/>
+<text x="40" y="72" class="lab2" fill="#7aa2f7">HarnessSpec（可编辑面）</text>
+<text x="40" y="92" class="tick">对应 harness2 的 SurfaceSpec + Tree</text>
+<text x="40" y="120" class="mono">name — base / prompt-v2</text>
+<text x="40" y="144" class="mono">system_prompt_override</text>
+<text x="40" y="168" class="mono">skills_dir — 另一套 skill 目录</text>
+<text x="40" y="192" class="mono">tool_filter — ToolSelection</text>
+<text x="40" y="216" class="mono">model_config / compression</text>
+<text x="40" y="240" class="mono">fingerprint — 上面的稳定 hash</text>
+<text x="40" y="272" class="tick">指纹的两个用途：</text>
+<text x="40" y="292" class="tick">① 写进 meta.json，A/B 时确认「只差 harness」</text>
+<text x="40" y="312" class="tick">② 缓存：同一 (task, fp, model) 可复用</text>
+
+<rect x="420" y="110" width="212" height="150" rx="10" fill="#171a21" stroke="#2b303b"/>
+<text x="436" y="140" class="lab2">AgentFactory</text>
+<text x="436" y="166" class="mono">build_agent_with_harness</text>
+<text x="436" y="190" class="tick">新增方法，唯一侵入点</text>
+<text x="436" y="214" class="tick">其余字段透传给</text>
+<text x="436" y="234" class="mono">build_agent_with()</text>
+
+<rect x="690" y="44" width="246" height="140" rx="10" fill="#4fd1a5" opacity="0.10"/>
+<rect x="690" y="44" width="246" height="140" rx="10" fill="none" stroke="#4fd1a5" opacity="0.55"/>
+<text x="704" y="72" class="lab2" fill="#4fd1a5">被覆盖 / 变体轴</text>
+<text x="704" y="100" class="mono">SystemPrompt::from(override)</text>
+<text x="704" y="124" class="mono">SkillCatalog(skills_dir)</text>
+<text x="704" y="148" class="mono">ToolManager(tool_filter)</text>
+<text x="704" y="172" class="mono">ModelConfig / Compression</text>
+
+<rect x="690" y="204" width="246" height="130" rx="10" fill="#171a21" stroke="#2b303b"/>
+<text x="704" y="232" class="lab2" fill="#9aa3b2">产品固定面（原样保留）</text>
+<text x="704" y="258" class="tick">memory curator + recall</text>
+<text x="704" y="280" class="tick">todo ledger / subagent</text>
+<text x="704" y="302" class="tick">SDK 公共契约：零改动</text>
+<text x="704" y="324" class="tick">默认行为不变</text>
+
+<line x1="334" y1="186" x2="416" y2="186" stroke="#9aa3b2" stroke-width="1.5" marker-end="url(#ah3)"/>
+<line x1="632" y1="170" x2="686" y2="120" stroke="#9aa3b2" stroke-width="1.5" marker-end="url(#ah3)"/>
+<line x1="632" y1="206" x2="686" y2="250" stroke="#9aa3b2" stroke-width="1.5" stroke-dasharray="4 4" marker-end="url(#ah3)"/>
+
+<text x="24" y="360" class="tick">为什么必须有这个 seam：system prompt 目前是 prompt.rs 里 include_str! 编译期嵌进去的，不引入 HarnessSpec 就只能测「一个固定的 Reinsman」，A/B 无从谈起</text>
+</svg>
+<p class="cap">图 3　评测要能横向比，就必须能在<strong>运行时</strong>换 harness。现实约束是：prompt 编译期嵌入（只能整段替换正文）、skills 本来就是运行时扫描目录（天然可换）、tools/model/max_steps 已有 <code>build_agent_with</code> 可以覆盖。所以 <code>HarnessSpec</code> 只把这三块再收拢一次，落在 <code>bootstrap.rs</code> 一个新增方法上 —— <strong>不动 SDK，默认行为不变</strong>。</p>
+
+<h2>4 磁盘布局（证据落盘，按需读）</h2>
+<div class="tree">&lt;state&gt;/reinsman/evals/&lt;suite&gt;/&lt;run_id&gt;/
+├── <b>meta.json</b>        <i># RunRecord：run_id / task_id / harness（含 fingerprint）/ model / status</i>
+├── <b>task.md</b>          <i># 任务原文 —— answer-free，不含任何评分标准或期望答案</i>
+├── <b>trajectory.md</b>    <i># 统一语法渲染的完整轨迹（不裁剪）：[ACTION] / [OBSERVATION] / [ERROR]</i>
+├── <b>workspace/</b>       <i># agent 产出的文件快照，deliverables 只从这里面取</i>
+└── <b>grade.json</b>       <i># GradeResult：graded_by / score(Option) / passed / detail / graded_at_ms</i>
+</div>
+<p>三个要点：<strong>① 唯一事实在磁盘上</strong>，内存里不存第二份，resume 只扫目录；<strong>② answer-free 是硬约束</strong>，泄题路径被结构性地堵死（评分标准只活在 grader 代码里）；<strong>③ 渐进披露</strong>，轨迹/产物是文件，评分和复查时按需读，不塞进上下文 —— 跟 skills 的 Tier3 一个思路。</p>
+<div class="box ok"><strong>分母语义（照抄 harness2 的 Scored.graded）</strong><br>
+<code>平均分 = sum(score where score.is_some()) / count(score.is_some())</code><br>
+<code>None</code> = 没测成（judge 挂 / 产物不可读），单列「未测成数」，<strong>不拉低平均分，也不当成 0</strong>。这与 SDK 里 <code>Usage</code> 区分「没报」和「报 0」是同一条原则。</div>
+
+<h2>5 六条硬约束（改设计前先对一遍）</h2>
+<table><thead><tr><th>约束</th><th>落点</th><th>破了会怎样</th></tr></thead><tbody>
+<tr><td><strong>跑不打分</strong></td><td>runner 里根本不出现 grader</td><td>跑的那一趟见到分数 → 泄题、过拟合，盲选/行为对比以后也做不了</td></tr>
+<tr><td><strong>打分独立一趟</strong></td><td><code>grade_suite</code> 只读磁盘 record</td><td>「跑崩了」和「跑得差」混在一起，无法单独重评</td></tr>
+<tr><td><strong>judge 失败 = None</strong></td><td><code>GradeResult.score: Option&lt;f64&gt;</code></td><td>拿 0 顶替 → 分母被污染，平均分变成噪声</td></tr>
+<tr><td><strong>answer-free</strong></td><td><code>task.md</code> / <code>meta.json</code> 不写评分标准</td><td>任务文件即泄题，A/B 结果不可信</td></tr>
+<tr><td><strong>先体检再花钱</strong></td><td>preflight：spec / model / grader 三项</td><td>跑完 30 个 rollout 才发现 judge 没配，钱白花</td></tr>
+<tr><td><strong>预算护栏</strong></td><td><code>EvalBudget{max_rollouts,max_cost_usd,max_wall_secs}</code></td><td>eval 是个能烧穿钱包的后台任务</td></tr>
+</tbody></table>
+<p>附带两条安全面：rollout 走现有 <code>Sandbox</code>（<code>ProcessBackend</code>，<strong>诚实报 degraded</strong>）+ 临时 workspace；产物路径经 <code>WorkSpace::resolve</code> 校验，deliverables 出不了 <code>workspace/</code>。eval 目录不落 api_key，<code>meta.json</code> 只存 model 名与 endpoint 指纹。</p>
+
+<h2>6 设计与代码对照表（别把图当现状）</h2>
+<p><strong>结论：这份设计（M0–M3）一行代码都没落。</strong>现在 <code>crates/reinsman/src/eval/</code> 里跑的是另一条线 —— LoCoMo 记忆 eval。两者共用一个 <code>eval/</code> 目录，但目标、流程、数据结构都不重叠。</p>
+<table><thead><tr><th>设计里的文件</th><th>真实代码</th><th>状态</th></tr></thead><tbody>
+<tr><td><code>eval/runner.rs</code> / <code>record.rs</code> / <code>grade.rs</code> / <code>report.rs</code> / <code>harness.rs</code> / <code>substrate.rs</code> / <code>bench/</code></td><td>不存在</td><td><span class="tag s">未落地</span></td></tr>
+<tr><td><code>HarnessSpec</code> / <code>build_agent_with_harness</code></td><td>不存在（只有 <code>bootstrap.rs:326</code> 的 <code>build_agent_with</code>）</td><td><span class="tag s">未落地</span></td></tr>
+<tr><td>入口：新增 <code>Mode::Eval</code> 分支</td><td><strong>走了另一条路</strong>：独立 bin <code>reinsman-eval</code>（feature <code>eval</code>，<code>src/eval_main.rs</code> → <code>reinsman::run_eval()</code>）</td><td><span class="tag v">已偏离</span></td></tr>
+<tr><td>—</td><td><code>eval/mod.rs</code>：CLI 三个子命令 <code>locomo</code> / <code>porter</code> / <code>score</code>；退出码 0 通过 / 1 门禁触发 / 2 跑崩</td><td><span class="tag p">已落地</span></td></tr>
+<tr><td>—</td><td><code>eval/locomo/{mod,run,report}.rs</code>：<code>ingest → curate → QA → LLM judge</code>；逐 case 判 <code>CORRECT/INCORRECT</code>，<strong>不算聚合分</strong>，门禁按 case 比 baseline</td><td><span class="tag p">已落地</span></td></tr>
+<tr><td>—</td><td><code>eval/porter.rs</code> + <code>eval/score.rs</code>：官方 <code>evaluation.py</code> 的 F1 / PorterStemmer 移植（只写进 out-file，不作为报告口径）</td><td><span class="tag p">已落地</span></td></tr>
+</tbody></table>
+<div class="box warn"><strong>设计里有一处前提已经过期，如果要开工得先改它。</strong>§4 写「Reinsman 目前是单 bin、无 <code>lib.rs</code>，所以 eval 不能做独立 <code>[[bin]]</code>，必须新增 <code>Mode::Eval</code>」—— 现在 crate 已经是 lib + 薄 bin（<code>lib.rs</code> 门面 + <code>main.rs</code> 五行壳），eval 也正是这么落地的（feature-gated 的第十个 bin）。所以 <code>Mode::Eval</code> 那条改动理由已经不成立，开工时按现状直接走独立 bin 就行。</div>
+
+<h2>7 里程碑（文档里的 M0–M3）</h2>
+<table><thead><tr><th>里程碑</th><th>交付</th><th>验收</th></tr></thead><tbody>
+<tr><td><strong>M0 骨架</strong></td><td><code>task/suite</code> + <code>ReinsmanSubstrate</code>（materialise / execute / read_trajectory）+ <code>runner</code> 单任务 + 轨迹落盘</td><td>1 个本地 task 跑通，产出 <code>trajectory.md</code> + <code>workspace/</code> + <code>meta.json</code>；全程不调 grader</td></tr>
+<tr><td><strong>M1 确定性评分</strong></td><td><code>DeterministicGrader</code> + <code>grade_suite</code> + <code>report</code>（md/json）</td><td>5 个 task 的本地 suite 跑完出报告，同输入两次结果一致</td></tr>
+<tr><td><strong>M2 A/B + judge</strong></td><td><code>JudgeGrader</code>（None-on-failure）+ <code>HarnessSpec</code> 变体 + <code>--compare</code> + <code>EvalBudget</code> + preflight</td><td>能比 prompt-v1/v2 或 skills 开/关；judge 挂时报告写「未测成」而不是 0；超预算自动停</td></tr>
+<tr><td><strong>M3（可选）</strong></td><td><code>selection.rs</code>：盲选 / 行为对比</td><td>多候选匿名盲选并给理由，<strong>score 不参与选择</strong></td></tr>
+</tbody></table>
+<p>配套单测（并入 <code>docs/testing.md</code> 的测试面）：fingerprint 稳定性、<code>RunRecord</code> round-trip、judge 失败 → <code>score=None</code>（用假 judge）、runner 超时/预算截断、report 分母语义。</p>
+
+<h2>8 留白（明确不做，别顺手加进来）</h2>
+<ul>
+<li><strong>不做 harness2 的递归自优化主回路</strong>（Propose–Probe–Compose、4k rollouts、离线树搜索）。本设计只做「固定 harness 的评估」。</li>
+<li><strong>不做产品化在线评测</strong>（用户每次会话都打分）。这是开发 / CI 期能力。</li>
+<li><strong>不引新协议、不改 SDK 公共契约</strong>。eval 是应用层能力，跟 <code>todo</code> / <code>memory</code> / <code>skills</code> 同级。</li>
+<li><strong>P3 盲选 / P4 经验沉淀</strong>：都需要「可重放 + 多次 rollout」，只有离线 eval 集成熟之后才有意义。</li>
+</ul>
+
+<footer>图 1–图 3 由 <code>docs/eval-harness.md</code> §3 / §5 / §6 / §7 直接转写，代码现状以 <code>crates/reinsman/src/eval/</code> 实际文件为准（核对日：本轮会话）。设计文档里的 <code>M0</code> 尚未开工，文中「未落地」「已偏离」两个标记别忽略。</footer>
+</div></body></html>

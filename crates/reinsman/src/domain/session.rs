@@ -18,7 +18,7 @@ use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use reinsman_sdk::Message;
+use reinsman_sdk::{Message, Usage};
 use serde::{Deserialize, Serialize};
 
 /// Storage abstraction for session logs.
@@ -39,6 +39,15 @@ pub trait SessionStore: Send + Sync {
     ///
     /// Does nothing when `len` is not smaller than the current length (idempotent, avoids out-of-bounds).
     fn truncate(&self, len: usize) -> Result<(), SessionError>;
+
+    /// Append one provider-reported usage record to the session's usage sidecar (`<name>.usage`).
+    ///
+    /// Separate from [`SessionStore::append`]: usage is **diagnostic truth**, not conversation content -- it never
+    /// enters the message log (`load` must not see it), and a failure to record it must not poison the turn.
+    /// The default implementation is a no-op, so backends without sidecar support (and test doubles) need no change.
+    fn append_usage(&self, _record: &UsageRecord) -> Result<(), SessionError> {
+        Ok(())
+    }
 }
 
 /// Session storage failure.
@@ -57,6 +66,32 @@ pub enum SessionError {
     /// An error reported by the storage backend itself (e.g. a SQL failure), with free-text details.
     #[error("[session storage error]: {0}")]
     Backend(String),
+}
+
+/// One provider-reported usage record (one model call), written as one line of the `<name>.usage` sidecar.
+///
+/// This is the **truth source** for calibrating the local token heuristic: the message log only holds messages,
+/// so the provider's own `input_tokens` / cache split can only be learned by recording what it reported per call.
+/// Fields:
+///
+/// - `at_ms`: wall-clock unix milliseconds (ordering / aligning against the log and other timelines)
+/// - `model`: the model name in effect when the call ran (`None` when unknown)
+/// - `compaction`: `true` for the usage of a compaction call (its input is the compacted range, not the request
+///   context, so analysis must not mix it with normal rounds)
+/// - the flattened [`Usage`] fields (`input_tokens` / `output_tokens` / the cache fields / `reasoning_tokens`)
+///
+/// Storage is JSONL (one record per line) in a **sidecar with a non-`.jsonl` extension**, because the session
+/// catalog lists sessions by the `.jsonl` extension (`FileSessionCatalog::list`) -- a `*.jsonl` sidecar would
+/// show up there as a bogus session.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UsageRecord {
+    pub at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub compaction: bool,
+    #[serde(flatten)]
+    pub usage: Usage,
 }
 
 /// JSONL session log: one `Message` per line.
@@ -85,6 +120,11 @@ impl JsonlSessionStore {
             path,
             file: Mutex::new(file),
         })
+    }
+
+    /// Sidecar path for provider usage records: `<name>.usage` (JSONL content, next to the message log).
+    fn usage_path(&self) -> PathBuf {
+        self.path.with_extension("usage")
     }
 
     /// Read the full log (line-by-line deserialization). Blank lines are skipped.
@@ -164,6 +204,22 @@ impl SessionStore for JsonlSessionStore {
             log.truncate(len);
             self.rewrite_locked(&mut guard, &log)?;
         }
+        Ok(())
+    }
+
+    fn append_usage(&self, record: &UsageRecord) -> Result<(), SessionError> {
+        let line = serde_json::to_string(record)
+            .map_err(|e| SessionError::Backend(format!("failed to serialize usage record: {e}")))?;
+        let mut buf = line.into_bytes();
+        buf.push(b'\n');
+        // Opened per write: a usage record is one tiny line per model call, so the open cost is
+        // negligible and no second long-lived handle needs its own lock.
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.usage_path())?;
+        file.write_all(&buf)?;
+        file.flush()?;
         Ok(())
     }
 }
@@ -311,6 +367,12 @@ impl SessionStore for LazySessionStore {
             // No log before materialization, so truncation is a no-op (idempotent, consistent with the contract).
             None => Ok(()),
         }
+    }
+
+    fn append_usage(&self, record: &UsageRecord) -> Result<(), SessionError> {
+        // Usage only ever arrives after a message was appended (the first `append` materializes), but
+        // going through `materialize` keeps the invariant local: no sidecar without its log.
+        self.materialize()?.append_usage(record)
     }
 }
 
@@ -564,6 +626,11 @@ impl FileSessionCatalog {
     /// Title sidecar path: `<name>.title` (plain text).
     fn title_path_for(&self, name: &str) -> PathBuf {
         self.dir.join(format!("{name}.title"))
+    }
+
+    /// Usage sidecar path: `<name>.usage` (JSONL content, one `UsageRecord` per line).
+    fn usage_path_for(&self, name: &str) -> PathBuf {
+        self.dir.join(format!("{name}.usage"))
     }
 
     /// Read the session title (returns `None` when unnamed).
@@ -877,6 +944,8 @@ impl SessionCatalog for FileSessionCatalog {
         let _ = std::fs::remove_file(self.dir.join(format!("{name}.model.json")));
         // The title sidecar is subordinate to the log: without the log it is meaningless, so delete it too (best-effort).
         let _ = std::fs::remove_file(self.title_path_for(name));
+        // Same for the usage sidecar (diagnostic data tied to this session's log).
+        let _ = std::fs::remove_file(self.usage_path_for(name));
         Ok(())
     }
 
@@ -919,6 +988,11 @@ impl SessionCatalog for FileSessionCatalog {
         let title = self.title_path_for(name);
         if title.exists() {
             let _ = std::fs::rename(&title, dest_dir.join(format!("{name}.title")));
+        }
+        // Usage sidecar travels with the log (best-effort, same as the title).
+        let usage = self.usage_path_for(name);
+        if usage.exists() {
+            let _ = std::fs::rename(&usage, dest_dir.join(format!("{name}.usage")));
         }
         Ok(())
     }
@@ -1155,6 +1229,59 @@ mod tests {
         assert_eq!(log.len(), 2);
         let _ = std::fs::remove_file(&path);
     }
+
+    fn sample_usage() -> UsageRecord {
+        UsageRecord {
+            at_ms: 1_700_000_000_123,
+            model: Some("deepseek-flash".to_owned()),
+            compaction: false,
+            usage: Usage {
+                input_tokens: 10_000,
+                output_tokens: 500,
+                cached_input_tokens: Some(9_000),
+                cache_reported_input_tokens: Some(10_000),
+                reasoning_tokens: Some(120),
+            },
+        }
+    }
+
+    #[test]
+    fn append_usage_writes_sidecar_without_touching_the_log() {
+        let path = tmp_path("usage");
+        let usage_path = path.with_extension("usage");
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&usage_path);
+        let store = JsonlSessionStore::open(&path).unwrap();
+        store.append(&user("hi")).unwrap();
+        store.append_usage(&sample_usage()).unwrap();
+        store
+            .append_usage(&UsageRecord {
+                compaction: true,
+                model: None,
+                ..sample_usage()
+            })
+            .unwrap();
+        // The message log only ever holds messages; usage never leaks into `load()`.
+        assert_eq!(store.load().unwrap().len(), 1);
+        // The sidecar is JSONL: one record per line, flattened usage fields included.
+        let text = std::fs::read_to_string(&usage_path).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 2);
+        let first: UsageRecord = serde_json::from_str(lines[0]).unwrap();
+        assert_eq!(first.at_ms, 1_700_000_000_123);
+        assert_eq!(first.model.as_deref(), Some("deepseek-flash"));
+        assert!(!first.compaction);
+        assert_eq!(first.usage.input_tokens, 10_000);
+        assert_eq!(first.usage.output_tokens, 500);
+        assert_eq!(first.usage.cached_input_tokens, Some(9_000));
+        assert_eq!(first.usage.reasoning_tokens, Some(120));
+        let second: UsageRecord = serde_json::from_str(lines[1]).unwrap();
+        assert!(second.compaction);
+        assert!(second.model.is_none());
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&usage_path);
+    }
+
     fn tmp_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "reinsman_catalog_{tag}_{}_{:?}",
@@ -1267,6 +1394,49 @@ mod tests {
         // Deleting again errors (already gone).
         assert!(catalog.delete(&entry.name).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn usage_sidecar_is_never_listed_as_a_session() {
+        let dir = tmp_dir("usage_list");
+        let catalog = FileSessionCatalog::new(&dir);
+        let (entry, store) = catalog.create().unwrap();
+        store.append(&user("hello")).unwrap();
+        store.append_usage(&sample_usage()).unwrap();
+        assert!(catalog.usage_path_for(&entry.name).exists());
+        // A `.usage` sidecar uses a non-`.jsonl` extension, so the catalog scan must not see it.
+        let listed = catalog.list().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name, entry.name);
+        assert_eq!(
+            catalog.latest_name().unwrap().as_deref(),
+            Some(entry.name.as_str())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn catalog_delete_and_move_to_carry_the_usage_sidecar() {
+        let dir = tmp_dir("usage_sidecar");
+        let dest = tmp_dir("usage_sidecar_dest");
+        let catalog = FileSessionCatalog::new(&dir);
+        let (entry, store) = catalog.create().unwrap();
+        store.append(&user("hello")).unwrap();
+        store.append_usage(&sample_usage()).unwrap();
+        let usage_path = catalog.usage_path_for(&entry.name);
+        assert!(usage_path.exists());
+        // Project move carries the sidecar next to its log.
+        let dest_sessions = dest.join("sessions");
+        catalog.move_to(&entry.name, &dest_sessions).unwrap();
+        let moved_usage = dest_sessions.join(format!("{}.usage", entry.name));
+        assert!(moved_usage.exists());
+        assert!(!usage_path.exists());
+        // Deleting the session removes the sidecar too (from the catalog that now owns it).
+        let dest_catalog = FileSessionCatalog::new(&dest);
+        dest_catalog.delete(&entry.name).unwrap();
+        assert!(!moved_usage.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dest);
     }
 
     #[test]

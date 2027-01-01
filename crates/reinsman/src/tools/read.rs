@@ -186,7 +186,7 @@ pub async fn read(
             // transcript: park them in the artifact jail and hand the render channel a part that
             // points at them. The model gets a one-line description instead of a base64 blob
             // (`docs/render-parts.md`).
-            if let Some(value) = attach_artifact(ctx, &path, &resolved) {
+            if let Some(value) = attach_artifact(ctx, &path, &relative, &resolved) {
                 return Ok(value);
             }
             // `display` stays the path the caller spelled, so messages quote what was asked for.
@@ -214,7 +214,12 @@ pub async fn read(
 ///
 /// The returned object is the producer-side `parts` convention (`docs/render-parts.md`
 /// §生产侧): the model sees `content` only, the chat page sees `parts`.
-fn attach_artifact(ctx: &ToolContext, display: &str, file: &Path) -> Option<serde_json::Value> {
+fn attach_artifact(
+    ctx: &ToolContext,
+    display: &str,
+    relative: &str,
+    file: &Path,
+) -> Option<serde_json::Value> {
     let mime = crate::artifact::mime_for_path(file)?;
     if !crate::artifact::is_attachable(mime) {
         return None;
@@ -242,7 +247,12 @@ fn attach_artifact(ctx: &ToolContext, display: &str, file: &Path) -> Option<serd
             };
             Some(serde_json::json!({
                 "content": content,
-                "parts": [crate::artifact::part_for(&artifact, display, artifact.bytes)],
+                "parts": [crate::artifact::part_for_path(
+                    &artifact,
+                    relative,
+                    display,
+                    artifact.bytes
+                )],
             }))
         }
         Err(error) => Some(serde_json::json!({

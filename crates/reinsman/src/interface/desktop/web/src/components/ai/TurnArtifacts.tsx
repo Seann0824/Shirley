@@ -25,21 +25,43 @@ function isProduct(part: RenderPartWire): part is ProductPart {
   return part.kind === "file" || part.kind === "image";
 }
 
-/** Identity of a product across tool calls: the artifact handle, else the name + size. */
+/** Normalize a workspace-relative path so `./a/b.html`, `a//b.html` and `a/b.html` are one identity. */
+function normalizePath(raw: string): string {
+  return raw
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/\/{2,}/g, "/")
+    .replace(/^\.\//, "")
+    .replace(/\/$/, "");
+}
+
+/**
+ * Identity of a product across tool calls.
+ *
+ * The **workspace path first**. A file written three times yields three artifact ids (they are
+ * content hashes) and three different byte counts, yet it is one deliverable; only the path is a
+ * stable answer to "which file is this". Producers that know only an opaque handle fall back to
+ * the artifact id, then a url, then the name.
+ */
 function productKey(part: ProductPart): string {
+  const path = part.kind === "file" ? normalizePath(part.path ?? "") : "";
+  if (path) return `p:${path}`;
   const source = part.source;
   if (source?.kind === "artifact") return `a:${source.id}`;
   if (source?.kind === "url") return `u:${source.url}`;
-  return `n:${productName(part)}:${part.kind === "file" ? (part.bytes ?? "") : ""}`;
+  return `n:${productName(part)}`;
 }
 
 function productName(part: ProductPart): string {
   return part.kind === "file" ? part.name : part.alt || part.mime || "image";
 }
 
-/** Dedupe in order: the same file written twice is still one deliverable. */
+/**
+ * Dedupe in order, **newest metadata wins**: when the same file is produced again the row keeps its
+ * place and takes the later part's size, because that is what the file on disk holds now.
+ */
 function collectProducts(segments: AiSegment[]): ProductPart[] {
-  const seen = new Set<string>();
+  const indexByKey = new Map<string, number>();
   const products: ProductPart[] = [];
   for (const segment of segments) {
     if (segment.kind !== "tools") continue;
@@ -47,9 +69,13 @@ function collectProducts(segments: AiSegment[]): ProductPart[] {
       for (const part of execution.parts ?? []) {
         if (!isProduct(part)) continue;
         const key = productKey(part);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        products.push(part);
+        const existing = indexByKey.get(key);
+        if (existing === undefined) {
+          indexByKey.set(key, products.length);
+          products.push(part);
+        } else {
+          products[existing] = part;
+        }
       }
     }
   }
@@ -77,7 +103,7 @@ export function TurnArtifacts({ segments, streaming }: { segments: AiSegment[]; 
               variant="ghost"
               size="xs"
               type="button"
-              title={part.kind === "file" ? (part.path ?? name) : name}
+              title={part.kind === "file" ? part.path || name : name}
               onClick={() => preview.open(targetFromPart(part))}
               className="h-auto min-h-0 w-full justify-start gap-2 rounded-control px-2 py-1 whitespace-normal active:scale-100"
             >

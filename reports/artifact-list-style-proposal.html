@@ -1,0 +1,635 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>本轮产出：去重修复与样式优化设计方案</title>
+    <style>
+      :root {
+        --bg: #131312;
+        --surface: #191918;
+        --inset: #20201e;
+        --ink: #f1f1ed;
+        --muted: #aaa9a2;
+        --line: rgb(241 241 237 / 10%);
+        --line-strong: rgb(241 241 237 / 18%);
+        --accent: #cbd65c;
+        --selected: rgb(241 241 237 / 9%);
+        --ok: #8fbf6b;
+        --warn: #e0b25c;
+        --danger: #e07365;
+        --mono: "SFMono-Regular", "Roboto Mono", ui-monospace, monospace;
+        --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font-family: var(--sans);
+        font-size: 14px;
+        line-height: 1.65;
+      }
+      main {
+        max-width: 980px;
+        margin: 0 auto;
+        padding: 48px 28px 96px;
+      }
+      h1 {
+        font-size: 26px;
+        letter-spacing: -0.02em;
+        margin: 0 0 6px;
+      }
+      h2 {
+        font-size: 17px;
+        margin: 44px 0 12px;
+        padding-top: 18px;
+        border-top: 1px solid var(--line);
+        letter-spacing: -0.01em;
+      }
+      h3 {
+        font-size: 14px;
+        margin: 22px 0 8px;
+        color: var(--ink);
+      }
+      p,
+      li {
+        color: var(--muted);
+      }
+      p strong,
+      li strong {
+        color: var(--ink);
+        font-weight: 600;
+      }
+      .sub {
+        color: var(--muted);
+        font-size: 12.5px;
+        margin: 0 0 24px;
+      }
+      code {
+        font-family: var(--mono);
+        font-size: 12px;
+        color: var(--ink);
+        background: var(--inset);
+        padding: 1px 5px;
+        border-radius: 4px;
+      }
+      pre {
+        background: var(--inset);
+        border-radius: 8px;
+        padding: 14px 16px;
+        overflow-x: auto;
+        font-family: var(--mono);
+        font-size: 12px;
+        line-height: 1.7;
+        color: var(--ink);
+      }
+      pre .c {
+        color: var(--muted);
+      }
+      pre .del {
+        color: var(--danger);
+      }
+      pre .add {
+        color: var(--ok);
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12.5px;
+        margin: 14px 0;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 9px 12px;
+        border-bottom: 1px solid var(--line);
+        vertical-align: top;
+      }
+      th {
+        color: var(--ink);
+        font-weight: 600;
+        font-size: 11.5px;
+        letter-spacing: 0.02em;
+        text-transform: uppercase;
+      }
+      td {
+        color: var(--muted);
+      }
+      td code {
+        white-space: nowrap;
+      }
+      .verdict {
+        background: var(--surface);
+        border-radius: 10px;
+        padding: 18px 20px;
+        margin: 22px 0 8px;
+        border-left: 2px solid var(--accent);
+      }
+      .verdict p {
+        margin: 0 0 8px;
+      }
+      .verdict p:last-child {
+        margin: 0;
+      }
+      .cols {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 20px;
+        margin: 16px 0;
+      }
+      @media (max-width: 760px) {
+        .cols {
+          grid-template-columns: 1fr;
+        }
+      }
+      .panel {
+        background: var(--surface);
+        border-radius: 10px;
+        padding: 16px 18px;
+        min-width: 0;
+      }
+      .panel h4 {
+        margin: 0 0 12px;
+        font-size: 11.5px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--muted);
+        font-weight: 600;
+      }
+      /* ---------- mock: shared ---------- */
+      .mock {
+        font-size: 12px;
+      }
+      .mock .block-title {
+        color: var(--muted);
+        font-size: 10.5px;
+        margin: 0 0 6px;
+      }
+      .mock .row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 4px 8px;
+        border-radius: 6px;
+        min-width: 0;
+      }
+      .mock .row.hover {
+        background: var(--selected);
+      }
+      .mock .glyph {
+        width: 14px;
+        height: 14px;
+        flex: 0 0 14px;
+        color: var(--muted);
+        border: 1.5px solid currentColor;
+        border-radius: 3px;
+        position: relative;
+      }
+      .mock .glyph:after {
+        content: "";
+        position: absolute;
+        inset: 3px 2px auto 2px;
+        height: 1.5px;
+        background: currentColor;
+        box-shadow: 0 3px 0 currentColor, 0 6px 0 currentColor;
+      }
+      .mock .name {
+        font-family: var(--mono);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .mock .meta {
+        color: var(--muted);
+        white-space: nowrap;
+        margin-left: auto;
+        font-variant-numeric: tabular-nums;
+      }
+      /* ---------- mock: current ---------- */
+      .mock-before .name {
+        color: var(--ink);
+        font-size: 11px;
+      }
+      .mock-before .meta {
+        font-size: 10.5px;
+      }
+      .mock-before .dupe {
+        position: relative;
+      }
+      .mock-before .dupe:before {
+        content: "重复";
+        position: absolute;
+        right: 100%;
+        margin-right: 6px;
+        color: var(--danger);
+        font-size: 9px;
+        font-family: var(--sans);
+        padding-top: 3px;
+      }
+      /* ---------- mock: proposed ---------- */
+      .mock-after .row {
+        padding: 6px 8px;
+        align-items: center;
+      }
+      .mock-after .badge {
+        flex: 0 0 auto;
+        font-size: 9px;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--muted);
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        padding: 1px 5px;
+      }
+      .mock-after .text {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        line-height: 1.3;
+      }
+      .mock-after .name {
+        color: var(--ink);
+        font-size: 12px;
+      }
+      .mock-after .dir {
+        color: var(--muted);
+        font-size: 10px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .mock-after .size {
+        color: var(--muted);
+        font-size: 10.5px;
+        white-space: nowrap;
+        margin-left: auto;
+        font-variant-numeric: tabular-nums;
+      }
+      .mock-after .act {
+        color: var(--muted);
+        font-size: 10px;
+        width: 14px;
+        text-align: center;
+      }
+      .mock-after .row.hover .act {
+        color: var(--ink);
+      }
+      .grid-two {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 4px;
+      }
+      /* ---------- flow diagram ---------- */
+      .flow {
+        display: grid;
+        grid-template-columns: 1fr 46px 1fr 46px 1fr;
+        align-items: center;
+        gap: 8px;
+        margin: 18px 0 6px;
+        font-size: 11.5px;
+      }
+      @media (max-width: 760px) {
+        .flow {
+          grid-template-columns: 1fr;
+        }
+        .flow .arrow {
+          display: none;
+        }
+      }
+      .flow .node {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 10px 12px;
+        color: var(--muted);
+        line-height: 1.45;
+      }
+      .flow .node b {
+        color: var(--ink);
+        display: block;
+        font-size: 11.5px;
+        margin-bottom: 4px;
+        font-family: var(--mono);
+      }
+      .flow .arrow {
+        text-align: center;
+        color: var(--line-strong);
+        font-size: 16px;
+      }
+      .flow .node.pick {
+        border-color: var(--accent);
+      }
+      .tagline {
+        display: inline-block;
+        color: var(--muted);
+        font-size: 11px;
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        padding: 2px 10px;
+        margin-right: 6px;
+      }
+      .grid-list {
+        display: grid;
+        grid-template-columns: 1fr 1fr 1fr;
+        gap: 4px;
+        margin: 6px 0 0;
+      }
+      @media (max-width: 760px) {
+        .grid-list {
+          grid-template-columns: 1fr;
+        }
+      }
+      .grid-list div {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 7px 9px;
+        font-family: var(--mono);
+        font-size: 10.5px;
+        color: var(--ink);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .grid-list div span {
+        display: block;
+        font-family: var(--sans);
+        color: var(--muted);
+        font-size: 9.5px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>本轮产出：去重修复与样式优化设计方案</h1>
+      <p class="sub">
+        对象：桌面端 <code>TurnArtifacts</code>（对话末尾的「本轮产出 N 个文件」列表）· 主题：<code>theme.css</code> 的亮/暗两态 token
+      </p>
+
+      <div class="verdict">
+        <p><strong>一句话：</strong>列表把「文件的身份」记成了 producer 给的 handle（artifact 内容哈希 / 名字 + 字节数），所以同一个文件只要被写过两次、或者被两个工具各报一次，就会多出一行。身份应该是<strong>工作区相对路径</strong>。</p>
+        <p><strong>已修：</strong>Rust 侧给 artifact 形态的 file part 补上 <code>path</code>（<code>bash</code> → 相对工作区根，<code>read</code> → <code>relative</code>），前端 <code>productKey</code> 改成「归一化 path 优先，其次 artifact id / url / name」，并把 <code>n:</code> key 里的 <code>bytes</code> 去掉；重复项<strong>原位替换成最新的那份</strong>（磁盘上就是最后一次写入）。</p>
+        <p><strong>样式：</strong>见下方方案 —— 核心是三件事：名字只放 basename、路径降到第二行、<code>text/html; charset=utf-8</code> 换成人类能读的类型标签。</p>
+      </div>
+
+      <h2>1. 重复是怎么来的</h2>
+
+      <div class="flow">
+        <div class="node">
+          <b>bash / read</b>
+          artifact 通道：<code>part_for(artifact, name, bytes)</code><br />
+          id = 内容哈希 → 每写一次就是一个新 id；<code>name</code> 有时是完整相对路径（<code>read</code> 的 display），有时是 basename
+        </div>
+        <div class="arrow">→</div>
+        <div class="node pick">
+          <b>productKey</b>
+          <code>a:&lt;id&gt;</code> / <code>n:&lt;name&gt;:&lt;bytes&gt;</code>
+        </div>
+        <div class="arrow">→</div>
+        <div class="node">
+          <b>write / edit</b>
+          workspace 通道：<code>workspace_part_for(path, name, mime, bytes)</code><br />
+          无 source、<code>name</code> 是 basename、<code>bytes</code> 是当时的文件长度
+        </div>
+      </div>
+
+      <p>
+        两条通道的 key 天然不相等，于是「同一个文件」必然出现两行；再叠上 key 里带 <code>bytes</code>，同一个文件被重写三次就是三行不同大小的记录 —— 截图里 43.6 KB ×2 + 48.9 KB + 50.4 KB ×2 正是这个形状。
+      </p>
+
+      <h3>修的是身份，不是显示</h3>
+      <pre><span class="c">// crates/reinsman/src/infra/artifact.rs —— 新增，只给 file 形态补 path</span>
+<span class="add">+</span> pub fn part_for_path(artifact: &amp;Artifact, path: &amp;str, name: &amp;str, bytes: u64) -&gt; serde_json::Value
+
+<span class="c">// crates/reinsman/src/tools/bash.rs —— attach_products 里从 root 求相对路径</span>
+<span class="add">+</span> let relative = path.strip_prefix(root).unwrap_or(&amp;path).to_string_lossy().replace('\\', "/");
+<span class="add">+</span> parts.push(crate::artifact::part_for_path(&amp;artifact, &amp;relative, &amp;name, artifact.bytes));
+
+<span class="c">// crates/reinsman/src/tools/read.rs —— attach_artifact 多收一个 relative 参数</span>
+<span class="del">-</span> "parts": [crate::artifact::part_for(&amp;artifact, display, artifact.bytes)],
+<span class="add">+</span> "parts": [crate::artifact::part_for_path(&amp;artifact, relative, display, artifact.bytes)],</pre>
+
+      <pre><span class="c">// web/src/components/ai/TurnArtifacts.tsx —— 身份 = 归一化路径</span>
+<span class="del">-</span> function productKey(part: ProductPart): string {</span>
+<span class="del">-</span>   if (source?.kind === "artifact") return `a:${source.id}`;</span>
+<span class="del">-</span>   return `n:${productName(part)}:${part.kind === "file" ? (part.bytes ?? "") : ""}`;</span>
+<span class="add">+</span> const path = part.kind === "file" ? normalizePath(part.path ?? "") : "";</span>
+<span class="add">+</span> if (path) return `p:${path}`;              <span class="c">// 路径是「哪个文件」的唯一稳定答案</span>
+<span class="add">+</span> if (source?.kind === "artifact") return `a:${source.id}`;</span>
+<span class="add">+</span> return `n:${productName(part)}`;            <span class="c">// 不再带 bytes</span>
+
+<span class="c">// 重复项原位替换：行的位置不动，元数据取最后一次写入</span>
+<span class="add">+</span> const existing = indexByKey.get(key);</span>
+<span class="add">+</span> if (existing === undefined) { indexByKey.set(key, products.length); products.push(part); }</span>
+<span class="add">+</span> else { products[existing] = part; }</span></pre>
+
+      <p>
+        为什么不是「按 basename 去重」：同名不同目录是两个交付物（<code>a/index.html</code> 与 <code>b/index.html</code> 合并就是数据丢失）。为什么不是「后端去重」：一个工具结果里的 parts 是事实记录，不该被改写；「哪些算交付物、算几个」是展示层的判断，属于前端。
+      </p>
+
+      <h2>2. 现状的三个样式问题</h2>
+
+      <div class="cols">
+        <div class="panel mock mock-before">
+          <h4>现在</h4>
+          <p class="block-title">本轮产出 5 个文件</p>
+          <div class="row"><span class="glyph"></span><span class="name">reports/compaction-analysis/compression-design-proposal.html</span><span class="meta">text/html; charset=utf-8 · 43.6 KB</span></div>
+          <div class="row"><span class="glyph"></span><span class="name">compression-design-proposal.html</span><span class="meta">text/html; charset=utf-8 · 50.4 KB</span></div>
+          <div class="row"><span class="glyph"></span><span class="name">compression-design-proposal.html</span><span class="meta">text/html; charset=utf-8 · 48.9 KB</span></div>
+        </div>
+        <div class="panel">
+          <h4>为什么读起来累</h4>
+          <p><strong>1 · 名字口径不一。</strong>同一行有时是完整路径、有时只有 basename（截图里两种都有），看的人第一反应是「这俩是同一个文件吗」。</p>
+          <p><strong>2 · 元信息是机器语言。</strong><code>text/html; charset=utf-8</code> 里没有一处是用户需要的信息；真正有用的「类型 + 大小」被埋在里面。</p>
+          <p><strong>3 · 没有层级，也没有反馈。</strong>名字和元信息同一个字号（<code>text-caption</code> = 9px）同一块 muted 区域；行是 ghost 按钮，hover 没有底色变化；所有产物共用同一个图标，HTML / PDF / 图片在列表里长得一样。</p>
+        </div>
+      </div>
+
+      <h2>3. 设计原则</h2>
+      <p>
+        <span class="tagline">一个路径一行</span><span class="tagline">一行最多三层信息</span><span class="tagline">不新增卡片与边框</span>
+      </p>
+      <ul>
+        <li><strong>身份是路径，展示是 basename。</strong>路径进数据（已在 Rust 侧补齐），basename 进主名字段，目录进第二行。</li>
+        <li><strong>元信息说人话。</strong><code>mime</code> 只用来挑类型标签和图标，绝不原样上屏；大小沿用现有 <code>formatBytes</code>。</li>
+        <li><strong>沿用既有容器。</strong>区块已经是 <code>border-t border-line pt-3</code>，行内不再套边框 —— 你的取向是「删掉边框，把空间让给内容」，这里正好只有一条分隔线。</li>
+      </ul>
+
+      <h2>4. 目标形态</h2>
+
+      <div class="cols">
+        <div class="panel mock mock-after">
+          <h4>建议（3–8 个文件：两列网格）</h4>
+          <p class="block-title">本轮产出 · 5 个文件</p>
+          <div class="grid-two">
+            <div class="row hover">
+              <span class="text">
+                <span class="name">compression-design-proposal.html</span>
+                <span class="dir">…/compaction-analysis</span>
+              </span>
+              <span class="badge">HTML</span>
+              <span class="act">⧉</span>
+            </div>
+            <div class="row">
+              <span class="text">
+                <span class="name">compression-analysis-report.html</span>
+                <span class="dir">…/compaction-analysis</span>
+              </span>
+              <span class="badge">HTML</span>
+              <span class="act">⧉</span>
+            </div>
+            <div class="row">
+              <span class="text">
+                <span class="name">funnel.png</span>
+                <span class="dir">reports/eval</span>
+              </span>
+              <span class="badge">图片</span>
+              <span class="act">⧉</span>
+            </div>
+            <div class="row">
+              <span class="text">
+                <span class="name">metrics.csv</span>
+                <span class="dir">reports/eval</span>
+              </span>
+              <span class="badge">表格</span>
+              <span class="act">⧉</span>
+            </div>
+          </div>
+        </div>
+        <div class="panel">
+          <h4>三档密度</h4>
+          <p><strong>1–2 个文件</strong>：单列行列表，路径写完整（<code>reports/compaction-analysis</code>）。</p>
+          <p><strong>3–8 个</strong>：两列网格 <code>grid grid-cols-2 gap-1</code>，目录省略成 <code>…/compaction-analysis</code>。</p>
+          <p><strong>&gt; 8 个</strong>：显示前 6 个 + 一行 <code>还有 N 个</code>（本地 <code>useState</code> 展开，不入日志）。</p>
+          <p><strong>图片产物</strong>：有 artifact 句柄时用 32×32 缩略图（<code>rounded-micro</code>）替掉图标，仍是同一行结构。</p>
+        </div>
+      </div>
+
+      <h3>行结构</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>槽位</th>
+            <th>内容</th>
+            <th>token / 类</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>左</td>
+            <td>类型图标（按 mime 家族：文档 / 图片 / 表格 / 音视频 / 归档）</td>
+            <td><code>lucide</code> 14px · <code>text-muted</code></td>
+          </tr>
+          <tr>
+            <td>中·主</td>
+            <td>basename（<code>part.name</code>）</td>
+            <td><code>font-utility text-body-sm text-ink truncate</code></td>
+          </tr>
+          <tr>
+            <td>中·次</td>
+            <td>所在目录，省略前缀 <code>…/</code>；路径为空则不占行</td>
+            <td><code>text-caption text-muted</code></td>
+          </tr>
+          <tr>
+            <td>右</td>
+            <td>类型标签（HTML / PDF / 图片 / 表格 / 文档 / 归档）+ 大小</td>
+            <td>标签：<code>border-line</code> + <code>text-muted</code>；大小：<code>text-caption text-muted tabular-nums</code></td>
+          </tr>
+          <tr>
+            <td>hover</td>
+            <td>整行底色 + 复制路径按钮（不占位：<code>opacity-0 group-hover:opacity-100</code>）</td>
+            <td><code>hover:bg-selected rounded-control</code> · 按钮 <code>text-muted hover:text-ink</code></td>
+          </tr>
+        </tbody>
+      </table>
+
+      <p>
+        <strong>字号是要点。</strong>现在整行的字号是 <code>text-caption</code>（0.5625rem = 9px），比正文小一大截；主名应该升到 <code>text-body-sm</code>（13px），这是「交付物」应有的视觉重量，代价是行高略增，用两列网格换回来。
+      </p>
+
+      <h2>5. 元信息怎么变成人话</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>mime 前缀</th>
+            <th>上屏标签</th>
+            <th>图标家族</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td><code>text/html</code></td><td>HTML</td><td><code>FileCode2</code></td></tr>
+          <tr><td><code>application/pdf</code></td><td>PDF</td><td><code>FileType2</code></td></tr>
+          <tr><td><code>image/*</code></td><td>图片</td><td>缩略图 / <code>Image</code></td></tr>
+          <tr><td><code>text/csv</code> · <code>application/vnd.*sheet*</code></td><td>表格</td><td><code>Table2</code></td></tr>
+          <tr><td><code>application/vnd.*presentation*</code> · <code>presentationml*</code></td><td>幻灯片</td><td><code>Presentation</code></td></tr>
+          <tr><td><code>audio/*</code> · <code>video/*</code></td><td>音视频</td><td><code>PlayCircle</code></td></tr>
+          <tr><td><code>application/zip</code> · <code>x-tar</code> · <code>gzip</code></td><td>归档</td><td><code>FileArchive</code></td></tr>
+          <tr><td>其它（含无 mime）</td><td>扩展名大写，取不到就 <code>文件</code></td><td><code>FileText</code></td></tr>
+        </tbody>
+      </table>
+      <p>规则：<code>charset</code>、<code>x-</code>、<code>vnd.</code> 一律不上屏；未知类型回退到扩展名，不显示原始 mime（原始 mime 留在 <code>title</code> 里，需要时可查）。</p>
+
+      <h2>6. 落地清单</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>文件</th>
+            <th>改什么</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>web/src/components/ai/product-meta.ts</code>（新）</td>
+            <td>纯函数：<code>productKey</code> / <code>productLabel</code>（mime → 中文标签）/ <code>productDirectory</code>（省略目录）/ <code>productIcon</code>。无 React、无 token，可被列表与卡片共用。</td>
+          </tr>
+          <tr>
+            <td><code>TurnArtifacts.tsx</code></td>
+            <td>去重（已改）；行结构改成「图标 + 主名/目录 + 标签 + 大小」；数量 &gt; 2 走两列网格；&gt; 8 折叠。</td>
+          </tr>
+          <tr>
+            <td><code>RenderParts.tsx</code> 的 <code>WorkspaceFileCard</code></td>
+            <td>复用同一套 <code>productLabel</code> / 图标 / 目录格式 —— 现在它对 mime 是直接打印原文，和列表会出现两套口径。</td>
+          </tr>
+          <tr>
+            <td><code>infra/artifact.rs</code> · <code>tools/bash.rs</code> · <code>tools/read.rs</code></td>
+            <td>已改：file part 带上工作区相对路径。协议没变（<code>RenderPart::File.path</code> 本就存在），旧前端会忽略多余字段。</td>
+          </tr>
+          <tr>
+            <td><code>theme.css</code></td>
+            <td>本方案不需要新 token，全部用现有 <code>text-*</code> / <code>rounded-control</code> / <code>bg-selected</code> / <code>line</code>。如果实现时需要新的一档字号或颜色，按规矩先进 <code>theme.css</code>，再在组件里引用。</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h2>7. 验收标准</h2>
+      <ul>
+        <li>同一路径在本轮列表里只出现一行，且大小等于磁盘上最后一次写入的大小。</li>
+        <li>行内不出现 <code>charset</code>、<code>; </code> 这类 mime 参数；主名是 basename，目录在第二行。</li>
+        <li>亮/暗两态都只命名 token；<code>npm run lint:all</code>（oxlint + <code>lint:tokens</code> + <code>tsc --noEmit</code>）通过。</li>
+        <li>点击行仍然开右侧预览（<code>targetFromPart</code> 已优先用 <code>path</code>，行为不变）。</li>
+        <li>单文件场景的总高度不明显高于现在（主名字号变大，但元信息从一行变半行）。</li>
+      </ul>
+
+      <h2>8. 这一版不做</h2>
+      <ul>
+        <li><strong>不按目录分组折叠</strong>：本轮产出通常只有个位数，分组收益低，层级反而更深。</li>
+        <li><strong>不做服务端缩略图</strong>：图片走现成的 artifact 句柄即可。</li>
+        <li><strong>不引入新依赖</strong>（图标沿用 <code>lucide-react</code> 已有集合）。</li>
+        <li><strong>不放下载按钮</strong>：预览侧栏里已有「下载 / 在文件夹中显示」，列表再放一层动作会抢点击目标。</li>
+      </ul>
+
+      <h2>9. 参考</h2>
+      <ul>
+        <li><code>crates/reinsman/src/interface/desktop/web/src/components/ai/TurnArtifacts.tsx</code> —— 本轮产出列表（去重与渲染）</li>
+        <li><code>crates/reinsman/src/infra/artifact.rs</code> —— <code>part_for</code> / 新增 <code>part_for_path</code> / <code>workspace_part_for</code></li>
+        <li><code>crates/reinsman/src/tools/bash.rs</code>（<code>attach_products</code>）、<code>tools/read.rs</code>（<code>attach_artifact</code>）、<code>tools/write.rs</code>、<code>tools/edit.rs</code> —— 四个 producer</li>
+        <li><code>crates/reinsman/src/interface/desktop/web/src/components/ai/RenderParts.tsx</code> —— <code>FilePart</code> / <code>WorkspaceFileCard</code> / <code>formatBytes</code></li>
+        <li><code>crates/reinsman/src/interface/desktop/web/src/lib/preview-panel.tsx</code> —— <code>targetFromPart</code>（path 优先的预览身份）</li>
+        <li><code>crates/reinsman/src/interface/desktop/web/src/styles/theme.css</code> —— 字号 / 圆角 / 颜色 token（亮色 <code>@theme</code>，暗色 <code>:root[data-theme="dark"]</code>）</li>
+      </ul>
+    </main>
+  </body>
+</html>

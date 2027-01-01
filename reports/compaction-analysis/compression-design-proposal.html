@@ -46,7 +46,7 @@ figcaption{font-size:12px;color:var(--muted);margin-top:8px;text-align:center}
 <h2>1. 现状与设计边界（一句一条，全部有代码位置）</h2>
 <table>
 <tr><th>事实</th><th>位置</th><th>本设计是否动它</th></tr>
-<tr><td>触发判定用 provider 的 <code>usage.input_tokens + output_tokens ≥ 0.80·window</code>（整数化 ×10000 比较）</td><td><code>runtime/agent.rs:677-708</code></td><td>保持不变（它是对的）</td></tr>
+<tr><td>触发判定用 provider 的 <code>usage.input_tokens + output_tokens ≥ 0.80·window</code>（整数化 ×10000 比较）</td><td><code>runtime/agent.rs:677-708</code></td><td>保留为<b>事后判据</b>（它是对的）；另加一个<b>发送前粗估门</b>，见 §2.4</td></tr>
 <tr><td>切点预算 <code>retain_budget = round(window × retain_ratio)</code>，与 provider 口径无关</td><td><code>agent.rs:663-666</code></td><td><b>改</b>（§2）</td></tr>
 <tr><td>切点累计用本地估算 <code>HeuristicCounter</code>，只有<b>一个乘性 factor</b>，无加性 offset</td><td><code>token/mod.rs:257-303</code></td><td><b>改</b>（§2）</td></tr>
 <tr><td><code>count_tools</code> 已存在，但<code>plan_cut</code> 的预算里没有扣掉工具 schema</td><td><code>token/mod.rs:239-262</code> vs <code>compaction.rs:229-262</code></td><td><b>改</b>（§2 的 P̂ 一项）</td></tr>
@@ -119,6 +119,50 @@ target_ratio  = 0.35      # 新增：压缩后整轮 ≤ 35% 窗口（换算下�
 <li><b>α 太激进</b>（比如 0.15）导致算出的 <code>retain_budget ≤ 0</code>：clamp 到一个下限（例如最近一条 user 任务 + 最近 N 条消息），并记一条警告——不能切到「只剩 system 和摘要」。</li>
 <li><b>校准噪声</b>：<code>real − f̂·est</code> 里含缓存的影响吗？不含——<code>input_tokens</code> 是「本次输入总量」，与命中与否无关（命中只在计价上打折）。这一点要在注释里写明，否则以后有人会怀疑 f̂ 混进了缓存。</li>
 </ul>
+
+<h3>2.4 触发判据的两种口径：usage 回填 + 发送前粗估（本轮拍板）</h3>
+<p>本轮定下三件事，这里落成可执行规则：</p>
+<ol>
+<li><b>usage 落盘是第一优先</b>（P0-a）。之后一切以 provider 返回的 <code>usage</code> 为真值回填 <code>f̂ / P̂</code>；本地估算只用来决定「相对大小」。</li>
+<li><b>触发判定加一道「发送前门」</b>：本轮新消息（user / tool 结果）已加入、请求尚未发出时，用粗估「<code>长度 ÷ 4</code>」算 token，过线就先压缩再发。它与既有的事后判定（<code>agent.rs:677-708</code>，用 provider <code>usage</code>，保持不动）<b>并存，不是替换</b>。</li>
+<li><b>粗估显示已超最大 token</b>：这是另一类处理策略（「按比例触发」覆盖不了），先留 todo，见 §7「留作 todo」。</li>
+</ol>
+<p>粗估的误差是量出来的（脚本 <code>/tmp/g/r3.py</code>，718 条快照）：</p>
+<table>
+<tr><th>口径</th><th>全日志合计</th><th>相对 SDK 启发式</th></tr>
+<tr><td>SDK 启发式（CJK=1.0 / ASCII=0.25 + 三个 overhead）</td><td>820,478*</td><td>1.00</td></tr>
+<tr><td><code>长度 ÷ 4</code>（只算文本内容）</td><td>752,692</td><td>0.92（低估 8%）</td></tr>
+<tr><td><code>json.dumps ÷ 4</code></td><td>792,480</td><td>0.96</td></tr>
+</table>
+<p class="note">* 与本报告正文（及分析报告）引用的 825,072 差 0.6%：该脚本对 content parts 分支处理略简，不影响比值。</p>
+<p>分角色看：tool 1.04、assistant 1.05、summary 1.32、user 1.27——占总量 81% 的工具/助手消息上 <code>÷4</code> 与启发式基本一致，中文较重的 <summary>/user 才差三成。所以粗估「够用」，但<b>不能拿来当口径</b>，只当门的触发器。</p>
+<p><b>关键一条：阈值必须换算，不能沿用 0.80×window。</b><code>÷4</code> 得到的是本地 token，而 0.80 是 provider 口径（<code>usage.input_tokens + output_tokens</code>）。现有的隐含换算是 <code>f̂ = 2.34 / P̂ = 30,000</code>：</p>
+<p class="formula"><code>local_trigger = (0.80·window − P̂) / f̂ = (209,715 − 30,000) / 2.34 ≈ 76,800</code>　（实测压缩前本地均值 80,904，吻合）</p>
+<p>再折到 <code>÷4</code>：<code>80,904 / 1.09 ≈ 74,200 ≈ 0.28 × 262,144</code>。<b>粗估门的起始阈值取 <code>0.28 × window</code>（≈ 73,400 token）</b>；等 usage 落盘、<code>f̂ / P̂</code> 第一次回归后，改由公式自动换算，阈值不再写死。</p>
+<figure><svg viewBox="0 0 940 170" width="100%" role="img" aria-label="发送前粗估门：新消息加入后用长度除以4估 token，过线先压缩再发" style="max-width:940px;display:block;margin:0 auto;font-family:ui-sans-serif,system-ui,-apple-system,sans-serif">
+<defs><marker id="d4a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#64748b"/></marker></defs>
+<rect x="14" y="45" width="180" height="62" rx="10" fill="#eff6ff" stroke="#93c5fd"/>
+<text x="104" y="70" font-size="12.5" text-anchor="middle" fill="#1e3a8a" font-weight="600">本轮新消息加入</text>
+<text x="104" y="90" font-size="10.5" text-anchor="middle" fill="#475569">user / tool 结果</text>
+<line x1="194" y1="76" x2="236" y2="76" stroke="#64748b" marker-end="url(#d4a)"/>
+<rect x="238" y="45" width="172" height="62" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+<text x="324" y="70" font-size="12.5" text-anchor="middle" fill="#0f172a" font-weight="600">粗估 长度 ÷ 4</text>
+<text x="324" y="90" font-size="10.5" text-anchor="middle" fill="#475569">不调模型、不读 usage</text>
+<line x1="410" y1="76" x2="452" y2="76" stroke="#64748b" marker-end="url(#d4a)"/>
+<rect x="454" y="45" width="212" height="62" rx="10" fill="#fef9c3" stroke="#fcd34d"/>
+<text x="560" y="70" font-size="12.5" text-anchor="middle" fill="#78350f" font-weight="600">≥ 0.28 × window？</text>
+<text x="560" y="90" font-size="10.5" text-anchor="middle" fill="#78350f">起始阈值；usage 回填后自动换算</text>
+<line x1="666" y1="60" x2="712" y2="34" stroke="#64748b" marker-end="url(#d4a)"/>
+<line x1="666" y1="92" x2="712" y2="118" stroke="#64748b" marker-end="url(#d4a)"/>
+<text x="688" y="34" font-size="10.5" fill="#b91c1c" text-anchor="middle">是</text>
+<text x="688" y="130" font-size="10.5" fill="#166534" text-anchor="middle">否</text>
+<rect x="714" y="8" width="212" height="52" rx="10" fill="#fee2e2" stroke="#fca5a5"/>
+<text x="820" y="29" font-size="12.5" text-anchor="middle" fill="#7f1d1d" font-weight="600">先压缩再发</text>
+<text x="820" y="47" font-size="10.5" text-anchor="middle" fill="#7f1d1d">L1b / L3（改历史，付重建成本）</text>
+<rect x="714" y="96" width="212" height="52" rx="10" fill="#dcfce7" stroke="#86efac"/>
+<text x="820" y="117" font-size="12.5" text-anchor="middle" fill="#14532d" font-weight="600">直接发</text>
+<text x="820" y="135" font-size="10.5" text-anchor="middle" fill="#14532d">事后仍由 provider usage 复核（0.80）</text>
+</svg><figcaption>图 1b · 加在现行事后判定之前的一道「发送前门」。它只看本地粗估，不花钱；usage 只用来回填 <code>f̂ / P̂</code>，不参与这一跳。</figcaption></figure>
 
 <h2>3. 分层压缩：L0 → L3</h2>
 <h3>3.1 先定一条硬约束：把操作分成 A / B 两类</h3>
@@ -332,7 +376,7 @@ L0 属于 A 类，只在压缩时刻执行。</p>
 <h2>6. 落地顺序与改动点清单</h2>
 <table>
 <tr><th>阶段</th><th>改哪里（文件 / 函数）</th><th>不做什么</th><th>验收</th></tr>
-<tr><td>P0-a 落盘</td><td>新增只读 usage runner（或会话 sidecar 追加）；<code>AgentEvent::Usage</code>/<code>ContextUsage</code> 旁路写入；不改 SDK 公共 API</td><td>不动 <code>SessionStore</code> 的 JSONL 契约</td><td>能算出 r、f̂、P̂、C1/C5</td></tr>
+<tr><td>P0-a 落盘<br><b>（第一优先，本轮拍板）</b></td><td>新增只读 usage runner（或会话 sidecar 追加）；<code>AgentEvent::Usage</code>/<code>ContextUsage</code> 旁路写入；不改 SDK 公共 API</td><td>不动 <code>SessionStore</code> 的 JSONL 契约</td><td>能算出 r、f̂、P̂、C1/C5</td></tr>
 <tr><td>P0-b 两级账本</td><td><code>token/mod.rs</code>（<code>HeuristicCounter</code> 加 offset、<code>estimate_messages</code> 改仿射、<code>calibrate</code> 双参数）＋ <code>agent.rs:663-666</code>（<code>retain_budget</code> 改 α 语义）＋ <code>settings.rs</code>（<code>[compression] target_ratio</code>）</td><td>不改 <code>should_schedule_compaction</code>；不改切点规则；不改 <code>rebuild</code> 的 shape</td><td>压缩后整轮占用能落进 α 指定的带内；27 次重放行为与预估一致</td></tr>
 <tr><td>P1-a L1a 封顶</td><td>工具结果进入上下文前截断 + spill 落盘（<code>&lt;state&gt;/spill/…</code>）；复用 <code>trim_compaction_tool_outputs</code> 的预算思路</td><td>不改 <code>tool_call_id</code> 与 <code>tool_calls</code> 配对；不写进用户工作区</td><td>重放：压缩 27→20；工具 token −66.7%；Q3 丢弃档断言不退化</td></tr>
 <tr><td>P1-b 熔断</td><td><code>agent.rs:787-811</code> 失败分支：加降级路径 + <code>compaction_failed</code> 标记；不动重试上限 3</td><td>不改 <code>compact_context</code>「接受可用摘要才替换」的语义</td><td>人为让压缩失败 3 次：任务继续，有可读提示</td></tr>
@@ -350,6 +394,16 @@ L0 属于 A 类，只在压缩时刻执行。</p>
 <tr><td>B 类越加越多，最后又是「单调膨胀」</td><td>回到老问题</td><td>每个 provider 都要有 cap 与合并规则（todo / memory / skills / archive 一视同仁）</td></tr>
 <tr><td>A/B 结论受噪声干扰</td><td>评估不可信</td><td>同任务重复 k=3、配对比较、先写非劣 margin；只改一个变量</td></tr>
 </table>
+<h3>本轮明确留作 todo：粗估显示「超过最大 token」</h3>
+<p>你指定：这不是「按比例触发压缩」能覆盖的情况，单列待办。设计上至少有四条支路，均未展开：</p>
+<ul>
+<li><b>单条消息自己就超窗</b>（一次 bash 输出把窗口打满）：按比例怎么切都没用，只能对<b>当前这条</b>工具结果硬截断 + spill 落盘（即 L1a 的「封顶」必须存在，它是超窗情形的前置条件）。</li>
+<li><b>压缩后仍超窗</b>（<code>retain_budget</code> 已到下限仍装不下）：需要「强制降级」路径——退到只留摘要 + 当前 user 任务，再退到只留任务。</li>
+<li><b>切点不可得</b>（<code>plan_cut</code> 返回 <code>None</code>，例如全是工具配对切不动）：不能死循环，要一个明确口子与提示。</li>
+<li><b>粗估说谎</b>（低估成「没超」，provider 回 400 <code>context_length_exceeded</code>）：需要「收到这个错 → 强制压缩一次 → 重试一次」的补偿路径。注意现在 <code>BadRequest</code> 明确不进 <code>is_compaction_retryable</code>（<code>agent.rs:787-811</code>），这条支路是新的。</li>
+</ul>
+<p>四条支路的共同点：都发生在「<b>本轮还没有 provider usage 可用</b>」的时候，所以只能靠粗估 + 保守余量。等 P0-a 的 usage 落盘跑起来、<code>f̂ / P̂</code> 有了回归，再把余量与阈值收紧。</p>
+
 <h3>需要你拍板的三件事</h3>
 <ol>
 <li><b>α 起始值取多少</b>：0.35（≈ retain 0.06，激进、压缩次数预估 14–15）还是 0.45（≈ retain 0.10，稳妥、预估 14）还是先只做 L1a 封顶（不改 retain，27→20）？</li>

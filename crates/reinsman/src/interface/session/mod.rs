@@ -27,7 +27,7 @@ use crate::interface::view::{
     parts_from_tool_value,
 };
 use crate::memory::MemoryRuntime;
-use crate::session::{SessionCatalog, SessionStore};
+use crate::session::{SessionCatalog, SessionStore, UsageRecord};
 use crate::skills::SkillRuntime;
 use crate::status::StateKeeper;
 use crate::subagent::{SubagentManager, SubagentStore};
@@ -125,6 +125,14 @@ pub struct Session {
     pub context_usage: Option<(u64, u64)>,
     /// The `items` index where this turn's streaming reply starts (used at wrap-up to truncate a half-finished streaming reply).
     pub streaming_delta_start: Option<usize>,
+    /// Set when `CompactionFinished` arrives, consumed by the **next** `Usage` event.
+    ///
+    /// The SDK yields compaction's usage *after* `CompactionFinished` (`runtime/agent.rs`:
+    /// `CompactionStarted` -> `MessageAdded(summary)` -> `CompactionFinished` -> `Usage`), so "is this
+    /// usage a compaction call's" can only be
+    /// answered by carrying a one-shot flag across that boundary. It only tags the persisted record
+    /// (`UsageRecord.compaction`); the in-memory counters treat every usage the same, as before.
+    compaction_usage_pending: bool,
     /// The user pressed Esc to request interrupting the current reply (read by the main loop to trigger cancellation).
     pub interrupt_requested: bool,
     /// This session's event fan-out channel (multi-session: UI switches to a session -> subscribe, switches away -> unsubscribe).
@@ -208,6 +216,7 @@ impl Session {
             total_usage: Usage::default(),
             context_usage: None,
             streaming_delta_start: None,
+            compaction_usage_pending: false,
             interrupt_requested: false,
             events: broadcast::channel(EVENT_CHANNEL_CAPACITY).0,
             store,
@@ -673,6 +682,19 @@ impl Session {
     fn record_usage(&mut self, usage: Usage) {
         self.total_usage = self.total_usage + usage;
         self.last_usage = Some(usage);
+        let record = UsageRecord {
+            at_ms: now_ms(),
+            model: self.model.clone(),
+            compaction: std::mem::take(&mut self.compaction_usage_pending),
+            usage,
+        };
+        // Persisted next to the session log (`<name>.usage`). Best-effort: usage is diagnostic truth for
+        // calibrating the token heuristic, so a failed write must never break or spam the user's turn.
+        if let Some(store) = self.store.clone()
+            && let Err(error) = store.append_usage(&record)
+        {
+            crate::log::info!("failed to persist usage: {error}");
+        }
     }
 
     #[expect(
@@ -685,11 +707,20 @@ impl Session {
 
     fn finish_compression(&mut self) {
         self.context_usage = None;
+        // Compaction's own usage arrives right after this event; tag it so analysis can tell the two apart.
+        self.compaction_usage_pending = true;
     }
 
     fn record_context_usage(&mut self, used_tokens: u64, limit_tokens: u64) {
         self.context_usage = Some((used_tokens, limit_tokens));
     }
+}
+
+/// Wall-clock unix milliseconds, for stamping a [`UsageRecord`].
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 /// Neutral wire format for UI items (`docs/multi-session.md` decision 4): mapped from [`Item`],
@@ -1551,6 +1582,56 @@ mod tests {
             "the image must be projected, not dropped: {:?}",
             message.parts
         );
+    }
+
+    /// Regression: usage used to live only in memory, so the numbers the provider reported --
+    /// the ground truth for calibrating local token estimates -- vanished when the app exited.
+    #[test]
+    fn usage_event_persists_to_the_sidecar() {
+        let path = std::env::temp_dir().join(format!(
+            "reinsman_session_usage_{}.jsonl",
+            std::process::id()
+        ));
+        let usage_path = path.with_extension("usage");
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&usage_path);
+        let store: Arc<dyn SessionStore> =
+            Arc::new(crate::session::JsonlSessionStore::open(&path).unwrap());
+        let mut session = Session::new(
+            test_agent(),
+            Some("s".into()),
+            None,
+            Some(store),
+            None,
+            None,
+            None,
+            None,
+        );
+        session.apply_event(Ok(AgentEvent::Usage(Usage {
+            input_tokens: 12_000,
+            output_tokens: 300,
+            ..Usage::default()
+        })));
+        // Compaction's usage arrives *after* `CompactionFinished`, so it is tagged on the way out.
+        session.apply_event(Ok(AgentEvent::CompactionFinished));
+        session.apply_event(Ok(AgentEvent::Usage(Usage {
+            input_tokens: 5_000,
+            output_tokens: 200,
+            ..Usage::default()
+        })));
+        let text = std::fs::read_to_string(&usage_path).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 2, "one record per usage event, nothing merged");
+        let first: UsageRecord = serde_json::from_str(lines[0]).unwrap();
+        assert_eq!(first.usage.input_tokens, 12_000);
+        assert_eq!(first.model.as_deref(), Some("test"));
+        assert!(!first.compaction);
+        assert!(first.at_ms > 0, "records carry a timestamp");
+        let second: UsageRecord = serde_json::from_str(lines[1]).unwrap();
+        assert_eq!(second.usage.input_tokens, 5_000);
+        assert!(second.compaction, "compaction usage is tagged");
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&usage_path);
     }
 
     fn test_agent() -> Agent {

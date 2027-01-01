@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>token 估算校准报告：用真实 usage 回填 bytes÷3</title><style>
+:root{--ink:#1f2937;--muted:#6b7280;--line:#e5e7eb;--bg:#f8fafc;--card:#fff;--blue:#3b82f6;--purple:#a855f7;--red:#ef4444;--amber:#f59e0b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial;line-height:1.65;font-size:15px}
+.wrap{max-width:1000px;margin:0 auto;padding:40px 24px 80px}
+h1{font-size:27px;margin:0 0 6px}
+h2{font-size:20px;margin:44px 0 12px;padding-top:14px;border-top:1px solid var(--line)}
+h3{font-size:16px;margin:24px 0 8px}
+p{margin:8px 0}
+.sub{color:var(--muted);font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin:14px 0}
+table{border-collapse:collapse;width:100%;font-size:13px;margin:10px 0}
+th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+th{background:#f1f5f9;font-weight:600;font-size:12.5px;color:#374151}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+code{background:#f1f5f9;padding:1px 5px;border-radius:4px;font-size:12.5px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+pre{background:#0f172a;color:#e2e8f0;padding:12px 14px;border-radius:8px;font-size:12.5px;overflow-x:auto;line-height:1.55;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.note{background:#fffbeb;border-left:3px solid var(--amber);padding:10px 14px;border-radius:0 6px 6px 0;font-size:13.5px;margin:12px 0}
+.warn{background:#fef2f2;border-left:3px solid var(--red);padding:10px 14px;border-radius:0 6px 6px 0;font-size:13.5px;margin:12px 0}
+ul,ol{margin:8px 0;padding-left:22px} li{margin:4px 0}
+.small{font-size:12.5px;color:var(--muted)}
+figure{margin:16px 0;padding:12px;background:#fff;border:1px solid var(--line);border-radius:10px;overflow-x:auto}
+figcaption{font-size:12px;color:var(--muted);margin-top:8px;text-align:center}
+.formula{text-align:center;background:#f8fafc;border:1px solid var(--line);border-radius:8px;padding:12px;margin:12px 0;font-size:14px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+</style></head>
+<body><div class="wrap">
+
+<h1>token 估算校准：用真实 usage 回填 bytes÷3</h1>
+<p class="sub">数据来源：本次新落盘的 <code>.usage</code> sidecar（<code>&lt;state&gt;/workspaces/91ccf2c1-…/sessions/&lt;name&gt;.usage</code>，每行一次 provider 调用的 <code>input/output/cached/reasoning</code> 真值）。
+主数据会话 <code>20270101-231108</code>（11 次调用，无压缩），另有一个含压缩的会话 <code>20261230-123804</code>（19 条，见 §1.2 为何不能进拟合）。
+窗口 262,144（<code>.env</code> 的 responses 协议 + deepseek-flash）、触发线 0.80·window = 209,715。</p>
+
+<div class="card"><b>一句话结论</b>
+<ol>
+<li><b>bytes÷3 相对 provider 真值偏小 21%</b>（真值更接近 <b>bytes÷2.37</b>）。拟合出来的斜率是 <code>provider = 0.4214×bytes + 32,025</code>，R² = 0.9937。</li>
+<li>同时还有一个 <b>容易被忽略的常数项 P ≈ 32,025 provider tokens</b>（= 12.2% 窗口）。它不是消息内容，是系统提示 + 工具 schema + skills catalog + memory core 组成的固定前缀，<b>本地任何「只算消息」的估算都漏掉它</b>。</li>
+<li>因此<b>不能</b>把 0.80·window 直接套在 bytes÷3 上：bytes÷3 = 209,715 时 provider 真值已经是 <b>297,164</b>，超过 262,144 窗口（§5）。</li>
+<li>推荐口径：<b>usage 锚定</b> <code>est = 上一次 provider input_tokens + 新增消息 bytes/2.5</code>（或 /3），阈值仍是 0.80·window —— 平均误差 1.2%（/2.5）或 1.5%（/3），<b>不需要 P̂、不需要 f̂</b>。</li>
+<li>若一定要纯本地（没有 usage 可用时）：把 /3 换成 <b>/2.4~2.5</b>，并把门限写成 <b>0.54·window</b>（bytes÷3 口径）而不是 0.80·window。</li>
+</ol></div>
+
+<h2>1. 数据与对齐</h2>
+
+<h3>1.1 主数据：会话 20270101-231108（11 次调用，无压缩）</h3>
+<p>该会话日志 29 条消息（user 1 / assistant 11 / tool 17），没有 <code>context_summary</code>，11 条 <code>.usage</code> 与 11 条 assistant 消息一一对应 ⇒
+<b>第 i 条 usage ↔ 产生第 i 条 assistant 消息的那次请求</b>，请求上下文 = 日志里该 assistant 之前的全部消息。</p>
+<p>「bytes」只统计<b>真正会发给 provider 的消息文本</b>：assistant 的 content + tool_calls 的 name/arguments、user/tool 的 content，UTF-8 字节；
+<b>不含 reasoning_content</b>（<code>responses/mod.rs:76-81</code> 明确不回发历史 reasoning）、不含协议模板开销与 JSON 结构。所以拟合的截距正好吸收「模板 + 固定前缀」。</p>
+
+<h3>1.2 第二个会话 20261230-123804（19 条，含 1 条压缩）——不能进拟合</h3>
+<p>它现在有 19 条 usage，其中 1 条 <code>compaction:true</code>（<code>input_tokens = 20,090</code>、<code>cached = 0</code>、<code>output = 7,342</code>）就是压缩调用本身；压缩后第一轮 <code>input = 65,487</code>、<code>cached = 28,928</code>。</p>
+<p>不能直接用它的绝对数字：日志是 append-only（426 行、15 个 <code>context_summary</code>），被压缩掉的消息仍在文件里但已不在 active 集，按 <code>log[last_summary:]</code> 重建后误差 <b>−37%</b>（重建不出 SDK 的 <code>rebuild</code> 结果：<code>[新摘要] + current_task + remain</code>）。改用<b>增量口径</b>（同一段内连续两次调用之差）绕过重建，得到 16 个 Δ，平均 <code>ΔP/(Δbytes÷3) = 2.06</code>（vs 主数据拟合的 1.264），<b>方差很大</b>。</p>
+<p>原因可解释：这个会话正是当前这个对话，注入内容（todo ledger、skills/memory 追加、被激活的 skill 正文）在 <b>会话日志里看不到</b>——它们走 <code>ContextProvider</code> 追加在请求末尾（<code>agent.rs:727-780</code>），不进 <code>.jsonl</code>。所以「只看日志的纯本地估算」在这类会话里会系统性偏低。这条本身就是结论的一部分。</p>
+
+<h2>2. 真值长什么样：一条直线 + 一个 32k 的截距</h2>
+<figure>
+<svg viewBox="0 0 900 430" width="100%" role="img" aria-label="provider input_tokens 对 bytes 的散点与拟合直线">
+<rect x="0" y="0" width="900" height="430" fill="#fff"/>
+<line x1="78" y1="374.0" x2="872" y2="374.0" stroke="#eef2f7"/>
+<text x="70" y="378.0" font-size="11" fill="#6b7280" text-anchor="end">0</text>
+<line x1="78" y1="309.6" x2="872" y2="309.6" stroke="#eef2f7"/>
+<text x="70" y="313.6" font-size="11" fill="#6b7280" text-anchor="end">50,000</text>
+<line x1="78" y1="245.1" x2="872" y2="245.1" stroke="#eef2f7"/>
+<text x="70" y="249.1" font-size="11" fill="#6b7280" text-anchor="end">100,000</text>
+<line x1="78" y1="180.7" x2="872" y2="180.7" stroke="#eef2f7"/>
+<text x="70" y="184.7" font-size="11" fill="#6b7280" text-anchor="end">150,000</text>
+<line x1="78" y1="116.2" x2="872" y2="116.2" stroke="#eef2f7"/>
+<text x="70" y="120.2" font-size="11" fill="#6b7280" text-anchor="end">200,000</text>
+<line x1="78" y1="51.8" x2="872" y2="51.8" stroke="#eef2f7"/>
+<text x="70" y="55.8" font-size="11" fill="#6b7280" text-anchor="end">250,000</text>
+<line x1="78.0" y1="26" x2="78.0" y2="374" stroke="#eef2f7"/>
+<text x="78.0" y="392" font-size="11" fill="#6b7280" text-anchor="middle">0</text>
+<line x1="254.4" y1="26" x2="254.4" y2="374" stroke="#eef2f7"/>
+<text x="254.4" y="392" font-size="11" fill="#6b7280" text-anchor="middle">100,000</text>
+<line x1="430.9" y1="26" x2="430.9" y2="374" stroke="#eef2f7"/>
+<text x="430.9" y="392" font-size="11" fill="#6b7280" text-anchor="middle">200,000</text>
+<line x1="607.3" y1="26" x2="607.3" y2="374" stroke="#eef2f7"/>
+<text x="607.3" y="392" font-size="11" fill="#6b7280" text-anchor="middle">300,000</text>
+<line x1="783.8" y1="26" x2="783.8" y2="374" stroke="#eef2f7"/>
+<text x="783.8" y="392" font-size="11" fill="#6b7280" text-anchor="middle">400,000</text>
+<line x1="78" y1="374" x2="872" y2="374" stroke="#94a3b8"/>
+<line x1="78" y1="26" x2="78" y2="374" stroke="#94a3b8"/>
+<text x="475" y="414" font-size="12" fill="#374151" text-anchor="middle">请求上下文消息文本字节数 bytes（UTF-8，不含 reasoning）</text>
+<text x="16" y="200" font-size="12" fill="#374151" text-anchor="middle" transform="rotate(-90 16 200)">provider input_tokens（真值）</text>
+<line x1="78" y1="103.7" x2="872" y2="103.7" stroke="#3b82f6" stroke-dasharray="6 4" stroke-width="1.4"/>
+<text x="868" y="97.7" font-size="11" fill="#3b82f6" text-anchor="end">0.80·window = 209,715 触发线</text>
+<line x1="78" y1="36.1" x2="872" y2="36.1" stroke="#ef4444" stroke-dasharray="6 4" stroke-width="1.4"/>
+<text x="868" y="30.1" font-size="11" fill="#ef4444" text-anchor="end">window = 262,144</text>
+<line x1="78.0" y1="332.7" x2="872.0" y2="88.3" stroke="#0ea5e9" stroke-width="2"/>
+<line x1="822.0" y1="103.7" x2="822.0" y2="374" stroke="#3b82f6" stroke-dasharray="3 3" stroke-width="1.2"/>
+<circle cx="822.0" cy="103.7" r="5" fill="#fff" stroke="#3b82f6" stroke-width="2"/>
+<text x="814.0" y="93.7" font-size="11" fill="#1d4ed8" text-anchor="end">bytes = 421,639 (1.61·W) → 触发</text>
+<circle cx="78.1" cy="330.7" r="4" fill="#1f2937"/>
+<circle cx="82.9" cy="329.1" r="4" fill="#1f2937"/>
+<circle cx="104.0" cy="324.3" r="4" fill="#1f2937"/>
+<circle cx="112.2" cy="322.3" r="4" fill="#1f2937"/>
+<circle cx="129.8" cy="317.8" r="4" fill="#1f2937"/>
+<circle cx="140.8" cy="314.2" r="4" fill="#1f2937"/>
+<circle cx="155.8" cy="310.6" r="4" fill="#1f2937"/>
+<circle cx="162.9" cy="308.4" r="4" fill="#1f2937"/>
+<circle cx="224.9" cy="290.2" r="4" fill="#1f2937"/>
+<circle cx="278.3" cy="269.3" r="4" fill="#1f2937"/>
+<circle cx="282.1" cy="267.8" r="4" fill="#1f2937"/>
+<circle cx="78.0" cy="332.7" r="4.5" fill="#a855f7"/>
+<text x="88.0" y="348.7" font-size="11.5" fill="#7e22ce">截距 P = 32,025（= 12.2% 窗口）</text>
+<text x="325.0" y="212.9" font-size="12" fill="#0369a1">provider = 0.4214 × bytes + 32,025（R² = 0.9937）</text>
+</svg>
+<figcaption>图 1 · 11 次调用的 provider input_tokens（真值）对请求上下文文本字节数。直线是最小二乘拟合；虚线是 0.80·window 与 window。
+紫点是外推到 bytes=0 的截距 32,025。</figcaption>
+</figure>
+
+<div class="formula">provider input_tokens ≈ 0.4214 × bytes + 32,025 &nbsp;（R² = 0.9937）<br>
+等价：provider ≈ 1.264 × (bytes÷3) + 32,025 &nbsp;⇔&nbsp; 每 token 对应 2.37 字节（变量部分）</div>
+
+<ul>
+<li><b>斜率 = 每字节 0.4214 token</b> ⇒ 变量部分<b>每 token 2.37 字节</b>。bytes÷3 假设的是每 token 3 字节，所以它<b>低估 1.264 倍（21%）</b>。</li>
+<li><b>截距 32,025</b>：第 1 次调用只带了 1 条 73 字节的 user 消息，provider 就报了 33,582 input。所以这 32k 全是固定前缀（系统提示 + 工具 schema + skills catalog + memory core）。与之前按 SDK 启发式拆出来的 27,759 同量级，多出的部分是工具 schema 与协议模板。</li>
+<li><b>call #1 的 cached_input_tokens = 28,928（86.1%）</b>：全新会话的第一次请求就命中缓存 ⇒ 这个前缀是<b>跨会话共享</b>的持久前缀（图 4）。</li>
+<li>在 80k 以上拟合开始有偏（P<sub>implied</sub> 从 33.6k 抬到 43.8k），见 §4 表；目前只有 2 个点在那儿，暂不做非线性建模。</li>
+</ul>
+
+<h2>3. 回答你的问题：bytes÷3 是偏大还是偏小？</h2>
+<div class="card">
+<p><b>偏小。</b>在 33.6k–82.4k 这个区间里，provider 真值大约是本地 bytes÷3 的 1.264 倍（只算变量部分）。</p>
+<p>直觉上也能解释：这个会话的内容含中文（1 个汉字 3 字节 → 1 token 左右）、JSON/工具参数（每个符号都要 token，2 字节/token 很常见）、代码缩进。
+混合下来每 token 只有 2.37 字节，达不到 3。</p>
+<p class="small">注意区分两个层面：</p>
+<ul>
+<li><b>变量部分</b>：bytes÷3 <b>低估 21%</b>（真实 ≈ bytes÷2.37）。</li>
+<li><b>整份请求</b>：bytes÷3 估算<b>还另外漏掉 32,025 的固定前缀</b>，所以总量层面是「低估 21% + 少 32k」，在低用量时偏差更大（第一次请求：估 24，真值 33,582）。</li>
+</ul>
+</div>
+
+<h2>4. 四种口径的误差对比</h2>
+<figure>
+<svg viewBox="0 0 900 360" width="100%" role="img" aria-label="三种估算器逐次调用的相对误差">
+<rect width="900" height="360" fill="#fff"/>
+<line x1="64" y1="275.8" x2="880" y2="275.8" stroke="#eef2f7" stroke-width="1"/>
+<text x="56" y="279.8" font-size="11" fill="#6b7280" text-anchor="end">-15%</text>
+<line x1="64" y1="225.5" x2="880" y2="225.5" stroke="#eef2f7" stroke-width="1"/>
+<text x="56" y="229.5" font-size="11" fill="#6b7280" text-anchor="end">-10%</text>
+<line x1="64" y1="175.1" x2="880" y2="175.1" stroke="#eef2f7" stroke-width="1"/>
+<text x="56" y="179.1" font-size="11" fill="#6b7280" text-anchor="end">-5%</text>
+<line x1="64" y1="124.7" x2="880" y2="124.7" stroke="#94a3b8" stroke-width="2"/>
+<text x="56" y="128.7" font-size="11" fill="#6b7280" text-anchor="end">+0%</text>
+<line x1="64" y1="74.3" x2="880" y2="74.3" stroke="#eef2f7" stroke-width="1"/>
+<text x="56" y="78.3" font-size="11" fill="#6b7280" text-anchor="end">+5%</text>
+<text x="14" y="165" font-size="12" fill="#374151" text-anchor="middle" transform="rotate(-90 14 165)">估算相对误差 %</text>
+<rect x="72.9" y="124.7" width="16.1" height="0.0" fill="#3b82f6" opacity="0.85"/>
+<rect x="147.1" y="124.7" width="16.1" height="10.2" fill="#3b82f6" opacity="0.85"/>
+<rect x="221.3" y="117.9" width="16.1" height="6.8" fill="#3b82f6" opacity="0.85"/>
+<rect x="295.4" y="124.4" width="16.1" height="0.3" fill="#3b82f6" opacity="0.85"/>
+<rect x="369.6" y="124.7" width="16.1" height="3.6" fill="#3b82f6" opacity="0.85"/>
+<rect x="443.8" y="124.7" width="16.1" height="16.2" fill="#3b82f6" opacity="0.85"/>
+<rect x="518.0" y="123.2" width="16.1" height="1.5" fill="#3b82f6" opacity="0.85"/>
+<rect x="592.2" y="124.7" width="16.1" height="7.0" fill="#3b82f6" opacity="0.85"/>
+<rect x="666.4" y="124.7" width="16.1" height="38.5" fill="#3b82f6" opacity="0.85"/>
+<rect x="740.5" y="124.7" width="16.1" height="75.9" fill="#3b82f6" opacity="0.85"/>
+<rect x="814.7" y="124.7" width="16.1" height="4.7" fill="#3b82f6" opacity="0.85"/>
+<rect x="89.0" y="124.7" width="16.1" height="0.0" fill="#22c55e" opacity="0.85"/>
+<rect x="163.2" y="124.7" width="16.1" height="4.9" fill="#22c55e" opacity="0.85"/>
+<rect x="237.4" y="97.1" width="16.1" height="27.6" fill="#22c55e" opacity="0.85"/>
+<rect x="311.6" y="116.5" width="16.1" height="8.2" fill="#22c55e" opacity="0.85"/>
+<rect x="385.8" y="113.0" width="16.1" height="11.7" fill="#22c55e" opacity="0.85"/>
+<rect x="459.9" y="124.7" width="16.1" height="7.2" fill="#22c55e" opacity="0.85"/>
+<rect x="534.1" y="111.6" width="16.1" height="13.1" fill="#22c55e" opacity="0.85"/>
+<rect x="608.3" y="124.7" width="16.1" height="1.6" fill="#22c55e" opacity="0.85"/>
+<rect x="682.5" y="124.7" width="16.1" height="2.2" fill="#22c55e" opacity="0.85"/>
+<rect x="756.7" y="124.7" width="16.1" height="50.8" fill="#22c55e" opacity="0.85"/>
+<rect x="830.8" y="124.7" width="16.1" height="3.0" fill="#22c55e" opacity="0.85"/>
+<rect x="105.2" y="124.7" width="16.1" height="46.0" fill="#ef4444" opacity="0.85"/>
+<rect x="179.3" y="124.7" width="16.1" height="54.5" fill="#ef4444" opacity="0.85"/>
+<rect x="253.5" y="124.7" width="16.1" height="42.4" fill="#ef4444" opacity="0.85"/>
+<rect x="327.7" y="124.7" width="16.1" height="40.5" fill="#ef4444" opacity="0.85"/>
+<rect x="401.9" y="124.7" width="16.1" height="40.9" fill="#ef4444" opacity="0.85"/>
+<rect x="476.1" y="124.7" width="16.1" height="54.6" fill="#ef4444" opacity="0.85"/>
+<rect x="550.2" y="124.7" width="16.1" height="50.1" fill="#ef4444" opacity="0.85"/>
+<rect x="624.4" y="124.7" width="16.1" height="55.4" fill="#ef4444" opacity="0.85"/>
+<rect x="698.6" y="124.7" width="16.1" height="81.7" fill="#ef4444" opacity="0.85"/>
+<rect x="772.8" y="124.7" width="16.1" height="141.3" fill="#ef4444" opacity="0.85"/>
+<rect x="847.0" y="124.7" width="16.1" height="144.2" fill="#ef4444" opacity="0.85"/>
+<text x="101.1" y="314" font-size="11" fill="#374151" text-anchor="middle">#1</text>
+<text x="175.3" y="314" font-size="11" fill="#374151" text-anchor="middle">#2</text>
+<text x="249.5" y="314" font-size="11" fill="#374151" text-anchor="middle">#3</text>
+<text x="323.6" y="314" font-size="11" fill="#374151" text-anchor="middle">#4</text>
+<text x="397.8" y="314" font-size="11" fill="#374151" text-anchor="middle">#5</text>
+<text x="472.0" y="314" font-size="11" fill="#374151" text-anchor="middle">#6</text>
+<text x="546.2" y="314" font-size="11" fill="#374151" text-anchor="middle">#7</text>
+<text x="620.4" y="314" font-size="11" fill="#374151" text-anchor="middle">#8</text>
+<text x="694.5" y="314" font-size="11" fill="#374151" text-anchor="middle">#9</text>
+<text x="768.7" y="314" font-size="11" fill="#374151" text-anchor="middle">#10</text>
+<text x="842.9" y="314" font-size="11" fill="#374151" text-anchor="middle">#11</text>
+<text x="472" y="342" font-size="12" fill="#374151" text-anchor="middle">provider 调用序号（会话 20270101-231108）</text>
+<rect x="64" y="9" width="12" height="10" fill="#3b82f6" opacity="0.85"/>
+<text x="81" y="18" font-size="11.5" fill="#374151">usage 锚定 ÷3</text>
+<rect x="234" y="9" width="12" height="10" fill="#22c55e" opacity="0.85"/>
+<text x="251" y="18" font-size="11.5" fill="#374151">usage 锚定 ÷2.5</text>
+<rect x="404" y="9" width="12" height="10" fill="#ef4444" opacity="0.85"/>
+<text x="421" y="18" font-size="11.5" fill="#374151">纯本地 P+bytes÷3</text>
+</svg>
+<figcaption>图 2 · 逐次调用的相对误差（估算 − 真值）/ 真值。蓝：usage 锚定 ÷3；绿：usage 锚定 ÷2.5；红：纯本地 P + bytes÷3。
+红柱系统性在 0 以下（低估），第 10 次的大负值来自该轮增量为 30 KB 的长文本（单轮 bytes÷3 误差放大）。</figcaption>
+</figure>
+
+<table>
+<tr><th>口径</th><th>公式</th><th class="n">平均|误差|</th><th class="n">最大|误差|</th><th class="n">偏差</th></tr>
+<tr><td>SDK 现状：单乘性 factor（provider ≈ k·bytes÷3，k=2.475）</td><td>provider = k·(bytes/3)</td><td>44.3%</td><td>99.8%</td><td>−37.6%</td></tr><tr><td>纯本地：P + bytes÷3（P=32,025）</td><td>provider ≈ 32,025 + bytes/3</td><td>6.8%</td><td>14.3%</td><td>−6.8%</td></tr><tr><td>纯本地：P + bytes÷2.5（P=33,012）</td><td>provider ≈ 33,012 + bytes/2.5</td><td>2.3%</td><td>3.7%</td><td>+0.4%</td></tr><tr><td>usage 锚定：prev_input + Δbytes÷3</td><td>est = in_{i-1} + Δbytes/3</td><td>1.5%</td><td>7.5%</td><td>−1.3%</td></tr><tr><td>usage 锚定：prev_input + Δbytes÷2.5</td><td>est = in_{i-1} + Δbytes/2.5</td><td>1.2%</td><td>5.0%</td><td>−0.1%</td></tr>
+</table>
+
+<p class="note"><b>为什么 SDK 现在的「乘性 factor」在数学上就对不齐</b>：<code>agent.rs:509</code> 的 <code>calibrate(input_tokens, estimated)</code> 只有一个乘性 factor，
+而真值是 <code>a·bytes + P</code>（带 32k 加性截距）。用单因子硬拟合这 11 个点，k = 2.475、平均误差 44%、最大 100%——
+小请求被乘出一个很小的数、大请求被乘出一个很大的数，两头都错。这不是 factor 调得不准，是模型类别不对。</p>
+
+<h3>4.1 逐次调用明细（会话 20270101-231108）</h3>
+<table>
+<tr><th>#</th><th class="n">provider input</th><th class="n">cached</th><th class="n">命中率</th><th class="n">output</th><th class="n">bytes</th><th class="n">bytes÷3</th><th class="n">P+bytes÷3</th><th class="n">纯本地误差</th><th class="n">锚定误差</th></tr>
+<tr><td>#1</td><td>33,582</td><td>28,928</td><td>86.1%</td><td>525</td><td>73</td><td>24</td><td>32,049</td><td>-4.6%</td><td>+0.0%</td></tr><tr><td>#2</td><td>34,835</td><td>28,928</td><td>83.0%</td><td>270</td><td>2,780</td><td>927</td><td>32,952</td><td>-5.4%</td><td>-1.0%</td></tr><tr><td>#3</td><td>38,558</td><td>30,208</td><td>78.3%</td><td>458</td><td>14,728</td><td>4,909</td><td>36,934</td><td>-4.2%</td><td>+0.7%</td></tr><tr><td>#4</td><td>40,106</td><td>33,920</td><td>84.6%</td><td>421</td><td>19,408</td><td>6,469</td><td>38,494</td><td>-4.0%</td><td>+0.0%</td></tr><tr><td>#5</td><td>43,578</td><td>35,328</td><td>81.1%</td><td>963</td><td>29,357</td><td>9,786</td><td>41,811</td><td>-4.1%</td><td>-0.4%</td></tr><tr><td>#6</td><td>46,411</td><td>38,912</td><td>83.8%</td><td>278</td><td>35,614</td><td>11,871</td><td>43,896</td><td>-5.4%</td><td>-1.6%</td></tr><tr><td>#7</td><td>49,162</td><td>41,728</td><td>84.9%</td><td>739</td><td>44,085</td><td>14,695</td><td>46,720</td><td>-5.0%</td><td>+0.1%</td></tr><tr><td>#8</td><td>50,862</td><td>44,416</td><td>87.3%</td><td>2,393</td><td>48,127</td><td>16,042</td><td>48,067</td><td>-5.5%</td><td>-0.7%</td></tr><tr><td>#9</td><td>65,049</td><td>45,824</td><td>70.4%</td><td>16,137</td><td>83,241</td><td>27,747</td><td>59,772</td><td>-8.1%</td><td>-3.8%</td></tr><tr><td>#10</td><td>81,270</td><td>59,904</td><td>73.7%</td><td>582</td><td>113,544</td><td>37,848</td><td>69,873</td><td>-14.0%</td><td>-7.5%</td></tr><tr><td>#11</td><td>82,365</td><td>76,160</td><td>92.5%</td><td>644</td><td>115,667</td><td>38,556</td><td>70,581</td><td>-14.3%</td><td>-0.5%</td></tr>
+</table>
+
+<h3>4.2 P<sub>implied</sub> = provider − bytes÷3（看线性是否成立）</h3>
+<table>
+<tr><th>#</th><th class="n">bytes÷3</th><th class="n">P_implied</th><th class="n">锚定 ÷2.5 误差</th></tr>
+<tr><td>#1</td><td>24</td><td>33,558</td><td>+0.0%</td></tr><tr><td>#2</td><td>927</td><td>33,908</td><td>-0.5%</td></tr><tr><td>#3</td><td>4,909</td><td>33,649</td><td>+2.7%</td></tr><tr><td>#4</td><td>6,469</td><td>33,637</td><td>+0.8%</td></tr><tr><td>#5</td><td>9,786</td><td>33,792</td><td>+1.2%</td></tr><tr><td>#6</td><td>11,871</td><td>34,540</td><td>-0.7%</td></tr><tr><td>#7</td><td>14,695</td><td>34,467</td><td>+1.3%</td></tr><tr><td>#8</td><td>16,042</td><td>34,820</td><td>-0.2%</td></tr><tr><td>#9</td><td>27,747</td><td>37,302</td><td>-0.2%</td></tr><tr><td>#10</td><td>37,848</td><td>43,422</td><td>-5.0%</td></tr><tr><td>#11</td><td>38,556</td><td>43,809</td><td>-0.3%</td></tr>
+</table>
+<p class="small">前 8 点的 P_implied 稳定在 33.6k–34.8k；第 9 点起抬到 37.3k / 43.4k / 43.8k。可能是该轮单条超长文本的 per-message 开销、或注入内容（todo ledger 当时在增长）——
+这两个点恰好对应会话里两次大的工具输出（83 KB / 113 KB 上下文）。目前样本太少，不断言。</p>
+
+<h2>5. 阈值怎么定：一份 window 换算</h2>
+<div class="formula">provider 0.80·window = 209,715 &nbsp;⇔&nbsp; bytes = 421,639（= 1.608·window） &nbsp;⇔&nbsp; bytes÷3 = 140,546（= 0.536·window）</div>
+<figure>
+<svg viewBox="0 0 900 250" width="100%" role="img" aria-label="阈值在两种口径下的换算">
+<rect width="900" height="250" fill="#fff"/>
+<line x1="150" y1="40" x2="860" y2="40" stroke="#94a3b8"/>
+<line x1="150.0" y1="40" x2="150.0" y2="48" stroke="#94a3b8"/>
+<text x="150.0" y="64" font-size="11" fill="#6b7280" text-anchor="middle">0</text>
+<line x1="260.9" y1="40" x2="260.9" y2="48" stroke="#94a3b8"/>
+<text x="260.9" y="64" font-size="11" fill="#6b7280" text-anchor="middle">50,000</text>
+<line x1="371.9" y1="40" x2="371.9" y2="48" stroke="#94a3b8"/>
+<text x="371.9" y="64" font-size="11" fill="#6b7280" text-anchor="middle">100,000</text>
+<line x1="482.8" y1="40" x2="482.8" y2="48" stroke="#94a3b8"/>
+<text x="482.8" y="64" font-size="11" fill="#6b7280" text-anchor="middle">150,000</text>
+<line x1="593.8" y1="40" x2="593.8" y2="48" stroke="#94a3b8"/>
+<text x="593.8" y="64" font-size="11" fill="#6b7280" text-anchor="middle">200,000</text>
+<line x1="704.7" y1="40" x2="704.7" y2="48" stroke="#94a3b8"/>
+<text x="704.7" y="64" font-size="11" fill="#6b7280" text-anchor="middle">250,000</text>
+<line x1="815.6" y1="40" x2="815.6" y2="48" stroke="#94a3b8"/>
+<text x="815.6" y="64" font-size="11" fill="#6b7280" text-anchor="middle">300,000</text>
+<text x="866" y="64" font-size="11" fill="#6b7280">provider tokens</text>
+<rect x="150.0" y="100" width="581.6" height="26" fill="#e2e8f0" rx="3"/>
+<text x="156.0" y="117" font-size="11.5" fill="#1f2937">窗口 262,144</text>
+<rect x="150.0" y="138" width="465.3" height="26" fill="#93c5fd" rx="3"/>
+<text x="156.0" y="155" font-size="11.5" fill="#1f2937">触发线 209,715（0.80·W）</text>
+<rect x="150.0" y="176" width="659.3" height="26" fill="#fca5a5" rx="3"/>
+<text x="156.0" y="193" font-size="11.5" fill="#1f2937">把 0.80·W 直接套在 bytes÷3 上 → 297,164</text>
+<line x1="731.6" y1="30" x2="731.6" y2="212" stroke="#ef4444" stroke-dasharray="5 4" stroke-width="1.5"/>
+<text x="737.6" y="228" font-size="11.5" fill="#b91c1c">窗口 262,144（越过即 provider 400）</text>
+<line x1="809.3" y1="196" x2="809.3" y2="212" stroke="#b91c1c"/>
+<text x="809.3" y="228" font-size="11.5" fill="#b91c1c" text-anchor="end">297,164 &gt; 窗口</text>
+<text x="150" y="206" font-size="11.5" fill="#374151">bytes÷3 口径的等效触发值 = 140,546 = 0.536·窗口（不是 0.80·窗口）</text>
+</svg>
+<figcaption>图 3 · 同一个 0.80·window 触发表现在不同口径下的位置。把 0.80·window 直接套在 bytes÷3 上，
+触发点会落到 provider 真值 297,164（> 262,144 窗口），也就是说<b>还没触发就已经 400 了</b>。</figcaption>
+</figure>
+<div class="warn"><b>红线</b>：<code>bytes÷3 ≥ 0.80·window</code> 这个规则是错的（等价于 <code>bytes ≥ 2.4·window</code>，早就超窗了）。
+bytes÷3 口径的门必须写成 <b>0.54·window</b>（含安全边际可取 0.50·window），或者干脆不用纯本地口径、改用下面的锚定方案。</div>
+
+<h2>6. 建议</h2>
+<div class="card">
+<p><b>方案 A（推荐，已在前一轮台账里定过）：usage 锚定，发送前粗估</b></p>
+<pre>est_input(本轮) = 上一轮 provider usage.input_tokens
+                 + 本轮新增消息 bytes / 2.5        # 或 /3（偏差 −1.3%，仍在 20% 余量之内）
+若 est_input ≥ 0.80 × window  →  先压缩再发</pre>
+<ul>
+<li>实测误差：÷2.5 → 平均 1.2% / 最大 5.0% / 偏差 −0.1%；÷3 → 平均 1.5% / 最大 7.5% / 偏差 −1.3%。</li>
+<li>不需要 P̂、不需要 f̂、不需要在线换算；<code>bytes/2.5</code> 只是一个常量。</li>
+<li>边界：刚压缩完的那一轮没有可用的「上一轮 usage」（前缀 rebuilt 了），跳过判定 —— 已经有 <code>compaction_usage_pending</code> 的落盘标记可用。</li>
+<li>零成本：编译期不用，运行时也不测 token。</li>
+</ul>
+<p><b>方案 B（纯本地，仅作为没有 usage 时的兜底）</b></p>
+<pre>est = 32,000 + bytes / 2.5   # P 按当前工作区实测；换工作区要重测
+若 est ≥ 0.80 × window  →  先压缩再发</pre>
+<ul>
+<li>误差 2.3% / 最大 3.7%（P 用拟合值 33,012）。</li>
+<li>风险：P 依赖工作区（<code>Agent.md</code> 大小、skills 数量、memory 大小），且<b>看不到注入内容</b>（§1.2 那个 2.06 的教训）。</li>
+</ul>
+<p class="small">若你想保留 /3 不改数：那只在方案 A 下可行（1.5% 平均误差），方案 B 下必须改。</p>
+</div>
+
+<h2>7. 局限与未验证项</h2>
+<ul>
+<li><b>11 个点、单模型（deepseek-flash）、单协议（responses）、单工作区</b>。换 tokenizer 或换协议要重测。</li>
+<li><b>最大只到 provider 82,365</b>，离触发线 209,715 还差 2.5 倍。这段外推依赖「线性成立」这个假设（R² = 0.9937 支持，但只有 11 点）。<b>缺一个真正触发压缩的会话来验证 140k–210k 段</b>。</li>
+<li>两个会话都<b>没有</b>「压缩点附近」的绝对真值样本（只有 20261230 那次压缩调用本身的 20,090）。</li>
+<li>本轮把 reasoning 排除在 bytes 之外，是因为 <code>responses/mod.rs:76-81</code> 不回发它——但 SDK 的 <code>count_message</code>（<code>token/mod.rs:126-148</code>）把 <code>reasoning_content</code> 也算进去了，所以<b>现行 SDK 启发式还会再多高估一段 reasoning</b>。这也是 SDK 估算对不齐真值的第二个原因。</li>
+<li>固定前缀 32,025 的构成没有逐项称重（只与之前的 27,759 估算对上了量级），没有精确到「工具 schema 占多少」。</li>
+<li>DeepSeek 的缓存/未缓存单价未核实，本报告只做 token 口径，不做金额。</li>
+<li>会话 20261230-123804 的 19 条记录里含 1 条压缩调用（<code>compaction:true</code>），它本身也是一个有用的样本（压缩请求 input = 20,090、output = 7,342），但本次没有单独用它做校准。</li>
+</ul>
+
+<h2>8. 复现</h2>
+<pre>数据快照：/tmp/snap2/20270101-231108.{jsonl,usage}、20261230-123804.{jsonl,usage}
+脚本：/tmp/calib.py（逐点）、/tmp/calib3.py + /tmp/stats2.py（拟合 / 误差 / 阈值换算）、/tmp/stats4.py（第二会话增量口径）
+原始口径：bytes = UTF-8(message content + tool_calls.name + arguments)，不含 reasoning 与模板开销</pre>
+
+<p class="small">产物：<code>reports/compaction-analysis/token-calibration-report.html</code>。相关：<code>compression-analysis-report.html</code>（分析）、<code>compression-design-proposal.html</code>（设计，§2 的两级账本口径待按本报告改写）。</p>
+
+</div></body></html>

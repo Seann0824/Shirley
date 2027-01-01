@@ -193,6 +193,28 @@ pub fn part_for(artifact: &Artifact, name: &str, bytes: u64) -> serde_json::Valu
     }
 }
 
+/// The same product, additionally carrying the **workspace-relative path** it came from.
+///
+/// Why this exists next to [`part_for`]: an artifact id is a *content* hash, so the same file
+/// written three times yields three ids and a turn's deliverable list would show it three times.
+/// The path is the stable identity of "which file is this", which is what dedupe and the turn's
+/// product list key on. Image parts keep no path -- they are not listed as documents.
+#[must_use]
+pub fn part_for_path(
+    artifact: &Artifact,
+    path: &str,
+    name: &str,
+    bytes: u64,
+) -> serde_json::Value {
+    let mut value = part_for(artifact, name, bytes);
+    if let Some(object) = value.as_object_mut() {
+        if object.get("kind").and_then(serde_json::Value::as_str) == Some("file") {
+            object.insert("path".to_owned(), serde_json::json!(path));
+        }
+    }
+    value
+}
+
 /// A `RenderPart::File` value that names a file by its **workspace-relative path**.
 ///
 /// The second producer convention next to [`part_for`]: a tool that just wrote or changed a file
