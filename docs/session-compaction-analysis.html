@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Session 压缩频率分析 · 与「文件名[blocked]」根因</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1a1c20; --muted: #6b7280; --line: #e5e7eb;
+    --card: #f8f9fb; --accent: #2563eb; --warn: #b45309; --warn-bg: #fef3c7;
+    --bad: #b91c1c; --bad-bg: #fee2e2; --good: #15803d; --good-bg: #dcfce7;
+    --bar: #60a5fa; --bar2: #93c5fd; --bar3: #cbd5e1;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+    font: 15px/1.7 -apple-system, "PingFang SC", "Helvetica Neue", Arial, sans-serif; }
+  main { max-width: 940px; margin: 0 auto; padding: 48px 28px 96px; }
+  h1 { font-size: 27px; line-height: 1.35; margin: 0 0 6px; }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 34px; }
+  h2 { font-size: 20px; margin: 46px 0 14px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+  h3 { font-size: 16px; margin: 26px 0 8px; }
+  p { margin: 10px 0; }
+  code { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+    background: #f3f4f6; padding: 1px 5px; border-radius: 4px; }
+  a { color: var(--accent); }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 13.5px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; background: var(--card); }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 18px 0; }
+  .tldr { border-left: 3px solid var(--accent); background: #f5f8ff; border-radius: 0 10px 10px 0; padding: 16px 20px; margin: 0 0 8px; }
+  .tldr li { margin: 7px 0; }
+  .tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; font-weight: 600; }
+  .tag-bad { background: var(--bad-bg); color: var(--bad); }
+  .tag-warn { background: var(--warn-bg); color: var(--warn); }
+  .tag-good { background: var(--good-bg); color: var(--good); }
+  .chart { display: flex; align-items: flex-end; gap: 6px; height: 132px; margin: 16px 0 6px; }
+  .chart .col { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; }
+  .chart .bar { width: 100%; background: var(--bar); border-radius: 3px 3px 0 0; min-height: 2px; }
+  .chart .bar.alt { background: var(--bar2); }
+  .chart-x { display: flex; gap: 6px; font-size: 11px; color: var(--muted); }
+  .chart-x span { flex: 1; text-align: center; }
+  .legend { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .hbars { margin: 14px 0; }
+  .hrow { display: grid; grid-template-columns: 92px 1fr 132px; align-items: center; gap: 10px; margin: 6px 0; font-size: 13px; }
+  .htrack { background: #eef1f6; border-radius: 4px; height: 18px; overflow: hidden; }
+  .hfill { height: 100%; background: var(--bar); border-radius: 4px; }
+  .hfill.b { background: var(--bar3); }
+  .hval { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(178px, 1fr)); gap: 12px; margin: 16px 0; }
+  .kv div { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .kv b { display: block; font-size: 21px; font-variant-numeric: tabular-nums; }
+  .kv span { font-size: 12px; color: var(--muted); }
+  .flow { font: 13px/1.9 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--card);
+    border: 1px solid var(--line); border-radius: 10px; padding: 14px 18px; overflow-x: auto; white-space: pre; }
+  .hint { font-size: 12.5px; color: var(--muted); }
+  ul { padding-left: 22px; }
+  li { margin: 5px 0; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Session 压缩频率分析 · 与「文件名 <code>[blocked]</code>」根因</h1>
+<div class="sub">
+  快照：<code>~/.reinsman/workspaces/91ccf2c1-…/sessions/20270101-004517.jsonl</code> ·
+  749 行 / 2276 KB（分析期间仍在写入） · 生成于 2027-01-01
+</div>
+
+<div class="tldr">
+  <b>结论摘要</b>
+  <ul>
+    <li><b><code>[blocked]</code> 不是我们的代码写的。</b>它来自 streamdown 依赖的 <code>rehype-harden</code>：任何不在白名单协议里的链接（我们的 <code>reinsman-file:</code>）都会被替换成 <code>&lt;span title="Blocked URL: …"&gt;文件名 [blocked]&lt;/span&gt;</code>。只有「markdown 超链接」这条通道（B）受影响，行内代码 chip（C）与工具回执卡（D）照常工作。</li>
+    <li><b>压缩频繁的头号原因是 <code>reasoning_content</code> 被回传。</b>本 session 有 587,693 字符的 thinking，<code>chat_completions/mod.rs:47-48</code> 会把它们重新写进请求、<code>token/mod.rs:142-143</code> 还把计入预算。按模型调用逐轮累计，<b>约 6.78M 重发 token 里有 2.9M（43%）是这些「一次性思考」</b>。</li>
+    <li><b>第二个放大器是 summary 滚雪球。</b>每次压缩的产物把上一次 summary 整段重述，字符数从 4.4k 长到 13.6k（3 倍），永久驻留上下文，让下一次触发来得更快。</li>
+    <li><b>压缩本身就贵。</b>16 次压缩 ≈ 16 次「整上下文（≈84k tokens）」的额外模型调用，粗估 ≈ 1.3M input tokens，占全部重发量约 20%（估算值，见 §5 口径）。</li>
+  </ul>
+</div>
+
+<h2>1. 数据与口径</h2>
+
+<table>
+  <tr><th>项</th><th>值</th><th>来源</th></tr>
+  <tr><td>session 文件</td><td>20270101-004517.jsonl · 749 行 · 2276 KB</td><td>磁盘快照</td></tr>
+  <tr><td>角色分布</td><td>tool 374 · assistant 347 · context_summary 16 · user 9</td><td>逐行统计</td></tr>
+  <tr><td>模型配置</td><td>context_window_tokens = 104,858 · model deepseek-v4.1-flash · max_steps = 0</td><td><code>~/.reinsman/config.toml</code></td></tr>
+  <tr><td>压缩参数</td><td>trigger_ratio 0.80 / retain_ratio 0.20（默认值，config 里没有 <code>[compression]</code> 段）→ 触发阈值 ≈ 83,886 tokens，保留 ≈ 20,972 tokens</td><td><code>crates/reinsman-sdk/src/runtime/compaction.rs:9</code></td></tr>
+  <tr><td>token 估算</td><td>用 SDK 自己的启发式（CJK 1.0 / ASCII 0.25 / 其它 0.5，<code>token/mod.rs:57-65</code>）复算，属估算量级而非 provider 实报</td><td><code>crates/reinsman-sdk/src/token/mod.rs</code></td></tr>
+</table>
+
+<h2>2. 压缩频率：8 个用户轮，16 次压缩</h2>
+
+<div class="kv">
+  <div><b>16</b><span>次 context_summary（压缩）</span></div>
+  <div><b>2.0</b><span>次压缩 / 用户轮</span></div>
+  <div><b>45</b><span>压缩间消息数（中位数）</span></div>
+  <div><b>348</b><span>assistant 回合（模型调用）</span></div>
+</div>
+
+<h3>2.1 相邻两次压缩之间的消息数</h3>
+<div class="chart">
+  <div class="col"><div class="bar" style="height:58%"></div></div>
+  <div class="col"><div class="bar" style="height:25%"></div></div>
+  <div class="col"><div class="bar" style="height:61%"></div></div>
+  <div class="col"><div class="bar" style="height:58%"></div></div>
+  <div class="col"><div class="bar" style="height:76%"></div></div>
+  <div class="col"><div class="bar" style="height:68%"></div></div>
+  <div class="col"><div class="bar" style="height:63%"></div></div>
+  <div class="col"><div class="bar" style="height:32%"></div></div>
+  <div class="col"><div class="bar" style="height:40%"></div></div>
+  <div class="col"><div class="bar" style="height:74%"></div></div>
+  <div class="col"><div class="bar" style="height:96%"></div></div>
+  <div class="col"><div class="bar" style="height:100%"></div></div>
+  <div class="col"><div class="bar" style="height:49%"></div></div>
+  <div class="col"><div class="bar" style="height:82%"></div></div>
+  <div class="col"><div class="bar" style="height:82%"></div></div>
+</div>
+<div class="chart-x">
+  <span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span>
+  <span>9</span><span>10</span><span>11</span><span>12</span><span>13</span><span>14</span><span>15</span>
+</div>
+<div class="legend">绝对值：42, 18, 44, 42, 55, 49, 45, 23, 29, 53, 69, 72, 35, 59, 59 条消息（纵轴 0–72）。</div>
+
+<p>没有明显的「越压越频繁」趋势——间隔在 18~72 之间波动，中位数 45 条消息。真正的问题是<b>基线太密</b>：平均每 45 条消息就要停一次、多花一次整上下文调用去做摘要，而且摘要一旦写出，前面的细节就永久退出工作集。</p>
+
+<h2>3. 谁在吃上下文</h2>
+
+<h3>3.1 按工具拆：read + bash 占了工具回执的 82%</h3>
+<div class="hbars">
+  <div class="hrow"><span>read</span><div class="htrack"><div class="hfill" style="width:100%"></div></div><span class="hval">469,850 字 / 92 次（均 5.1k）</span></div>
+  <div class="hrow"><span>bash</span><div class="htrack"><div class="hfill" style="width:74%"></div></div><span class="hval">345,828 字 / 169 次（均 2.0k）</span></div>
+  <div class="hrow"><span>grep</span><div class="htrack"><div class="hfill" style="width:19%"></div></div><span class="hval">89,160 字 / 31 次（均 2.9k）</span></div>
+  <div class="hrow"><span>todo</span><div class="htrack"><div class="hfill" style="width:16%"></div></div><span class="hval">77,241 字 / 36 次（均 2.1k）</span></div>
+  <div class="hrow"><span>edit</span><div class="htrack"><div class="hfill b" style="width:2%"></div></div><span class="hval">9,384 字 / 39 次</span></div>
+  <div class="hrow"><span>write</span><div class="htrack"><div class="hfill b" style="width:0.3%"></div></div><span class="hval">1,231 字 / 7 次</span></div>
+</div>
+
+<h3>3.2 按内容类型拆（整份日志 ≈572k tokens）</h3>
+<div class="hbars">
+  <div class="hrow"><span>工具回执</span><div class="htrack"><div class="hfill" style="width:48%"></div></div><span class="hval">274k tokens · 48%</span></div>
+  <div class="hrow"><span>reasoning</span><div class="htrack"><div class="hfill" style="width:27%"></div></div><span class="hval">153k tokens · 27%</span></div>
+  <div class="hrow"><span>其余（调用参数 / 正文 / summary / user）</span><div class="htrack"><div class="hfill b" style="width:25%"></div></div><span class="hval">145k tokens · 25%</span></div>
+</div>
+<p class="hint">字符口径：tool 992,698 · reasoning 587,693 · tool_call 参数 266,510 · assistant 正文仅 18,619。</p>
+
+<h3>3.3 真正的放大器：每一轮都在重发全部历史</h3>
+<p>压缩策略管的是「工作集多大」，但账单是「每轮重发多少」。按日志逐回合模拟「当前活跃上下文」并累加：</p>
+<div class="kv">
+  <div><b>6.78M</b><span>重发 token 总量（348 轮累计，估算）</span></div>
+  <div><b>2.90M</b><span>其中 reasoning 占 43%</span></div>
+  <div><b>19.6k</b><span>平均每轮上下文 tokens</span></div>
+  <div><b>47.8k</b><span>模拟上下文最大值（估算）</span></div>
+</div>
+<p><code>reasoning_content</code> 是「一次性思考」，但两份代码把它当成长期资产：</p>
+<div class="flow">crates/reinsman-sdk/src/adapter/chat_completions/mod.rs:47-48
+    if let Some(reasoning) = reasoning_content {
+        value["reasoning_content"] = serde_json::json!(reasoning);
+    }
+
+crates/reinsman-sdk/src/token/mod.rs:142-143  // 估算预算时同样按"会发出去"计
+    if let Some(reasoning) = reasoning_content {
+        total += count_text(reasoning);
+    }</div>
+<p>于是 thinking 既进了会话日志（587,693 字符，占日志 token 27%），又在每一轮重发里占 43%，还直接推高触发压缩的频率。</p>
+
+<h3>3.4 第二个放大器：summary 滚雪球</h3>
+<div class="chart">
+  <div class="col"><div class="bar alt" style="height:32%"></div></div>
+  <div class="col"><div class="bar alt" style="height:45%"></div></div>
+  <div class="col"><div class="bar alt" style="height:64%"></div></div>
+  <div class="col"><div class="bar alt" style="height:52%"></div></div>
+  <div class="col"><div class="bar alt" style="height:65%"></div></div>
+  <div class="col"><div class="bar alt" style="height:58%"></div></div>
+  <div class="col"><div class="bar alt" style="height:66%"></div></div>
+  <div class="col"><div class="bar alt" style="height:62%"></div></div>
+  <div class="col"><div class="bar alt" style="height:61%"></div></div>
+  <div class="col"><div class="bar alt" style="height:63%"></div></div>
+  <div class="col"><div class="bar alt" style="height:72%"></div></div>
+  <div class="col"><div class="bar alt" style="height:69%"></div></div>
+  <div class="col"><div class="bar alt" style="height:79%"></div></div>
+  <div class="col"><div class="bar alt" style="height:100%"></div></div>
+  <div class="col"><div class="bar alt" style="height:93%"></div></div>
+  <div class="col"><div class="bar alt" style="height:78%"></div></div>
+</div>
+<div class="chart-x">
+  <span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span>
+  <span>9</span><span>10</span><span>11</span><span>12</span><span>13</span><span>14</span><span>15</span><span>16</span>
+</div>
+<div class="legend">每次压缩产出的 summary 字符数：4,407 → 6,183 → 8,675 → … → 13,652 → 10,588（纵轴 0–13,652）。</div>
+<p>第 16 个 summary 里 <code>&lt;compacted_range&gt;</code> 出现 3 次，<code>progress</code> / <code>decisions</code> 各 2 次——<b>新 summary 把旧 summary 整段重述</b>。它每次都在，约 4–5k tokens 的常驻税。</p>
+
+<h3>3.5 压缩本身的成本</h3>
+<p>每次压缩要再发一次「当前整上下文 + 压缩指令」给模型要摘要。按阈值 83,886 tokens 粗估：16 次 ≈ <b>1.3M input tokens</b>，占 6.78M 重发的约 20%。这是估算（假设每次压缩都打在阈值附近），但量级足以说明「少压缩一次 ≈ 省一次 84k 的调用」。</p>
+
+<h2>4. 优化方向（按收益/成本排序）</h2>
+
+<table>
+  <tr><th>#</th><th>方向</th><th>改哪里</th><th>预期收益</th><th>风险</th></tr>
+  <tr>
+    <td>1</td>
+    <td><b>不把历史 <code>reasoning_content</code> 回传</b>：出站编码时丢弃（可保留「本轮内」的，跨轮丢）</td>
+    <td><code>adapter/chat_completions/mod.rs:47-48</code>（Responses / Anthropic 同类处理）；<code>token/mod.rs:135-143</code> 的计数口径同步</td>
+    <td><span class="tag tag-good">高</span> 重发量立减约 43%（本 session 2.9M / 6.78M）；压缩间隔同步拉长</td>
+    <td>需确认目标模型的 tool-loop 是否要求同轮回传 reasoning（DeepSeek 系部分模型要求；可以做「仅当前轮保留」）</td>
+  </tr>
+  <tr>
+    <td>2</td>
+    <td><b>给 summary 设硬上限并禁止整段重述</b>：旧 summary 只做「增量提炼」，不复制旧 XML 块原文</td>
+    <td><code>crates/reinsman-sdk/prompts/compaction_template.md</code> + 应用层 <code>prompts/compression_instruction.md</code>；可选：压缩后按字符上限裁剪</td>
+    <td><span class="tag tag-good">中高</span> 常驻税从 ≈4–5k tokens 降到 1.5–2k；阻断 3 倍增长趋势</td>
+    <td>压缩信息损失增加；需要和 <code>docs/compaction.md</code> 5.3 的「不编造 next_step」约定一起看</td>
+  </tr>
+  <tr>
+    <td>3</td>
+    <td><b>工具回执瘦身</b>：read 平均 5.1k 字/次（92 次 ≈ 470k 字）；对大回执做头尾保留 + 截断标记；read 默认行数从 200 下调</td>
+    <td><code>crates/reinsman/src/tools/read.rs</code>（MAX_LINE_COUNT / 默认行数）、<code>runtime/</code> 里 tool 结果的落盘与回填</td>
+    <td><span class="tag tag-warn">中</span> read + bash 占工具回执 82%；若每次省一半 ≈ 省 400k 字符（约 100k tokens）</td>
+    <td>模型可能读不全上下文，需要保留「继续读」提示（已有 <code>start_line=</code> 提示）</td>
+  </tr>
+  <tr>
+    <td>4</td>
+    <td><b>调 <code>[compression]</code> 参数</b>：在 <code>config.toml</code> 暴露 trigger_ratio / retain_ratio，例如 0.85 / 0.15</td>
+    <td>应用层 settings 的 <code>[compression]</code> 表 → <code>CompressionConfig</code></td>
+    <td><span class="tag tag-warn">中低</span> 直接减少压缩次数（本 session 16 次 → 可能 12 次）</td>
+    <td>触发更晚 → 单次请求更接近窗口上限；retain 更少 → 细节丢更多</td>
+  </tr>
+  <tr>
+    <td>5</td>
+    <td><b>todo 回执减量</b>：每次调用返回整个 ledger 渲染（36 次 / 77k 字，均 2.1k）→ 只回 diff 或更短确认</td>
+    <td><code>crates/reinsman/src/domain/todo.rs</code></td>
+    <td><span class="tag tag-warn">低</span> 省约 50k 字符</td>
+    <td>模型失去「回读完整 ledger」的能力（注入通道仍每轮给全文，可接受）</td>
+  </tr>
+  <tr>
+    <td>6</td>
+    <td><b>校准启发式低估</b>：按启发式算压缩点上下文最大 47.8k tokens，而阈值是 83.9k → 差 ≈1.75x；确认 <code>plan_cut</code> 的 retain 预算是否因此偏小</td>
+    <td><code>crates/reinsman-sdk/src/token/mod.rs</code> 的 EMA 标定 / <code>runtime/compaction.rs</code></td>
+    <td><span class="tag tag-warn">中低</span> 让「保留 20%」真的等于 20%</td>
+    <td>触发判定用的是 provider 实报 usage，标定只影响切点预算；改错会让切点偏移</td>
+  </tr>
+</table>
+
+<p class="hint">另注：手册说压缩失败会直接中止流（<code>docs/runtime-hardening.md</code> 的 retry 项），本 session 16 次压缩未见失败记录（日志里没有错误轮），所以「频繁」是参数/内容问题，不是失败重试问题。</p>
+
+<h2>5. 「文件名 <code>[blocked]</code>」根因</h2>
+
+<h3>5.1 现象链路</h3>
+<div class="flow">模型输出    [report.md](reinsman-file:docs/report.md)
+   ↓ streamdown 渲染管线  remark → rehype → components
+rehype-harden 判定 协议 "reinsman-file:" 不在 allowedLinkPrefixes 白名单 → blocked
+   ↓ 默认 linkBlockPolicy = "indicator"
+渲染结果    &lt;span title="Blocked URL: reinsman-file:docs/report.md"&gt;report.md [blocked]&lt;/span&gt;</div>
+
+<h3>5.2 证据（一手）</h3>
+<table>
+  <tr><th>位置</th><th>内容</th></tr>
+  <tr><td><code>node_modules/rehype-harden/dist/index.js:213</code></td><td><code>value: " [blocked]"</code> —— 字幕后缀就长在这里</td></tr>
+  <tr><td><code>node_modules/rehype-harden/README.md:101,398</code></td><td><code>"indicator"</code> 是默认策略：替换成纯文本 span + <code>[blocked]</code> 后缀，title 里带被拦 URL</td></tr>
+  <tr><td><code>node_modules/streamdown/dist/chunk-D32TOXHM.js</code>（harden 配置）</td><td><code>harden:[harden,{allowedLinkPrefixes:["*"],allowedProtocols:["*"],defaultOrigin:undefined}]</code>；rehype-harden 里的 <code>"*"</code> 分支<b>只放行 http/https</b>，其余一律 null → blocked</td></tr>
+  <tr><td><code>dist/assets/index-Ut203Dyd.js</code></td><td><code>[blocked]</code> 字面量只在这里（构建产物），<code>web/src</code> 与 Rust 源码中零命中</td></tr>
+</table>
+
+<h3>5.3 影响范围</h3>
+<ul>
+  <li><span class="tag tag-bad">受影响</span> 通道 <b>B</b>：markdown 超链接形态的 <code>reinsman-file:</code> 链接——这就是你看到 <code>文件名[blocked]</code> 的地方（<code>prompts/system.md</code> 约定的写法 + <code>AiMarkdown</code> 的 <code>a</code> 分支）。</li>
+  <li><span class="tag tag-good">不受影响</span> 通道 <b>C</b>：行内代码 chip（走 streamdown 的 <code>inlineCode</code> 插槽，不经过 rehype-harden）；通道 <b>D</b>：write/edit 回执的 <code>WorkspaceFileCard</code>。这也解释了为什么之前 C/D 通道的卡片能点。</li>
+</ul>
+
+<h3>5.4 修法对比</h3>
+<table>
+  <tr><th>方案</th><th>做法</th><th>评价</th></tr>
+  <tr>
+    <td><b>A（推荐）</b> 前置改写 markdown 源码</td>
+    <td>在 <code>AiMarkdown</code> 把 <code>](reinsman-file:…)</code> 改写成 http(s) 形态（如 <code>https://reinsman.invalid/docs/report.md</code>），<code>a</code> 分支识别该 host 再还原成 FileChipLink</td>
+    <td><span class="tag tag-good">零新依赖</span> 不受 streamdown 内部实现影响；需注意代码块/引用里的字面量不要误改（只在围栏外替换）</td>
+  </tr>
+  <tr>
+    <td>B 自己接管 <code>rehypePlugins</code></td>
+    <td>Streamdown 接受 <code>rehypePlugins</code>（<code>index.d.ts:110</code>，默认就是那套 hr），可自己传入 raw+sanitize+harden 并把 <code>reinsman-file:</code> 加白名单</td>
+    <td><span class="tag tag-warn">新增 3 个直接依赖</span>，且 <code>harden</code> 的 <code>*</code> 分支仍会挡；要改用具体前缀列表 + defaultOrigin，<code>new URL("reinsman-file:")</code> 是否能解析需先验证</td>
+  </tr>
+  <tr>
+    <td>C 回到行内代码 chip</td>
+    <td>通道 B 退回成 <code>`report.md`</code> 行内代码形态</td>
+    <td><span class="tag tag-bad">与你的样式要求冲突</span>（「markdown 超链接才是最优秀的展示方式」）</td>
+  </tr>
+</table>
+
+<p>建议按 A 实施：改 <code>AiMarkdown</code>（预处理 + <code>a</code> 分支识别），不改 streamdown 内部；同时把 <code>docs/file-preview-sidebar.html</code> 的 §2 识别通道记一条「rehype-harden 协议白名单限制」。</p>
+
+<h2>6. 证据索引</h2>
+<ul>
+  <li>session 日志：<code>~/.reinsman/workspaces/91ccf2c1-5223-5571-8554-84ec812b0220/sessions/20270101-004517.jsonl</code></li>
+  <li>配置：<code>~/.reinsman/config.toml</code>（<code>context_window_tokens = 104858</code>）</li>
+  <li>压缩参数默认值：<code>crates/reinsman-sdk/src/runtime/compaction.rs:9</code></li>
+  <li>reasoning 回传：<code>crates/reinsman-sdk/src/adapter/chat_completions/mod.rs:47-48</code></li>
+  <li>reasoning 计入预算：<code>crates/reinsman-sdk/src/token/mod.rs:135-143</code></li>
+  <li><code>[blocked]</code> 来源：<code>node_modules/rehype-harden/dist/index.js:213</code> · <code>README.md:101,398</code></li>
+  <li>streamdown 硬编码 harden 配置：<code>node_modules/streamdown/dist/chunk-D32TOXHM.js</code></li>
+  <li>可调 <code>rehypePlugins</code>：<code>node_modules/streamdown/dist/index.d.ts:110</code></li>
+</ul>
+
+</main>
+</body>
+</html>

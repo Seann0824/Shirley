@@ -46,6 +46,45 @@ export function fileLinkPath(href: string | null | undefined): string | null {
   return raw.length > 0 ? raw : null;
 }
 
+/**
+ * The `http(s)` stand-in a file link wears on its way through Streamdown.
+ *
+ * Every answer is rendered through `rehype-harden`, whose default configuration whitelists only
+ * `http(s)` link protocols (`allowedLinkPrefixes: ["*"]` accepts nothing else) and whose default
+ * `linkBlockPolicy` is `indicator`: a rejected link is replaced by plain text carrying a
+ * ` [blocked]` suffix. A `reinsman-file:` destination is therefore gone before our `a` component
+ * could ever see it (see `docs/file-preview-sidebar.html` §2.4).
+ *
+ * So the destination is rewritten **before** the markdown reaches Streamdown
+ * (`components/ai/markdown-file-links.ts`): it becomes an ordinary https URL that carries the
+ * original href in its query, and [`unwrapFileLinkHref`] restores it in the renderer. The link
+ * text, the workspace path and everything the reader sees are unchanged. `.invalid` is reserved
+ * (RFC 2606), so the stand-in can never be a real destination.
+ */
+export const FILE_LINK_PLACEHOLDER_ORIGIN = "https://reinsman-file.invalid";
+
+/** The stand-in href for a file link (parentheses escaped: they would end a markdown destination). */
+export function fileLinkPlaceholder(href: string): string {
+  const encoded = encodeURIComponent(href).replace(
+    /[()]/g,
+    (char) => (char === "(" ? "%28" : "%29"),
+  );
+  return `${FILE_LINK_PLACEHOLDER_ORIGIN}/?href=${encoded}`;
+}
+
+/** The original file href behind a [`fileLinkPlaceholder`], or `null` for any other link. */
+export function unwrapFileLinkHref(href: string | null | undefined): string | null {
+  if (!href || !href.startsWith(FILE_LINK_PLACEHOLDER_ORIGIN)) return null;
+  const at = href.indexOf("href=");
+  if (at < 0) return null;
+  try {
+    return decodeURIComponent(href.slice(at + "href=".length));
+  } catch {
+    // A mangled query is not worth dropping the link over: fall back to a plain link.
+    return null;
+  }
+}
+
 /** File name of a workspace path -- what the chip and the tab show. */
 export function fileNameOf(path: string): string {
   const trimmed = path.replace(/[\\/]+$/, "");

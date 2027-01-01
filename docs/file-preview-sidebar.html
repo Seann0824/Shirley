@@ -287,7 +287,8 @@
 
   <h3>2.4 渲染：把命中的文本换成 <code>FileChip</code></h3>
   <ul>
-    <li>B 通道：<code>AiMarkdown</code> 的 <code>BASE_COMPONENTS.a</code> 里判 <code>href.startsWith("reinsman-file:")</code> → 渲染成 <code>&lt;FileChip /&gt;</code>（图标 + 文件名，hover 下划线），不渲染成外链。</li>
+    <li>B 通道：<code>AiMarkdown</code> 的 <code>BASE_COMPONENTS.a</code> 里判 <code>href.startsWith("reinsman-file:")</code> → 渲染成 <code>&lt;FileChip /&gt;</code>（只显示文件名，外观同 markdown 超链接），不渲染成外链。</li>
+    <li><strong>rehype-harden 的协议白名单限制（已修复，方案 A）</strong>：Streamdown 每条回答都要过 <code>rehype-harden</code>，默认配置 <code>allowedLinkPrefixes: ["*"]</code> 的通配分支<strong>只放行 http/https</strong>，且 <code>linkBlockPolicy</code> 默认 <code>indicator</code> 会把被拒的链接换成纯文本并加一个 <code> [blocked]</code> 后缀（字面量在 <code>node_modules/rehype-harden/dist/index.js</code>）。于是 <code>reinsman-file:</code> 在 <code>a</code> 组件看到之前就已经被替换成 <code>文件名 [blocked]</code> 了。插件链是 Streamdown 硬编码的默认值，不能靠 props 改白名单，所以改成<strong>在 markdown 进入 Streamdown 之前改写</strong>：<code>components/ai/markdown-file-links.ts::rewriteFileLinks</code> 把链接目标换成 <code>https://reinsman-file.invalid/?href=&lt;编码后的原 href&gt;</code>（围栏代码块与行内代码里的文本不动，图片目标也不动），<code>lib/file-links.tsx::unwrapFileLinkHref</code> 在 <code>a</code> 分支还原成原 href 再交给 <code>FileChip</code>。读者看到的内容、路径、点击行为都没变。<strong>只影响通道 B</strong>：通道 C（行内代码）和 D（工具回执卡）不过 rehype-harden。</li>
     <li>C 通道：需要把行内代码 span 换成 chip。Streamdown 的 <code>code</code> 被 <code>@streamdown/code</code> 插件接管，能否稳定覆盖行内 code 需要一次小验证；<strong>兜底方案</strong>是先包一层 remark 插件，把命中的 <code>inlineCode</code> 改写成链接节点，再走同一条 <code>a</code> 分支 —— 一条渲染路径，不新增第二种样式。</li>
     <li>「只显示文件名」是渲染层的事，不是数据层的事：<code>FileRef.path</code> 完整保留，用于 tooltip、复制路径、侧边栏标题。</li>
   </ul>

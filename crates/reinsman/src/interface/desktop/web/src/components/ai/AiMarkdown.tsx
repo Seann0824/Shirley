@@ -18,7 +18,8 @@ import { cn } from "@/ui/utils";
 import { ImageBlock } from "@/components/ai/ImageBlock";
 import { FileChip, InlineFileChip } from "@/components/ai/FileChip";
 import { MARKDOWN_LINK_CLASS } from "@/components/ai/markdown-link";
-import { fileLinkPath } from "@/lib/file-links";
+import { rewriteFileLinks } from "@/components/ai/markdown-file-links";
+import { fileLinkPath, unwrapFileLinkHref } from "@/lib/file-links";
 
 /** Text of an inline code span, or `null` when the children are not plain text. */
 function inlineCodeText(children: ReactNode): string | null {
@@ -86,8 +87,13 @@ const BASE_COMPONENTS: Components = {
   // A link the model points at a workspace file with (`reinsman-file:` / `file://`) is not a web
   // link: it opens the file in the preview sidebar, showing only the file name
   // (`docs/file-preview-sidebar.html` §9.3 B). Everything else stays an ordinary external link.
+  //
+  // The destination arrives as an `https` stand-in: `rehype-harden` strips any other protocol
+  // before this component runs, so the markdown is rewritten on the way in
+  // (`markdown-file-links.ts`) and restored here. See §2.4.
   a: ({ href, children, className, title }) => {
-    if (fileLinkPath(href)) return <FileChip href={href} />;
+    const destination = unwrapFileLinkHref(href) ?? href;
+    if (fileLinkPath(destination)) return <FileChip href={destination} />;
     const link = aiMarkdownExternalLinkProps(className);
     return (
       <a href={href} title={title} className={link.className} rel={link.rel} target={link.target}>
@@ -150,6 +156,10 @@ export function AiMarkdown({
     () => (components ? { ...BASE_COMPONENTS, ...components } : BASE_COMPONENTS),
     [components],
   );
+  // File references wear an `https` stand-in on the way into Streamdown: `rehype-harden` blocks
+  // every other link protocol, so the destination is rewritten and restored in the `a` component
+  // above (`markdown-file-links.ts`). Nothing the reader sees changes.
+  const body = useMemo(() => rewriteFileLinks(content), [content]);
 
   // Keep direction on the host: Streamdown's per-block auto-direction wrappers
   // use display: contents, which breaks the sibling spacing during streaming.
@@ -170,7 +180,7 @@ export function AiMarkdown({
         translations={AI_MARKDOWN_TRANSLATIONS}
         unwrapDisallowed
       >
-        {content}
+        {body}
       </Streamdown>
     </div>
   );

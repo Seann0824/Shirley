@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AlertCircle, BookOpen, Globe, ListChecks, LoaderCircle, Pencil, Terminal, Wrench } from "lucide-react";
+import { AlertCircle, BookOpen, Globe, ListChecks, LoaderCircle, Pencil, Search, Terminal, Wrench } from "lucide-react";
 import type { AiToolExecution } from "@/types/ai";
 import { TextDisclosure } from "./TextDisclosure";
 import { ScrollArea } from "@/ui/scroll-area";
@@ -11,6 +11,7 @@ const TOOL_LABELS: Record<string, string> = {
   read: "Read file",
   // Legacy name remains displayable in persisted session history.
   read_file: "Read file",
+  grep: "Grep files",
   read_skill_file: "Read skill file",
   edit: "Edit file",
   write: "Write file",
@@ -78,6 +79,7 @@ function ToolIcon({ execution }: { execution: AiToolExecution }) {
   if (execution.status === "running") return <LoaderCircle size={14} aria-hidden="true" className={iconClass} />;
   if (execution.tool_name === "bash") return <Terminal size={14} aria-hidden="true" className={iconClass} />;
   if (execution.tool_name === "web_search") return <Globe size={14} aria-hidden="true" className={iconClass} />;
+  if (execution.tool_name === "grep") return <Search size={14} aria-hidden="true" className={iconClass} />;
   if (execution.tool_name === "todo") return <ListChecks size={14} aria-hidden="true" className={iconClass} />;
   if (READ_TOOLS.has(execution.tool_name)) return <BookOpen size={14} aria-hidden="true" className={iconClass} />;
   if (execution.tool_name in FILE_WRITE_VERBS) return <Pencil size={14} aria-hidden="true" className={iconClass} />;
@@ -92,6 +94,10 @@ function activityLabel(execution: AiToolExecution): string {
   }
   if (execution.tool_name in FILE_WRITE_VERBS && typeof path === "string") {
     return `${FILE_WRITE_VERBS[execution.tool_name]} ${fileBaseName(path)}`;
+  }
+  // Same "Verb + subject" shape as Read/Write, so the row reads as an action, not a bare tool id.
+  if (execution.tool_name === "grep" && typeof input?.pattern === "string") {
+    return `Grep ${input.pattern.replace(/\s+/g, " ").slice(0, 180)}`;
   }
   let detail: string | undefined;
   if (execution.tool_name === "bash" && typeof input?.command === "string") detail = input.command;

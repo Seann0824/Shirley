@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>reasoning 回传：现状分析与统一规范方向</title>
+<style>
+  :root{
+    --bg:#f6f5f2; --card:#fff; --ink:#1c1c1a; --muted:#6b6b66; --line:#e2e0da;
+    --accent:#2f6f5e; --accent-soft:#e8f1ee; --warn:#a4472f; --warn-soft:#fbeee9;
+    --info:#31527a; --info-soft:#eaf0f6; --code:#f1efe9;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:16px/1.75 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;}
+  .wrap{max-width:1000px;margin:0 auto;padding:56px 28px 96px}
+  h1{font-size:31px;line-height:1.3;margin:0 0 10px;letter-spacing:-.4px}
+  .lede{color:var(--muted);font-size:17px;margin:0 0 34px}
+  h2{font-size:21px;margin:52px 0 14px;letter-spacing:-.2px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+  h3{font-size:16.5px;margin:26px 0 10px}
+  p{margin:12px 0}
+  code{background:var(--code);padding:1px 5px;border-radius:4px;font-size:.88em;
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  pre{background:#1e1f1c;color:#e8e6e0;padding:16px 18px;border-radius:10px;overflow-x:auto;
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;line-height:1.6}
+  pre code{background:none;padding:0;color:inherit;font-size:inherit}
+  table{width:100%;border-collapse:collapse;margin:16px 0;font-size:14px;background:var(--card);
+    border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  th,td{padding:10px 12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line)}
+  th{background:#faf9f6;font-weight:600;font-size:13px;color:var(--muted)}
+  tr:last-child td{border-bottom:none}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin:18px 0}
+  .tag{display:inline-block;font-size:11.5px;padding:2px 8px;border-radius:999px;font-weight:600;
+    vertical-align:middle;letter-spacing:.2px}
+  .t-ok{background:var(--accent-soft);color:var(--accent)}
+  .t-warn{background:var(--warn-soft);color:var(--warn)}
+  .t-info{background:var(--info-soft);color:var(--info)}
+  .t-muted{background:#eeece6;color:var(--muted)}
+  ul,ol{margin:10px 0;padding-left:22px}
+  li{margin:6px 0}
+  .src{font-size:12.5px;color:var(--muted)}
+  .src a{color:var(--info)}
+  figure{margin:20px 0}
+  figcaption{font-size:12.5px;color:var(--muted);margin-top:8px}
+  svg{display:block;width:100%;height:auto;background:var(--card);border:1px solid var(--line);border-radius:12px}
+  .kpi{display:flex;gap:14px;flex-wrap:wrap;margin:18px 0}
+  .kpi div{flex:1 1 200px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+  .kpi b{display:block;font-size:24px;letter-spacing:-.5px;line-height:1.2}
+  .kpi span{font-size:13px;color:var(--muted)}
+  .path{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>reasoning 回传：现状分析与统一规范方向</h1>
+<p class="lede">范围：<span class="path">crates/reinsman-sdk/src/</span> 的三种协议适配器（ChatCompletions / Responses / AnthropicMessages）与 <code>Message</code> 模型。<br>
+结论一句话：<b>我们把「给人看的思考文本」和「必须原样交还给服务器的回执」塞进了同一个字段 <code>reasoning_content</code>，于是三个协议各自长出了三种互不相同的回传行为，且没有一种是明确决策的结果。</b></p>
+
+<h2>0 · 一页结论</h2>
+
+<div class="kpi">
+  <div><b>1</b><span>个字段承载了两种语义（文本 / 回执）</span></div>
+  <div><b>3</b><span>种协议，3 种互不相同的回传行为</span></div>
+  <div><b>2</b><span>处会在官方端点上直接 400</span></div>
+  <div><b>1</b><span>处口径不一致（估算 vs 实际请求）</span></div>
+</div>
+
+<div class="card">
+<ol>
+  <li><b>现状是三个 if，不是一个规范。</b>ChatCompletions 无条件把 <code>reasoning_content</code> 写回 assistant 消息；Responses 故意丢弃（<code>reasoning_content: _</code>）；Anthropic 把文本包成 <code>{"type":"thinking"}</code> 块回传且<b>不带 signature</b>。三者没有共同的策略层。</li>
+  <li><b>「signature 不用回传」这条结论，证据只在 DeepSeek 的 Anthropic 兼容端点上成立。</b>官方 Anthropic 的文档写得很硬：最新的 assistant 消息里 thinking 块被修改 → 400，签名缺失 → 400 <code>Field required</code>，签名被截断/改写/置空 → 400 <code>Invalid signature</code>。按现在的实现，<b>把 <code>base_url</code> 指向官方 Anthropic 就会失败</b>。</li>
+  <li><b>Responses 侧不是「有没有收益」的问题，而是「完全没参与」。</b>编码器里既没有 reasoning item，也没有 <code>store</code> / <code>previous_response_id</code>（grep 无命中），每轮全量重发 input —— 模型对上一轮的思考一无所知。</li>
+  <li><b>三类协议对「什么时候必须回传」的触发条件完全不同</b>：DeepSeek 看请求是否带 <code>tools</code>；Anthropic 看「最新 assistant 消息必须原样」；OpenAI Responses 看「有状态（store:true）还是无状态（encrypted reasoning item）」。</li>
+  <li><b>方向：把 reasoning 拆成三层</b> —— 文本层（给人看，可丢）、回执层（协议私有、不透明、原样回传）、策略层（一张能力表决定谁在什么时候发什么）。见 §4。</li>
+</ol>
+</div>
+
+<h2>1 · 现状：一条字段，三种命运</h2>
+
+<figure>
+<svg viewBox="0 0 940 420" role="img" aria-label="现状数据通路">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8a8a84"/>
+    </marker>
+  </defs>
+  <text x="24" y="28" font-size="13" font-weight="700" fill="#6b6b66">入站（三种协议都收敛到同一个字段）</text>
+
+  <rect x="24" y="42" width="250" height="46" rx="8" fill="#eaf0f6" stroke="#c9d7e5"/>
+  <text x="38" y="62" font-size="12.5" fill="#31527a" font-weight="600">ChatCompletions</text>
+  <text x="38" y="79" font-size="11.5" fill="#4a4a46">delta.reasoning_content（DeepSeek/Kimi 扩展）</text>
+
+  <rect x="24" y="96" width="250" height="46" rx="8" fill="#eaf0f6" stroke="#c9d7e5"/>
+  <text x="38" y="116" font-size="12.5" fill="#31527a" font-weight="600">Responses</text>
+  <text x="38" y="133" font-size="11.5" fill="#4a4a46">reasoning item.summary → 回退 content</text>
+
+  <rect x="24" y="150" width="250" height="46" rx="8" fill="#eaf0f6" stroke="#c9d7e5"/>
+  <text x="38" y="170" font-size="12.5" fill="#31527a" font-weight="600">AnthropicMessages</text>
+  <text x="38" y="187" font-size="11.5" fill="#4a4a46">thinking 块文本（signature 被丢弃）</text>
+
+  <path d="M274,65 C320,65 320,120 360,120" fill="none" stroke="#8a8a84" stroke-width="1.6" marker-end="url(#a)"/>
+  <path d="M274,119 L360,120" fill="none" stroke="#8a8a84" stroke-width="1.6" marker-end="url(#a)"/>
+  <path d="M274,173 C320,173 320,120 360,120" fill="none" stroke="#8a8a84" stroke-width="1.6" marker-end="url(#a)"/>
+
+  <rect x="360" y="92" width="230" height="58" rx="10" fill="#e8f1ee" stroke="#b9d5cc"/>
+  <text x="374" y="114" font-size="12.5" font-weight="700" fill="#2f6f5e">Message::Assistant</text>
+  <text x="374" y="132" font-size="12" fill="#3d3d39" font-family="ui-monospace,Menlo,monospace">reasoning_content: Option&lt;String&gt;</text>
+  <text x="374" y="144" font-size="11" fill="#6b6b66">（只有文本，没有协议回执）</text>
+
+  <path d="M590,121 L640,121" fill="none" stroke="#8a8a84" stroke-width="1.6" marker-end="url(#a)"/>
+
+  <text x="660" y="28" font-size="13" font-weight="700" fill="#6b6b66">出站（三种协议各长各的）</text>
+
+  <rect x="650" y="48" width="266" height="52" rx="8" fill="#fff" stroke="#c9c7c0"/>
+  <text x="664" y="68" font-size="12.5" font-weight="600">ChatCompletions → 原样写回</text>
+  <text x="664" y="86" font-size="11.5" fill="#4a4a46" font-family="ui-monospace,Menlo,monospace">assistant.reasoning_content = "…"</text>
+
+  <rect x="650" y="108" width="266" height="52" rx="8" fill="#fff" stroke="#c9c7c0"/>
+  <text x="664" y="128" font-size="12.5" font-weight="600">Responses → 丢弃</text>
+  <text x="664" y="146" font-size="11.5" fill="#4a4a46" font-family="ui-monospace,Menlo,monospace">reasoning_content: _</text>
+
+  <rect x="650" y="168" width="266" height="60" rx="8" fill="#fbeee9" stroke="#e6c3b6"/>
+  <text x="664" y="188" font-size="12.5" font-weight="600" fill="#a4472f">Anthropic → 发 thinking 块，但无 signature</text>
+  <text x="664" y="206" font-size="11.5" fill="#4a4a46" font-family="ui-monospace,Menlo,monospace">{"type":"thinking","thinking":"…"}</text>
+  <text x="664" y="221" font-size="11" fill="#a4472f">官方 Anthropic：Missing signature → 400</text>
+
+  <path d="M475,150 C475,250 475,250 475,268" fill="none" stroke="#8a8a84" stroke-width="1.6" marker-end="url(#a)"/>
+  <text x="24" y="262" font-size="13" font-weight="700" fill="#6b6b66">同一条 reasoning 还牵着另外三处口径</text>
+
+  <rect x="24" y="278" width="280" height="60" rx="8" fill="#fff" stroke="#c9c7c0"/>
+  <text x="38" y="298" font-size="12.5" font-weight="600">① 会话 JSONL</text>
+  <text x="38" y="315" font-size="11.5" fill="#4a4a46">serde 原样落盘（skip_serializing_if）</text>
+  <text x="38" y="330" font-size="11" fill="#6b6b66">字段名就是 reasoning_content，改字段=改日志格式</text>
+
+  <rect x="330" y="278" width="280" height="60" rx="8" fill="#fbeee9" stroke="#e6c3b6"/>
+  <text x="344" y="298" font-size="12.5" font-weight="600" fill="#a4472f">② token 估算</text>
+  <text x="344" y="315" font-size="11.5" fill="#4a4a46">无条件计入 reasoning_content</text>
+  <text x="344" y="330" font-size="11" fill="#a4472f">但 Responses 根本没发它 → 系统性过估</text>
+
+  <rect x="636" y="278" width="280" height="60" rx="8" fill="#fff" stroke="#c9c7c0"/>
+  <text x="650" y="298" font-size="12.5" font-weight="600">③ 压缩摘要请求</text>
+  <text x="650" y="315" font-size="11.5" fill="#4a4a46">只在超预算时才剥掉 reasoning</text>
+  <text x="650" y="330" font-size="11" fill="#6b6b66">摘要不需要草稿，且它一定会改变请求体</text>
+
+  <text x="24" y="378" font-size="12" fill="#6b6b66">读法：入站是收敛的（三种协议 → 一个字段，做得不错）；出站是发散的（一个字段 → 三种行为），发散处没有策略层。</text>
+  <text x="24" y="398" font-size="11.5" fill="#8a8a84">依据：message/mod.rs:13-19 · chat_completions/mod.rs:38-49 · responses/mod.rs:76-82 · anthropic_messages/mod.rs:58-70 · token/mod.rs:135-143 · agent.rs:898-910</text>
+</svg>
+<figcaption>图 1 · 现状：入站收敛、出站发散的三条 reasoning 通路</figcaption>
+</figure>
+
+<h3>1.1 现状逐点核对</h3>
+
+<table>
+  <thead><tr><th style="width:190px">位置</th><th>做了什么</th><th style="width:110px">性质</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><code>message/mod.rs:13-19</code></td>
+      <td>唯一载体：<code>Assistant { reasoning_content: Option&lt;String&gt; }</code>。没有 signature、item id、encrypted_content 的任何位置。</td>
+      <td><span class="tag t-muted">模型</span></td>
+    </tr>
+    <tr>
+      <td><code>chat_completions/mod.rs:38-49</code></td>
+      <td>只要 <code>reasoning_content</code> 是 <code>Some</code> 就写进 assistant 消息的 <code>reasoning_content</code> 键，<b>不做任何条件判断</b>（带不带 tools 都发）。</td>
+      <td><span class="tag t-ok">回传</span></td>
+    </tr>
+    <tr>
+      <td><code>responses/mod.rs:76-82</code></td>
+      <td><code>reasoning_content: _</code> —— <b>刻意丢弃</b>。注释写「feed 回去没有收益，需要的话用 extra_body」。且编码器里没有 <code>store</code> / <code>previous_response_id</code>（grep 无命中），每轮全量重发 input。</td>
+      <td><span class="tag t-info">不回传</span></td>
+    </tr>
+    <tr>
+      <td><code>anthropic_messages/mod.rs:58-70</code></td>
+      <td>把文本包成 <code>{"type":"thinking","thinking":&lt;reasoning_content&gt;}</code> 作为 assistant 的第一个块（顺序：thinking → text → tool_use）。<b>不带 signature</b>，单测 <code>:593-594</code> 显式断言「编码里不应有 signature」。</td>
+      <td><span class="tag t-warn">有风险</span></td>
+    </tr>
+    <tr>
+      <td><code>anthropic_messages/mod.rs:238-241, 367</code></td>
+      <td>入站读到 <code>thinking</code> 块就拼文本，<code>signature</code> / <code>signature_delta</code> 直接忽略；<code>dto.rs:41-46</code> 里虽有 <code>signature</code> 字段，但从不落到下游。</td>
+      <td><span class="tag t-warn">丢回执</span></td>
+    </tr>
+    <tr>
+      <td><code>anthropic_messages/dto.rs:55-57</code></td>
+      <td><code>redacted_thinking</code> 落到 <code>#[serde(other)]</code> 被忽略 —— 官方要求「原样回传」的那类块我们现在连读都读不出来。</td>
+      <td><span class="tag t-warn">能力缺口</span></td>
+    </tr>
+    <tr>
+      <td><code>responses/dto.rs:68-78</code></td>
+      <td><code>ReasoningItem</code> 只声明 <code>summary</code> / <code>content</code>，没有 <code>id</code> / <code>encrypted_content</code> —— 协议级引用信息在入站时就丢了。</td>
+      <td><span class="tag t-warn">丢回执</span></td>
+    </tr>
+    <tr>
+      <td><code>runtime/agent.rs:244-248</code></td>
+      <td>流式累积的 <code>pending_reasoning</code> 落成 <code>Assistant.reasoning_content</code>；<code>:898-910</code> 仅在「压缩请求副本 + 超预算」时把 reasoning 清空，<code>self.messages</code> 不动。</td>
+      <td><span class="tag t-ok">运行时</span></td>
+    </tr>
+    <tr>
+      <td><code>token/mod.rs:135-143</code></td>
+      <td>注释直说「只数真正会被序列化进请求的字段：<code>reasoning_content</code>」。这个前提对 ChatCompletions / Anthropic 成立，对 Responses <b>不成立</b>。</td>
+      <td><span class="tag t-warn">口径错位</span></td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="card">
+<p style="margin-top:0"><b>被记录下来的那条关键判断，以及它的证据边界。</b></p>
+<p><code>docs/anthropic-messages-api.md</code> §2.4 的结论是「thinking 块不必带 signature」。这条结论来自 <b>DeepSeek 的 Anthropic 兼容端点</b>（<code>https://api.deepseek.com/anthropic/v1/messages</code>）上的逐项对照实测：真 <code>tool_use.id</code> + 不回传 thinking → 200；假 id <code>call_1</code> + 不回传 → 400，报错文案正是 <code>content[].thinking must be passed back</code>。</p>
+<p>那是一次漂亮的变量隔离，但它只证明了 <b>DeepSeek 兼容端点</b>的行为；同一篇文档 2.4 也写着「DeepSeek 会给一个 UUID 样的 signature」——即<b>端点确实在发签名，只是不校验</b>。把它当成「Anthropic 协议不需要签名」是超范围外推，官方 Anthropic 文档明确反着来。</p>
+</div>
+
+<h2>2 · 约束：三份协议各自说了什么</h2>
+
+<figure>
+<svg viewBox="0 0 940 330" role="img" aria-label="决策树：什么时候必须回传 reasoning">
+  <defs>
+    <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8a8a84"/>
+    </marker>
+  </defs>
+  <rect x="330" y="14" width="280" height="42" rx="10" fill="#eaf0f6" stroke="#c9d7e5"/>
+  <text x="470" y="41" font-size="13" text-anchor="middle" fill="#31527a" font-weight="700">这一轮请求，历史 reasoning 要回传吗？</text>
+
+  <path d="M400,56 C400,86 150,86 150,112" fill="none" stroke="#8a8a84" stroke-width="1.6" marker-end="url(#b)"/>
+  <path d="M470,56 L470,112" fill="none" stroke="#8a8a84" stroke-width="1.6" marker-end="url(#b)"/>
+  <path d="M540,56 C540,86 790,86 790,112" fill="none" stroke="#8a8a84" stroke-width="1.6" marker-end="url(#b)"/>
+
+  <rect x="26" y="112" width="248" height="40" rx="8" fill="#fff" stroke="#c9c7c0"/>
+  <text x="150" y="137" font-size="12.5" text-anchor="middle" font-weight="600">ChatCompletions（DeepSeek/Kimi 系）</text>
+
+  <rect x="346" y="112" width="248" height="40" rx="8" fill="#fff" stroke="#c9c7c0"/>
+  <text x="470" y="137" font-size="12.5" text-anchor="middle" font-weight="600">Anthropic Messages</text>
+
+  <rect x="666" y="112" width="248" height="40" rx="8" fill="#fff" stroke="#c9c7c0"/>
+  <text x="790" y="137" font-size="12.5" text-anchor="middle" font-weight="600">Responses</text>
+
+  <!-- CC -->
+  <path d="M150,152 L150,176" fill="none" stroke="#8a8a84" stroke-width="1.6" marker-end="url(#b)"/>
+  <rect x="26" y="176" width="248" height="58" rx="8" fill="#e8f1ee" stroke="#b9d5cc"/>
+  <text x="40" y="197" font-size="12" font-weight="700" fill="#2f6f5e">看请求是否带 tools</text>
+  <text x="40" y="214" font-size="11.5" fill="#3d3d39">带 tools：历史<b>所有</b>轮次必须完整回传</text>
+  <text x="40" y="229" font-size="11.5" fill="#3d3d39">不带 tools：无需回传，传了也被忽略</text>
+
+  <rect x="26" y="246" width="248" height="46" rx="8" fill="#fbeee9" stroke="#e6c3b6"/>
+  <text x="40" y="266" font-size="11.5" fill="#a4472f" font-weight="600">漏传 → 400（官方文档明写）</text>
+  <text x="40" y="282" font-size="11" fill="#8a6a5e">触发条件与 tools 绑定，不是与模型绑定</text>
+
+  <!-- Anthropic -->
+  <path d="M470,152 L470,176" fill="none" stroke="#8a8a84" stroke-width="1.6" marker-end="url(#b)"/>
+  <rect x="346" y="176" width="248" height="58" rx="8" fill="#e8f1ee" stroke="#b9d5cc"/>
+  <text x="360" y="197" font-size="12" font-weight="700" fill="#2f6f5e">看是不是最新 assistant</text>
+  <text x="360" y="214" font-size="11.5" fill="#3d3d39">最新 assistant 的块<b>不能被修改</b>，</text>
+  <text x="360" y="229" font-size="11.5" fill="#3d3d39">必须带 signature 原样送回</text>
+
+  <rect x="346" y="246" width="248" height="46" rx="8" fill="#fbeee9" stroke="#e6c3b6"/>
+  <text x="360" y="264" font-size="11.5" fill="#a4472f" font-weight="600">改块 / 缺签名 / 签名不符 → 400</text>
+  <text x="360" y="280" font-size="11" fill="#8a6a5e">preserved-thinking 模型另加 prefix check</text>
+
+  <!-- Responses -->
+  <path d="M790,152 L790,176" fill="none" stroke="#8a8a84" stroke-width="1.6" marker-end="url(#b)"/>
+  <rect x="666" y="176" width="248" height="58" rx="8" fill="#e8f1ee" stroke="#b9d5cc"/>
+  <text x="680" y="197" font-size="12" font-weight="700" fill="#2f6f5e">看有状态还是无状态</text>
+  <text x="680" y="214" font-size="11.5" fill="#3d3d39">store:true：服务器自己保管推理</text>
+  <text x="680" y="229" font-size="11.5" fill="#3d3d39">store:false：用 encrypted reasoning item</text>
+
+  <rect x="666" y="246" width="248" height="46" rx="8" fill="#eaf0f6" stroke="#c9d7e5"/>
+  <text x="680" y="266" font-size="11.5" fill="#31527a" font-weight="600">不回传不会报错，但推理不入上下文</text>
+  <text x="680" y="282" font-size="11" fill="#4a4a46">部分实现在 store:false 下会 400（二手）</text>
+
+  <text x="26" y="316" font-size="11.5" fill="#8a8a84">三条分支的判定依据互不相同：tools 参数 / 消息位置 / 服务端状态。所以「回不回传」不能由 Message 自己决定。</text>
+</svg>
+<figcaption>图 2 · 三协议的触发条件没有公共分母</figcaption>
+</figure>
+
+<h3>2.1 能力矩阵</h3>
+
+<table>
+  <thead>
+    <tr>
+      <th style="width:130px">协议</th>
+      <th style="width:150px">回传载体</th>
+      <th style="width:170px">触发条件</th>
+      <th>约束（一手来源）</th>
+      <th style="width:90px">证据</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><b>ChatCompletions</b><br><span class="src">DeepSeek / Kimi 系</span></td>
+      <td><code>messages[].reasoning_content</code>（与 <code>content</code> 同级，明文）</td>
+      <td><b>请求带 <code>tools</code></b> → 历史所有轮次必须完整回传，且会被拼进上下文；<b>不带 <code>tools</code></b> → 无需回传，传了也被忽略</td>
+      <td>「携带了 <code>tools</code> 参数的请求，在后续所有请求中，必须完整回传 <code>reasoning_content</code>……若未正确回传，API 会返回 400 报错。」</td>
+      <td><a href="https://api-docs.deepseek.com/zh-cn/guides/thinking_mode.md">DeepSeek 思考模式</a></td>
+    </tr>
+    <tr>
+      <td><b>ChatCompletions</b><br><span class="src">OpenAI 官方</span></td>
+      <td>无此字段</td>
+      <td>—</td>
+      <td>官方 Chat Completions 没有 <code>reasoning_content</code>，它是厂商扩展。仓库自己在 <code>docs/sdk-gaps.md</code> 也记过「厂商私有字段各不相同，加分支是无底洞」。</td>
+      <td><span class="tag t-muted">推断</span></td>
+    </tr>
+    <tr>
+      <td><b>Responses</b><br><span class="src">OpenAI</span></td>
+      <td>input 里的 <code>reasoning</code> item（含 <code>id</code> / <code>encrypted_content</code>）</td>
+      <td><code>store:true</code>（默认）由服务端保管；无状态 / ZDR 场景用 <code>store:false</code> + encrypted reasoning items</td>
+      <td>「OpenAI offers encrypted reasoning items, allowing you to keep your workflow stateless while still benefiting from reasoning items.」</td>
+      <td><a href="https://developers.openai.com/api/docs/guides/migrate-to-responses.md">Migrate to Responses</a></td>
+    </tr>
+    <tr>
+      <td><b>AnthropicMessages</b><br><span class="src">官方 Claude</span></td>
+      <td><code>{"type":"thinking","thinking":…,"signature":…}</code>、<code>redacted_thinking</code></td>
+      <td><b>最新 assistant 消息</b>的 thinking / redacted_thinking 块不能被修改，必须原样送回；空块只要带签名也合法</td>
+      <td><code>thinking or redacted_thinking blocks in the latest assistant message cannot be modified</code>；<code>Invalid signature</code>（截断/改动/置空）、<code>Missing signature</code>（<code>Field required</code>）均为 400；<code>thinking</code> 块不能手工构造</td>
+      <td><a href="https://platform.claude.com/docs/en/build-with-claude/thinking-troubleshooting.md">Thinking troubleshooting</a></td>
+    </tr>
+    <tr>
+      <td><b>AnthropicMessages</b><br><span class="src">preserved-thinking 模型</span></td>
+      <td>同上</td>
+      <td>另加 <b>prefix check</b>：<code>system</code> / <code>tools</code> / 更早消息任一变化都会让块校验失败</td>
+      <td>失败即 400（或按 <code>prefix_mismatch_behavior</code> 丢弃块，丢弃有代价）；且这类模型<b>拒绝</b> <code>thinking:{"type":"enabled"}</code>（400），要 <code>adaptive</code></td>
+      <td><a href="https://platform.claude.com/docs/en/build-with-claude/preserved-thinking.md">Preserved thinking</a></td>
+    </tr>
+    <tr>
+      <td><b>AnthropicMessages</b><br><span class="src">DeepSeek 兼容端点</span></td>
+      <td>同官方</td>
+      <td>实测：带回传 / 不带回传 / 带空签名 均 200</td>
+      <td>该端点不校验签名（但仍在发签名）。这是<b>唯一</b>支撑当前实现的证据，范围仅限于这个端点。</td>
+      <td><span class="path">docs/anthropic-messages-api.md §2.4</span></td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="card">
+<p style="margin-top:0"><b>一条二手旁证（说明生态不整齐，别写成铁律）。</b>有实现反馈：Responses <code>store=false</code> 且 input 里带 <code>encrypted_content</code> 的 reasoning item 会被某些端点以 <code>Item … not found</code> 拒绝 <span class="src">（<a href="https://github.com/maximhq/bifrost/issues/5410">maximhq/bifrost #5410</a>，二手）</span>。所以 Responses 的 reasoning 回放<b>可以做，但必须能一键关掉</b>，不能成为默认路径。</p>
+</div>
+
+<h2>3 · 按现在的代码，会真出问题的三处</h2>
+
+<div class="card">
+<h3 style="margin-top:0"><span class="tag t-warn">P0</span> Anthropic 端点上，我们在发「残缺的 thinking 块」</h3>
+<p>编码器对任意非空的 <code>reasoning_content</code> 都会产出 <code>{"type":"thinking","thinking":…}</code>，且明确不写 <code>signature</code>，还有单测把这个行为钉死（<code>anthropic_messages/mod.rs:593-594</code>）。在官方 Anthropic 上，这正好命中 <code>Missing signature — Field required</code>；如果哪天我们把抓到的签名塞回去但截断了，又命中 <code>Invalid signature</code>。</p>
+<p>换句话说：<b>只要用户把 <code>base_url</code> 换成官方 Anthropic，第一个带思考的回合就会 400，而我们的单测还是绿的。</b></p>
+</div>
+
+<div class="card">
+<h3 style="margin-top:0"><span class="tag t-warn">P1</span> 压缩与 preserved-thinking 的 prefix check 天然冲突</h3>
+<p>preserved-thinking 模型的 thinking 块会校验前缀：<code>system</code> / <code>tools</code> / 更早消息任一变化，块即失效并 400。而 Reinsman 的压缩会<b>重建整个 <code>self.messages</code></b>（<code>CompactParts::rebuild</code>，系统提示也重新生成）。一旦压缩发生，之前的 thinking 块全部落在 prefix check 的失败区。</p>
+<p>现有实现因为压根不发签名，所以没撞上；等 P0 修好（开始发真签名），这个冲突就会暴露。<b>两者必须一起设计</b>，不能分开修。</p>
+</div>
+
+<div class="card">
+<h3 style="margin-top:0"><span class="tag t-info">P2</span> 「不回传」让 Responses 上换了协议像变笨，且估算口径对不上</h3>
+<p>编码器从不发 reasoning item、也不带 <code>store</code> / <code>previous_response_id</code>，每轮全量重发 input。于是同一个 Coding Agent 任务：<code>ChatCompletions</code> 上模型看得到自己的推理，<code>Responses</code> 上看不到 —— 用户切个模型/协议就会感觉「质量波动」，但现象没法归因。</p>
+<p>连带地，<code>token/mod.rs:135-143</code> 无条件把 <code>reasoning_content</code> 计入估算（注释的理由是「它真的会被序列化进请求」），在 Responses 上这条前提不成立 → <b>系统性高估 → 提前触发压缩</b>，而压缩是破坏性的。</p>
+</div>
+
+<h2>4 · 方向：把 reasoning 拆成三层</h2>
+
+<p>根因不是「某条分支写错了」，而是<b>一个字段承担了两种语义</b>：</p>
+<ul>
+  <li><b>文本层</b>：给人看的思考正文 —— 要展示、要落日志、要估算 token，<b>随时可以丢</b>。</li>
+  <li><b>回执层</b>：给服务器核验的原样凭据（Anthropic <code>signature</code> / Responses <code>id</code>+<code>encrypted_content</code>）—— 不可改写、不可拼接、<b>跨协议即失效</b>，且 SDK 不该解释它。</li>
+</ul>
+<p>现在这一层被压扁成一个 <code>String</code>，所以「要回传」的协议只能拿文本凑数（Anthropic 发无签名块）、「不要回传」的协议只能整条丢掉（Responses）。</p>
+
+<figure>
+<svg viewBox="0 0 940 360" role="img" aria-label="目标架构三层">
+  <defs>
+    <marker id="c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8a8a84"/>
+    </marker>
+  </defs>
+
+  <rect x="24" y="20" width="892" height="66" rx="12" fill="#e8f1ee" stroke="#b9d5cc"/>
+  <text x="44" y="44" font-size="13.5" font-weight="700" fill="#2f6f5e">L1 文本层 · Message::Assistant.reasoning_content</text>
+  <text x="44" y="64" font-size="12" fill="#3d3d39">给人看的思考正文。展示 / 会话日志 / 摘要 / token 估算都读它。<b>可以丢，丢了不报错。</b></text>
+  <text x="44" y="79" font-size="11.5" fill="#6b6b66" font-family="ui-monospace,Menlo,monospace">语义不变 → 现有 JSONL、TUI、压缩、估算全部零改动</text>
+
+  <path d="M470,86 L470,110" fill="none" stroke="#8a8a84" stroke-width="1.6" marker-end="url(#c)"/>
+
+  <rect x="24" y="110" width="892" height="74" rx="12" fill="#eaf0f6" stroke="#c9d7e5"/>
+  <text x="44" y="134" font-size="13.5" font-weight="700" fill="#31527a">L2 回执层 · reasoning_receipt: Option&lt;ReasoningReceipt&gt;</text>
+  <text x="44" y="154" font-size="12" fill="#3d3d39">协议私有、完全不透明的原样载荷：Anthropic <code>signature</code>（含 redacted_thinking 整块）/ Responses <code>item</code>（id + encrypted_content）。</text>
+  <text x="44" y="171" font-size="12" fill="#3d3d39"><b>SDK 不解释内容</b>，只做三件事：按 <code>origin</code> 匹配、原样编码、压缩时随消息一起丢。</text>
+
+  <path d="M470,184 L470,208" fill="none" stroke="#8a8a84" stroke-width="1.6" marker-end="url(#c)"/>
+
+  <rect x="24" y="208" width="892" height="82" rx="12" fill="#fff" stroke="#c9c7c0"/>
+  <text x="44" y="232" font-size="13.5" font-weight="700">L3 策略层 · 每个协议 codec 自报一条 ReasoningReplayPolicy</text>
+  <text x="44" y="252" font-size="12" fill="#3d3d39">规则只有两条：<b>什么时候回传</b>（Off / OnlyWhenTools / LatestAssistant / AllTurns）、<b>缺回执怎么办</b>（宁可不发，也不发残缺块）。</text>
+  <text x="44" y="272" font-size="12" fill="#3d3d39">三个 adapter 各自的 if 收敛成这一张表里的一行 —— 以后换协议是填表，不是加分支。</text>
+
+  <path d="M470,290 L470,314" fill="none" stroke="#8a8a84" stroke-width="1.6" marker-end="url(#c)"/>
+
+  <rect x="24" y="314" width="892" height="34" rx="10" fill="#faf9f6" stroke="#e2e0da"/>
+  <text x="44" y="336" font-size="12" fill="#4a4a46">出口一致：<b>估算口径 = 策略实际会序列化的东西</b>；<b>摘要请求永远不带 reasoning</b>；<b>跨协议切换时回执按 origin 自动失效</b>。</text>
+</svg>
+<figcaption>图 3 · 目标分层：文本可丢、回执不可改、策略像表格</figcaption>
+</figure>
+
+<h3>4.1 接口草案</h3>
+
+<pre><code>// crates/reinsman-sdk/src/message/mod.rs
+Assistant {
+    content: Option&lt;String&gt;,
+
+    /// L1 文本层：给人看的思考正文（UI / 日志 / 摘要 / 估算）。
+    reasoning_content: Option&lt;String&gt;,
+
+    /// L2 回执层：协议私有的原样载荷。SDK 不解释，只原样交给「产出它的协议」。
+    /// skip_serializing_if 保证没有回执时，旧会话日志的字节形态不变。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reasoning_receipt: Option&lt;ReasoningReceipt&gt;,
+
+    tool_calls: Vec&lt;ToolCall&gt;,
+}
+
+/// 刻意是「协议 + 不透明串」，不拆成 signature / item_id 这些具名字段 ——
+/// 拆开就意味着 Message 要跟着每个厂商的字段变化改结构体。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReasoningReceipt {
+    /// 产出这份回执的协议。换了协议就自动失效（绝不把 signature 喂给 Responses）。
+    pub origin: ModelProtocol,
+    /// 原样保留：Anthropic 是签名（或 redacted_thinking 整块 JSON），
+    /// Responses 是 reasoning item 的 JSON。
+    pub payload: String,
+}</code></pre>
+
+<pre><code>// crates/reinsman-sdk/src/adapter/mod.rs —— 三个 if 收敛成一张表
+pub(crate) struct ReasoningPolicy {
+    /// 什么时候把历史 reasoning 发回去
+    pub scope: ReplayScope,
+    /// 缺回执时是否仍然回传（false = 宁可不发，也不发残缺块）
+    pub allow_without_receipt: bool,
+}
+
+pub(crate) enum ReplayScope { Off, OnlyWhenTools, LatestAssistant, AllTurns }
+
+// ChatCompletions（DeepSeek/Kimi 系）  OnlyWhenTools   + allow_without_receipt = true   （明文即回执）
+// ChatCompletions（OpenAI 官方）        Off             + false                       （没有这个字段）
+// Responses                            Off             + false                       （开了必须 store:false，可关）
+// AnthropicMessages（官方）             AllTurns        + false                       （最新 assistant 必须原样）
+// AnthropicMessages（DeepSeek 兼容）     AllTurns        + false                       （实测同样接受，且更省心）</code></pre>
+
+<h3>4.2 三处口径一起对齐</h3>
+
+<table>
+  <thead><tr><th style="width:150px">口径</th><th style="width:250px">现在</th><th>统一后</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><b>请求</b></td>
+      <td>三个 adapter 各写各的：总发 / 总丢 / 发残缺块</td>
+      <td>只看 <code>ReasoningPolicy</code>。Anthropic 缺回执就不发块；ChatCompletions 无 <code>tools</code> 时不发；Responses 默认不发，需要时走 <code>extra_body</code> 或开关。</td>
+    </tr>
+    <tr>
+      <td><b>压缩摘要请求</b></td>
+      <td>只有超预算时才剥 reasoning（<code>agent.rs:901-910</code>）</td>
+      <td><b>永远剥</b>。摘要是「重写一份事实」，草稿无用；且带 reasoning 必然改变请求体，在 prefix check 下是净损失。压缩重建后旧 assistant 被 <code>ContextSummary</code> 取代，回执自然一起消失。</td>
+    </tr>
+    <tr>
+      <td><b>token 估算</b></td>
+      <td>无条件计入 <code>reasoning_content</code>（<code>token/mod.rs:135-143</code>）</td>
+      <td>估算器接受当前策略：<b>策略会发才计</b>。否则 Responses 上会系统性高估并提前触发不可逆压缩。</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>4.3 迁移步骤（每步独立可验证、可回滚）</h3>
+
+<ol>
+  <li><b>M1 · 策略表落地，行为零变化。</b>把三个 adapter 的 if 抽成 <code>ReasoningPolicy</code> 常量，默认值与今天完全一致；用现有测试证明字节级无差异。这一步只是把「偶然后果」变成「显式决策」的载体。</li>
+  <li><b>M2 · 修 Anthropic 的残缺块。</b>入站保留 <code>signature</code>（含 <code>redacted_thinking</code> 整块）进 <code>reasoning_receipt</code>；出站改为「有回执才发 thinking 块」。同步改掉 <code>anthropic_messages/mod.rs:593-594</code> 那条断言「不应有 signature」的测试 —— 它记录的是兼容端点上的行为，不是协议要求。</li>
+  <li><b>M3 · ChatCompletions 按 <code>tools</code> 决定回传。</b>照 DeepSeek 文档的规则：带 <code>tools</code> 全量回传，不带 <code>tools</code> 省略。顺带把估算口径对齐（估算器读同一份策略）。</li>
+  <li><b>M4 · 摘要请求永远剥 reasoning</b>，不再挂在「超预算」条件里。</li>
+  <li><b>M5 · Responses 回执（可选、默认关）。</b><code>ReasoningItem</code> 补 <code>id</code> / <code>encrypted_content</code>；开开关时请求体带 <code>store:false</code> + <code>include:["reasoning.encrypted_content"]</code> 并回放 item。默认关，因为二手证据显示部分端点会 400。</li>
+</ol>
+
+<h3>4.4 明确不做的事</h3>
+<ul>
+  <li><b>不把 <code>Message</code> 拆成协议专属结构体。</b>回执只留一个 <code>{origin, payload}</code> 不透明槽位，字段随厂商变化时改 adapter，不改 <code>Message</code>。</li>
+  <li><b>不做跨协议的 reasoning 翻译。</b>Anthropic 的签名对 Responses 毫无意义，反之亦然；<code>origin</code> 不匹配就丢，这是特性不是缺陷。</li>
+  <li><b>不把 reasoning 当上下文文本回放给模型。</b>与内容协议 <code>render_assistant</code> 的既有规则一致（<code>docs/tool-calling-refactor.md</code>：默认不回放 <code>&lt;thinking&gt;</code>）—— 回执只还给产出它的服务器，不当正文喂给模型。</li>
+  <li><b>不为了「省 token」在任何一处单方面删历史 reasoning。</b>DeepSeek 系删了就 400；要省，走压缩，压缩是有日志、有事件、用户可见的路径。</li>
+</ul>
+
+<h2>5 · 来源清单</h2>
+
+<h3>一手（协议官方文档）</h3>
+<ul class="src">
+  <li>DeepSeek · 思考模式 — <a href="https://api-docs.deepseek.com/zh-cn/guides/thinking_mode.md">api-docs.deepseek.com/zh-cn/guides/thinking_mode.md</a>（回传条件与 tools 绑定、漏传 400）</li>
+  <li>Anthropic · Thinking troubleshooting — <a href="https://platform.claude.com/docs/en/build-with-claude/thinking-troubleshooting.md">platform.claude.com/docs/en/build-with-claude/thinking-troubleshooting.md</a>（块不可修改、Invalid / Missing signature 均 400）</li>
+  <li>Anthropic · Preserved thinking — <a href="https://platform.claude.com/docs/en/build-with-claude/preserved-thinking.md">platform.claude.com/docs/en/build-with-claude/preserved-thinking.md</a>（prefix check、拒绝 <code>type:"enabled"</code>）</li>
+  <li>OpenAI · Migrate to Responses — <a href="https://developers.openai.com/api/docs/guides/migrate-to-responses.md">developers.openai.com/api/docs/guides/migrate-to-responses.md</a>（store 语义、encrypted reasoning items）</li>
+</ul>
+
+<h3>一手（本仓库代码与实测记录）</h3>
+<ul class="src">
+  <li><code>crates/reinsman-sdk/src/message/mod.rs:13-19</code> · <code>adapter/chat_completions/mod.rs:38-49</code> · <code>adapter/responses/mod.rs:76-82</code> · <code>adapter/anthropic_messages/mod.rs:58-70, 238-241, 367, 593-594</code></li>
+  <li><code>adapter/responses/dto.rs:68-78</code> · <code>adapter/anthropic_messages/dto.rs:41-46, 55-57</code> · <code>token/mod.rs:135-143</code> · <code>runtime/agent.rs:244-248, 898-910</code></li>
+  <li><code>docs/anthropic-messages-api.md</code> §2.4（DeepSeek 兼容端点上的逐项实测对照表）</li>
+</ul>
+
+<h3>二手（实现方反馈，仅作旁证）</h3>
+<ul class="src">
+  <li><a href="https://github.com/maximhq/bifrost/issues/5410">maximhq/bifrost #5410</a> — Responses <code>store=false</code> + <code>encrypted_content</code> 被部分端点以 <code>Item … not found</code> 拒绝。</li>
+</ul>
+
+</div>
+</body>
+</html>

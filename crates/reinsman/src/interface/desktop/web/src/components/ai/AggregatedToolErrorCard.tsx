@@ -10,6 +10,7 @@ const TOOL_LABELS: Record<string, string> = {
   bash: "Run command",
   read: "Read file",
   read_file: "Read file",
+  grep: "Grep files",
   edit: "Edit file",
   write: "Write file",
   web_search: "Search the web",

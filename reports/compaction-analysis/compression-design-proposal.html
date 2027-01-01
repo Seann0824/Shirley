@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>压缩侧设计方案：两级账本 + 分层压缩 + 指标</title><style>
+:root{--ink:#1f2937;--muted:#6b7280;--line:#e5e7eb;--bg:#f8fafc;--card:#fff;--blue:#3b82f6;--purple:#a855f7;--red:#ef4444;--amber:#f59e0b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial;line-height:1.65;font-size:15px}
+.wrap{max-width:1000px;margin:0 auto;padding:40px 24px 80px}
+h1{font-size:28px;margin:0 0 6px}
+h2{font-size:20px;margin:44px 0 12px;padding-top:14px;border-top:1px solid var(--line)}
+h3{font-size:16px;margin:24px 0 8px}
+p{margin:8px 0}
+.sub{color:var(--muted);font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin:14px 0}
+table{border-collapse:collapse;width:100%;font-size:13.5px;margin:10px 0}
+th,td{border-bottom:1px solid var(--line);padding:7px 8px;text-align:left;vertical-align:top}
+th{background:#f1f5f9;font-weight:600;font-size:12.5px;color:#374151}
+code{background:#f1f5f9;padding:1px 5px;border-radius:4px;font-size:12.5px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+pre{background:#0f172a;color:#e2e8f0;padding:12px 14px;border-radius:8px;font-size:12.5px;overflow-x:auto;line-height:1.55;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.tag{display:inline-block;font-size:11.5px;padding:1px 7px;border-radius:20px;margin-right:4px}
+.now{background:#fee2e2;color:#991b1b}.new{background:#dcfce7;color:#166534}.keep{background:#e0e7ff;color:#3730a3}
+.note{background:#fffbeb;border-left:3px solid var(--amber);padding:10px 14px;border-radius:0 6px 6px 0;font-size:13.5px;margin:12px 0}
+ul,ol{margin:8px 0;padding-left:22px}
+li{margin:4px 0}
+.small{font-size:12.5px;color:var(--muted)}
+figure{margin:16px 0;padding:12px;background:#fff;border:1px solid var(--line);border-radius:10px}
+figcaption{font-size:12px;color:var(--muted);margin-top:8px;text-align:center}
+.formula{text-align:center;background:#f8fafc;border:1px solid var(--line);border-radius:8px;padding:12px;margin:12px 0;font-size:14px}
+</style></head>
+<body><div class="wrap">
+
+<h1>压缩侧设计方案：两级账本 + 分层压缩 + 指标</h1>
+<p class="sub">供审查。配套分析见同目录 <a href="compression-analysis-report.html">compression-analysis-report.html</a>
+（数据依据、代码行号、模拟结果都在那里）。<b>本文件不改代码，只给设计与判定条件。</b>
+数字沿用：窗口 262,144、触发线 209,715（80%）、retain 52,429（20%）、摘要末次 7,989、
+本地总估算 825,072、工具消息 347,050 / 355 条。</p>
+
+<div class="card"><b>这一版设计要解决的三个问题（对应你的三点）</b>
+<ol>
+<li><b>口径不统一</b>（「本地按自己的算法回填，比 provider 少算 1.5–2 倍」）→ §2 两级账本。</li>
+<li><b>工具结果可以优先压缩、分层压缩要能算账</b> → §3 分层 L0–L3 + §4 判据公式。</li>
+<li><b>需要指标才能评估「分层花费 &lt; 直接摘要」</b> → §5 指标与测量方案，含必须先补的 usage 落盘。</li>
+</ol>
+明确不做：<b>reasoning 不回发</b>（你说先不关注，确实是个 bug，与本设计无关）；
+<b>切点不得落在工具上</b>的现有规则（认可，不改）；工具调用/结果配对规则（不改）。</div>
+
+<h2>1. 现状与设计边界（一句一条，全部有代码位置）</h2>
+<table>
+<tr><th>事实</th><th>位置</th><th>本设计是否动它</th></tr>
+<tr><td>触发判定用 provider 的 <code>usage.input_tokens + output_tokens ≥ 0.80·window</code>（整数化 ×10000 比较）</td><td><code>runtime/agent.rs:677-708</code></td><td>保持不变（它是对的）</td></tr>
+<tr><td>切点预算 <code>retain_budget = round(window × retain_ratio)</code>，与 provider 口径无关</td><td><code>agent.rs:663-666</code></td><td><b>改</b>（§2）</td></tr>
+<tr><td>切点累计用本地估算 <code>HeuristicCounter</code>，只有<b>一个乘性 factor</b>，无加性 offset</td><td><code>token/mod.rs:257-303</code></td><td><b>改</b>（§2）</td></tr>
+<tr><td><code>count_tools</code> 已存在，但<code>plan_cut</code> 的预算里没有扣掉工具 schema</td><td><code>token/mod.rs:239-262</code> vs <code>compaction.rs:229-262</code></td><td><b>改</b>（§2 的 P̂ 一项）</td></tr>
+<tr><td>摘要被 <code>background_len</code> 排除在预算外、每次整份重写、单调膨胀（2,220→9,372）</td><td><code>compaction.rs:196-206, 112-135</code></td><td><b>改</b>（§3.3 / §3.4）</td></tr>
+<tr><td>重试上限 3 次、<code>BadRequest</code> 不重试；失败即整条事件流报错终止，无可恢复状态</td><td><code>agent.rs:24, 787-811</code></td><td><b>改</b>（§4.3）</td></tr>
+<tr><td><code>AgentEvent::Usage</code> 到达后只写内存 <code>last_usage / total_usage</code></td><td><code>interface/session/mod.rs:123-125, 408-414</code></td><td><b>加落盘</b>（§5.1，评估前置）</td></tr>
+<tr><td><code>trim_compaction_tool_outputs(messages, budget, counter)</code> 已存在：压缩前按预算裁 tool 消息</td><td><code>agent.rs</code>（<code>is_compaction_retryable</code> 之后）</td><td>复用/扩展（§3.2）</td></tr>
+<tr><td>todo / memory / skills 已通过 <code>ContextProvider</code> 以 system 追加在末尾（不破坏前缀）</td><td><code>runtime/context.rs</code> + <code>domain/todo.rs</code></td><td>复用（B 类通道，§3.1）</td></tr>
+</table>
+
+<h2>2. 口径统一：两级账本（方案 C）</h2>
+<h3>2.1 设计原则</h3>
+<p>不追求「本地估算与 provider 逐 token 一致」——那需要嵌 provider 词表和复刻 chat template，换模型就废。
+而是承认两者之间差一个 <b>仿射变换</b>，把它显式写出来：</p>
+<div class="formula"><code>provider ≈ f̂ · local + P̂</code></div>
+<p>其中 <code>local</code> 是 <code>count_messages</code> 的结果，<code>P̂</code> 是「每轮都送、但不随会话增长」的部分
+（system prompt + 工具 schema + 常驻注入：memory core / skills catalog / todo 账本）。
+关键洞察：<b>一个乘性 factor 永远吸收不了加性常数</b>——当前 <code>calibrate</code>（<code>token/mod.rs:257-303</code>）只有乘性，所以
+「保留尾 52,429」被当成占 20% 而实际占 46.8%，这是机制根因，不是参数没调好。</p>
+<figure><svg viewBox="0 0 940 400" width="100%" role="img" aria-label="两级账本：本地估算负责相对大小，provider usage 负责真值" style="max-width:940px;display:block;margin:0 auto;font-family:ui-sans-serif,system-ui,-apple-system,sans-serif">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#6b7280"/></marker></defs>
+<rect x="30" y="40" width="250" height="150" fill="#eff6ff" stroke="#93c5fd" rx="6"/>
+<text x="155" y="62" font-size="12.5" fill="#1d4ed8" text-anchor="middle" font-weight="600">本地账本（SDK 启发式）</text>
+<text x="48" y="86" font-size="11.5" fill="#1e3a8a" text-anchor="start" font-weight="normal">count_message × factor</text>
+<text x="48" y="110" font-size="11.5" fill="#1e3a8a" text-anchor="start" font-weight="normal">count_tools（目前未用）</text>
+<text x="48" y="134" font-size="11.5" fill="#1e3a8a" text-anchor="start" font-weight="normal">决定「相对大小」→ 切点</text>
+<text x="48" y="158" font-size="11.5" fill="#1e3a8a" text-anchor="start" font-weight="normal">retain_budget 的输入</text>
+<rect x="360" y="40" width="250" height="150" fill="#f5f3ff" stroke="#c4b5fd" rx="6"/>
+<text x="485" y="62" font-size="12.5" fill="#6d28d9" text-anchor="middle" font-weight="600">换算层（新增）</text>
+<text x="378" y="86" font-size="11.5" fill="#4c1d95" text-anchor="start" font-weight="normal">provider ≈ f̂ · local + P̂</text>
+<text x="378" y="110" font-size="11.5" fill="#4c1d95" text-anchor="start" font-weight="normal">P̂ ← EMA(real − f̂·est)</text>
+<text x="378" y="134" font-size="11.5" fill="#4c1d95" text-anchor="start" font-weight="normal">f̂ ← 现有 factor（EMA）</text>
+<text x="378" y="158" font-size="11.5" fill="#4c1d95" text-anchor="start" font-weight="normal">to_provider / from_provider</text>
+<rect x="690" y="40" width="220" height="150" fill="#ecfdf5" stroke="#6ee7b7" rx="6"/>
+<text x="800" y="62" font-size="12.5" fill="#047857" text-anchor="middle" font-weight="600">provider 真值</text>
+<text x="708" y="86" font-size="11.5" fill="#065f46" text-anchor="start" font-weight="normal">usage.input_tokens</text>
+<text x="708" y="110" font-size="11.5" fill="#065f46" text-anchor="start" font-weight="normal">usage.cached_input_tokens</text>
+<text x="708" y="134" font-size="11.5" fill="#065f46" text-anchor="start" font-weight="normal">→ 是否触发压缩（不变）</text>
+<text x="708" y="158" font-size="11.5" fill="#065f46" text-anchor="start" font-weight="normal">→ f̂ / P̂ 校准（新增）</text>
+<line x1="282" y1="100" x2="356" y2="100" stroke="#6b7280" stroke-width="2" marker-end="url(#ah)"/>
+<line x1="612" y1="100" x2="686" y2="100" stroke="#6b7280" stroke-width="2" marker-end="url(#ah)"/>
+<path d="M 800 194 L 800 235 L 485 235 L 485 194" fill="none" stroke="#059669" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ah)"/>
+<text x="642" y="252" font-size="11.5" fill="#047857" text-anchor="middle" font-weight="normal">每轮响应后回灌：real = usage.input_tokens，est = count_messages(请求视图)</text>
+<rect x="30" y="285" width="880" height="95" fill="#fff7ed" stroke="#fdba74" rx="6"/>
+<text x="48" y="308" font-size="12.5" fill="#c2410c" text-anchor="start" font-weight="600">retain_budget 的换算（把「比例」换成「压缩后目标占用 α」）</text>
+<text x="48" y="334" font-size="13" fill="#7c2d12" text-anchor="start" font-weight="normal">tail_budget_local = (window · α − P̂ − f̂ · ŝummary) / f̂</text>
+<text x="48" y="360" font-size="11.5" fill="#7c2d12" text-anchor="start" font-weight="normal">例：α=0.35、P̂=30,000、f̂=2.34、ŝummary=7,989 → 15,700 本地 token（≈ retain_ratio 0.06）；当前 0.20 得到的是窗口 65%。</text>
+</svg><figcaption>图 1 · 两级账本：本地估算只决定「相对大小」（谁是尾巴、往哪儿切），provider usage 决定「是否触发」与「校准」。<br>换算层是新增的，公式一行：<code>from_provider(target) = (target − P̂) / f̂</code>。</figcaption></figure>
+
+<h3>2.2 改动点（最小集）</h3>
+<table>
+<tr><th>#</th><th>改什么</th><th>怎么改</th><th>影响面</th></tr>
+<tr><td>1</td><td><code>HeuristicCounter</code> 加加性参数</td><td>新增 <code>offset_milli: AtomicU64</code>（与现有 <code>factor_milli</code> 同风格）；<code>estimate_messages</code> 改为 <code>scaled(sum, factor) + offset</code>。<b>注意</b>：offset 只能加在「整轮请求」这一层（<code>estimate_messages</code>），不能加在单条消息上——<code>plan_cut</code> 是逐条累加的，逐条加 offset 会把常数乘上条数</td><td><code>token/mod.rs</code> 内部；公共 API 不变</td></tr>
+<tr><td>2</td><td>校准从 1 个参数变 2 个</td><td><code>calibrate(real, est)</code> 保留 f 的 EMA（<code>EMA_OLD=0.7 / EMA_NEW=0.3</code> 不动）；新增 <code>p_hat ← EMA(real − f_hat·est)</code>，clamp 到 <code>[0, 0.5·window]</code>。为什么用残差 EMA 而不是两点解方程：单次 <code>input_tokens</code> 有噪声（缓存、协议 wrapper，<code>token/mod.rs</code> 注释里已写明），在线最小二乘容易抖动</td><td>调用点不变（<code>agent.rs:509</code>、<code>:962</code>）</td></tr>
+<tr><td>3</td><td><code>retain_budget</code> 改成 α 语义</td><td><code>[compression]</code> 新增 <code>target_ratio</code>（α = 压缩后整轮希望占窗口的比例）。<code>retain_budget = from_provider(window·α − f̂·ŝummary)</code>，<code>ŝummary</code> 取当前 <code>ContextSummary</code> 的 <code>count_message</code>（<code>compaction.rs</code> 里本来就拿得到）。α 缺省时回退到现在的 <code>retain_ratio</code>（行为不变）</td><td><code>agent.rs:663-666</code> + <code>settings.rs</code> 的 <code>[compression]</code> 表</td></tr>
+<tr><td>4</td><td>把静态前缀估进 P̂ 初值</td><td>启动时算一次：<code>count_text(system prompt) + count_tools(所有工具 definition) + count_text(常驻注入)</code>，作为 P̂ 的初值（省去冷启动跑偏）</td><td>新增一处只读计算</td></tr>
+</table>
+<pre>[compression]
+# 现有：trigger_ratio / retain_ratio / template（settings.rs:48-49, 76-79）
+trigger_ratio = 0.80      # 不变
+target_ratio  = 0.35      # 新增：压缩后整轮 ≤ 35% 窗口（换算下来 ≈ 当前 retain_ratio 0.06）
+# retain_ratio = 0.20     # 保留但降级为「target_ratio 缺失时的回退」</pre>
+<div class="note"><b>为什么 α 比 retain_ratio 好。</b>「保留尾占本地估算的 20%」在 provider 口径下是一个随 P̂、f̂、摘要长度漂移的随机数（今天 46.8%，明天摘要涨到 9,372 就变 49%）。
+「压缩后整轮占窗口 35%」是<b>可验证的目标</b>：压缩完成后下一轮的 <code>usage.input_tokens + output_tokens</code> 直接告诉你做到了没有。这一条让「压缩后还剩多少空间」变成可观测、可回归的量。</div>
+
+<h3>2.3 边界情况</h3>
+<ul>
+<li><b>usage 缺失</b>（首轮、或 provider 不返回 usage）：<code>f̂ / P̂</code> 取初值，行为退回现在的<em>静态 retain_ratio</em>，不报错。</li>
+<li><b>换模型 / 换 provider</b>：<code>f̂ / P̂</code> 必须清零重估（模型名或 base_url 变化时 reset）；否则旧的 f̂=2.34 会把新模型的预算算歪。</li>
+<li><b>α 太激进</b>（比如 0.15）导致算出的 <code>retain_budget ≤ 0</code>：clamp 到一个下限（例如最近一条 user 任务 + 最近 N 条消息），并记一条警告——不能切到「只剩 system 和摘要」。</li>
+<li><b>校准噪声</b>：<code>real − f̂·est</code> 里含缓存的影响吗？不含——<code>input_tokens</code> 是「本次输入总量」，与命中与否无关（命中只在计价上打折）。这一点要在注释里写明，否则以后有人会怀疑 f̂ 混进了缓存。</li>
+</ul>
+
+<h2>3. 分层压缩：L0 → L3</h2>
+<h3>3.1 先定一条硬约束：把操作分成 A / B 两类</h3>
+<p>这是整套分层设计的地基，也是「KV Cache 取舍」那一条策略的唯一可操作形式：</p>
+<table>
+<tr><th>类别</th><th>定义</th><th>例子</th><th>前缀影响</th><th>什么时候做</th></tr>
+<tr><td><b>A 类：改历史</b></td><td>改写、截断、删除<b>已经发出去过</b>的消息</td><td>L1b 历史回填、L0/L1 清理、压缩重建</td><td><b>破坏前缀</b>：下一次请求要从改写点开始重新预填充，成本 <code>(1−r)·S_new</code></td><td><b>只在压缩时刻做，且合并成一次</b>（不管清了几层，只付一次重建）</td></tr>
+<tr><td><b>B 类：追加尾部</b></td><td>在请求末尾追加新的 system 片段，不动历史</td><td>todo 账本、memory、skills catalog、L2 归档记录</td><td><b>不破坏前缀</b>：前缀 byte-for-byte 不变，缓存照用</td><td>随时；每轮都行，成本只是那几个 token 本身的输入费</td></tr>
+</table>
+<p class="note"><b>这条约束直接否掉了「每轮都做 L0/L1 清理」的想法。</b>看着免费（不打模型），实际上每改一次历史就付一次 <code>(1−r)·S_new ≈ 154k 当量</code> 的重建费——
+而它可能只省下几百个 token。<b>所以 A 类操作必须搭在「本来就要重写历史」的那一次上</b>：压缩本来就要重建，顺手把该清的都清了，不再多付一分钱。
+B 类才是可以随时做的。</p>
+<figure><svg viewBox="0 0 940 420" width="100%" role="img" aria-label="四层压缩：确定性操作优先，模型生成摘要放最后" style="max-width:940px;display:block;margin:0 auto;font-family:ui-sans-serif,system-ui,-apple-system,sans-serif">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#6b7280"/></marker></defs>
+<rect x="40" y="40" width="860" height="78" fill="#e0f2fe" stroke="#0284c7" rx="8"/>
+<text x="58" y="66" font-size="13" fill="#0284c7" text-anchor="start" font-weight="700">L0  结构清理</text>
+<text x="58" y="90" font-size="11.5" fill="#374151" text-anchor="start" font-weight="normal">行级去噪：ANSI 码、进度条行、重复的空行；同一命令参数完全重复 → 只留最后一次</text>
+<text x="58" y="108" font-size="11" fill="#0284c7" text-anchor="start" font-weight="normal">模型调用：无模型    前缀影响：改历史（A 类）</text>
+<text x="890" y="84" font-size="18" fill="#0284c7" text-anchor="end" font-weight="700">↓</text>
+<rect x="52" y="128" width="848" height="78" fill="#ede9fe" stroke="#7c3aed" rx="8"/>
+<text x="70" y="154" font-size="13" fill="#7c3aed" text-anchor="start" font-weight="700">L1  工具结果预算控制</text>
+<text x="70" y="178" font-size="11.5" fill="#374151" text-anchor="start" font-weight="normal">超阈值结果落盘 + 上下文留「首 8 行 + 尾 4 行 + 指针」，工具消息体积有上界</text>
+<text x="70" y="196" font-size="11" fill="#7c3aed" text-anchor="start" font-weight="normal">模型调用：无模型    前缀影响：L1a 生成时封顶（不破坏前缀）</text>
+<text x="890" y="172" font-size="18" fill="#7c3aed" text-anchor="end" font-weight="700">↓</text>
+<rect x="64" y="216" width="836" height="78" fill="#fef3c7" stroke="#b45309" rx="8"/>
+<text x="82" y="242" font-size="13" fill="#b45309" text-anchor="start" font-weight="700">L2  归档式档案</text>
+<text x="82" y="266" font-size="11.5" fill="#374151" text-anchor="start" font-weight="normal">按阶段记录 {目标, 动作, 结果, 未完成}；带阶段号与时间，可追溯「决定是哪步做的」</text>
+<text x="82" y="284" font-size="11" fill="#b45309" text-anchor="start" font-weight="normal">模型调用：1 次生成（可延后）    前缀影响：追加式（B 类）</text>
+<text x="890" y="260" font-size="18" fill="#b45309" text-anchor="end" font-weight="700">↓</text>
+<rect x="76" y="304" width="824" height="78" fill="#fee2e2" stroke="#b91c1c" rx="8"/>
+<text x="94" y="330" font-size="13" fill="#b91c1c" text-anchor="start" font-weight="700">L3  交接摘要</text>
+<text x="94" y="354" font-size="11.5" fill="#374151" text-anchor="start" font-weight="normal">只当 L0/L1/L2 清完仍不够预算时；输入 = 档案 + 旧摘要 + 保留尾，输出有长度上限</text>
+<text x="94" y="372" font-size="11" fill="#b91c1c" text-anchor="start" font-weight="normal">模型调用：1 次生成（当前唯一）    前缀影响：改历史（A 类）</text>
+<text x="890" y="348" font-size="18" fill="#b91c1c" text-anchor="end" font-weight="700">↓</text>
+<text x="40" y="414" font-size="11.5" fill="#6b7280" text-anchor="start" font-weight="normal">顺序：先做便宜的（0 模型）。只有当上一层释放量不足（Δ ≥ used − α_low·W 仍不满足）才升级到下一层；每次升级都是同一次前缀重写的一部分。</text>
+</svg><figcaption>图 2 · 四层阶梯：自上而下成本递增、能力递进。「无模型」不等于「免费」——L0/L1b 属于 A 类，要摊到同一次重写上；<br>L1a（生成时就封顶）是唯一真正 0 成本又省窗口的动作，因为它写进历史的就是小消息，从来不需要回填。</figcaption></figure>
+
+<h3>3.2 L0 / L1：确定性操作（无模型调用）</h3>
+<p><b>L1a（首选，生成时封顶，不改历史）。</b>在工具结果进入 <code>self.messages</code> 之前就截：</p>
+<pre>// 工具结果 → 上下文（概念代码，非现有实现）
+const TOOL_CAP_TOKENS: usize = 400;     // 起点；按 355 条分布的 p90=2,233 落在 400 以下 3 倍
+
+if est(result) > TOOL_CAP_TOKENS {
+    let path = spill_store.write(session, tool_call_id, result)?;   // &lt;state&gt;/spill/&lt;session&gt;/&lt;id&gt;.txt
+    let preview = head(result, 8) + "\n… (" + omitted_lines + " lines omitted, " + total_lines + " total) …\n" + tail(result, 4);
+    context_msg = format!("{preview}\n\n[full output: {path} — use read(start_line=, line_count=) to inspect]");
+}
+// TOOL_CALL_ID 与助手侧 tool_calls 完全不变 → 配对不受影响（这一点是硬约束）</pre>
+<ul>
+<li><b>不改配对</b>：只改 <code>Tool</code> 消息的 <code>content</code>，<code>tool_call_id</code> 与 assistant 的 <code>tool_calls[i].id</code> 原样保留。</li>
+<li><b>落盘位置</b>：放会话状态目录（<code>&lt;state&gt;/spill/…</code>），<b>不要写进用户工作区</b>——否则会污染项目、被 grep 扫到、被 git 看见。</li>
+<li><b>指针要显眼</b>：模型看不到全文时必须知道去哪读，否则会重跑一次命令（净亏）。所以预览里要给出路径 + 总行数 + 明确的 <code>read</code> 用法。</li>
+<li><b>效果</b>：分析报告图 3 的数字——封顶 400 省掉 66.7% 的工具 token；日志重放里压缩次数 27 → 20。</li>
+</ul>
+<p><b>L0（行级去噪）</b>：ANSI 转义码、进度条刷新行（同一行反复覆盖）、CSV/表格的重复表头、连续空行。
+<b>同一条命令 + 同一参数完全重复 → 只保留最后一次</b>（实测这类重复只有 23,023 token / 2.8%，收益小，但免费）。
+L0 属于 A 类，只在压缩时刻执行。</p>
+
+<h3>3.3 L2：归档式档案（追加式，B 类）</h3>
+<p>你给的第 7 条策略落在这里。现在的摘要是「让模型整份重写六个 XML 块」，结果是长度从 2,220 涨到 9,372，而且<b>没有阶段边界、没有顺序</b>——
+「某个决定是哪一步做的」查不到。改成<b>追加式档案</b>：</p>
+<pre>&lt;task_archive&gt;
+&lt;stage n="3" at="12:31"&gt;
+  &lt;goal&gt;确认 plan_cut 保留尾的实际占比&lt;/goal&gt;
+  &lt;did&gt;拟合 (P,f) 四支解；读 token/mod.rs 确认 calibrate 只有乘性因子&lt;/did&gt;
+  &lt;result&gt;保留尾 46.8%；压缩后整轮 65.4%（P=30k/f=2.34 支）&lt;/result&gt;
+  &lt;open&gt;真实 usage 缺失，f̂/P̂ 待实测&lt;/open&gt;
+&lt;/stage&gt;
+&lt;/task_archive&gt;</pre>
+<ul>
+<li><b>谁写</b>：压缩时的模型，一次调用同时产出「新档案条目」和「交接摘要」（或分两步，见下）。</li>
+<li><b>注入方式</b>：走 <code>ContextProvider</code> 追加在请求末尾——和 todo/memory/skills 同一条通道，<b>不破坏前缀</b>。改历史的那一半（交接摘要）仍然 A 类。</li>
+<li><b>要有上限</b>：档案本身也占窗口（每轮常驻）。建议按 <code>MAX_RENDER_CHARS = 2000</code> 的做法定 cap（memory provider 已经在用这个数，<code>provider.rs:36</code>）：超了就<b>合并最旧的两个 stage</b>，而不是丢。</li>
+<li><b>收益</b>：摘要不用再「把全部历史讲一遍」，因为档案里已经有事实与决策骨架 → 摘要可以更短，且不再单调膨胀。</li>
+</ul>
+
+<h3>3.4 L3：交接摘要（改历史）</h3>
+<p>保留现有 compaction 作为最后一层，改四点：</p>
+<ol>
+<li><b>输入 = 档案 + 旧摘要 + 保留尾</b>（而不是整段原文重放）→ 输入规模降下来，「压缩请求本身」<code>r·C_in</code> 跟着降。</li>
+<li><b>输出有硬上限</b>（建议 2,000–3,000 token，按实测 7,989 的 1/3）：超了就重试一次并要求更短，仍超则截断并按 stage 边界丢最旧细节。这直接治「摘要单调膨胀」。</li>
+<li><b>两段式</b>（你第 8 条策略里的「先整理已有会话笔记，再汇总」）：先让模型只输出 &lt;stage&gt; 条目（L2，追加式），再让摘要从档案生成。<b>代价</b>：多一次调用；<b>收益</b>：档案可以长期复用，摘要变短。</li>
+<li><b>失败不毁流程</b>：见 §4.3。</li>
+</ol>
+
+<h2>4. 触发、升级与熔断</h2>
+<h3>4.1 阈值与升级顺序</h3>
+<figure><svg viewBox="0 0 940 330" width="100%" role="img" aria-label="触发状态机：滞回 + 分层升级 + 熔断" style="max-width:940px;display:block;margin:0 auto;font-family:ui-sans-serif,system-ui,-apple-system,sans-serif">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#6b7280"/></marker></defs>
+<rect x="60.0" y="120" width="492.0" height="60" fill="#f0fdf4" stroke="#86efac" rx="4"/>
+<text x="306.0" y="94" font-size="12" fill="#374151" text-anchor="middle" font-weight="600">静默区</text>
+<text x="306.0" y="110" font-size="10.5" fill="#6b7280" text-anchor="middle" font-weight="normal">什么都不做</text>
+<text x="306.0" y="198" font-size="11" fill="#6b7280" text-anchor="middle" font-weight="normal">0–60%</text>
+<rect x="552.0" y="120" width="82.0" height="60" fill="#fefce8" stroke="#fde047" rx="4"/>
+<text x="593.0" y="94" font-size="12" fill="#374151" text-anchor="middle" font-weight="600">预告区</text>
+<text x="593.0" y="110" font-size="10.5" fill="#6b7280" text-anchor="middle" font-weight="normal">只做 B 类追加（不破坏前缀）</text>
+<text x="593.0" y="198" font-size="11" fill="#6b7280" text-anchor="middle" font-weight="normal">60–70%</text>
+<rect x="634.0" y="120" width="82.0" height="60" fill="#fff7ed" stroke="#fdba74" rx="4"/>
+<text x="675.0" y="94" font-size="12" fill="#374151" text-anchor="middle" font-weight="600">局部清理区</text>
+<text x="675.0" y="110" font-size="10.5" fill="#6b7280" text-anchor="middle" font-weight="normal">L0 / L1b / L2 一次合并重写</text>
+<text x="675.0" y="198" font-size="11" fill="#6b7280" text-anchor="middle" font-weight="normal">70–80%</text>
+<rect x="716.0" y="120" width="164.0" height="60" fill="#fef2f2" stroke="#fca5a5" rx="4"/>
+<text x="798.0" y="94" font-size="12" fill="#374151" text-anchor="middle" font-weight="600">摘要区</text>
+<text x="798.0" y="110" font-size="10.5" fill="#6b7280" text-anchor="middle" font-weight="normal">L3 交接摘要</text>
+<text x="798.0" y="198" font-size="11" fill="#6b7280" text-anchor="middle" font-weight="normal">80–100%</text>
+<text x="60" y="232" font-size="11.5" fill="#6b7280" text-anchor="start" font-weight="normal">横轴 = provider 口径的 used / window（来自上轮 usage.input_tokens + output_tokens）。阈值取值待 eval 定；此处给出一组起始值。</text>
+<path d="M 716 74 L 634 74" fill="none" stroke="#0ea5e9" stroke-width="2" marker-end="url(#ah)"/>
+<text x="675.0" y="66" font-size="10.5" fill="#0369a1" text-anchor="middle" font-weight="normal">压缩后必须回到这里以下，否则下一次立刻再触发（滞回）</text>
+<rect x="60" y="250" width="820" height="60" fill="#f5f3ff" stroke="#c4b5bd" rx="8"/>
+<text x="78" y="274" font-size="12" fill="#5b21b6" text-anchor="start" font-weight="600">熔断：L3 连续失败达 N 次（当前 MAX_COMPACTION_ATTEMPTS = 3，agent.rs:24）</text>
+<text x="78" y="296" font-size="11.5" fill="#4c1d95" text-anchor="start" font-weight="normal">→ 停止重试；保存可恢复状态（不改会话 JSONL，只记一个「压缩失败」标记 + 本次输入快照）→ 回退到「硬截断最旧工具结果」继续 → 提示用户 / 下次人工处理</text>
+</svg><figcaption>图 3 · 横轴是 provider 口径的 <code>used/window</code>。滞回的意思：压缩后必须掉回 70% 以下，否则下一次请求立刻又触发——<br>现在的两个比例（0.80 触发 / 0.20 保留）在换算下几乎做不到这一点，这正是分析报告里「压缩后 65–72%、余量只有 21k–38k」的直接后果。</figcaption></figure>
+<table>
+<tr><th>区</th><th>触发条件（provider 口径）</th><th>动作</th><th>是否改历史</th><th>谁付钱</th></tr>
+<tr><td>静默</td><td>&lt; 60%</td><td>无</td><td>—</td><td>—</td></tr>
+<tr><td>预告</td><td>60–70%</td><td>允许 B 类追加（写一条 L2 档案 / 收敛重复知识）</td><td>否</td><td>仅追加内容的输入费</td></tr>
+<tr><td>局部清理</td><td>70–80%</td><td>L0 + L1b + L2 合并一次重写；<b>不生成摘要</b></td><td>是（一次）</td><td><code>(1−r)·S_new</code></td></tr>
+<tr><td>摘要</td><td>≥ 80%</td><td>L3 交接摘要（含前三层，一次重建）</td><td>是（一次）</td><td><code>r·C_in + p_out·C_out + (1−r)·S_new</code></td></tr>
+<tr><td>熔断</td><td>L3 连续失败 ≥ N（现 N=3）</td><td>停止重试 → 硬截断最旧工具结果 → 提示用户</td><td>是（一次降级）</td><td>1 次本地操作</td></tr>
+</table>
+
+<h3>4.2 分层判据：什么时候 L0/L1b 就够，什么时候必须 L3</h3>
+<div class="formula">
+<code>target_release = used − α_low · window</code><br>
+<code>若 Δ_1（L0+L1b+L2 可释放的确定性量）≥ target_release → 只做局部清理；否则走 L3</code>
+</div>
+<p><code>Δ_1</code> 是<b>可离线算</b>的量：把当前 <code>messages</code> 里的全部工具结果按 L1 规则做一次假想截断，差多少就是多少。
+它不需要模型，不需要真 usage，只需要本地估算 × f̂。这就是你说的「分层压缩必须有指标」的第一块：
+<b>判断条件可计算、可复现、无随机</b>。剩下要证明的是「这么做比直接摘要便宜」——见 §5.3。</p>
+
+<h3>4.3 失败降级与熔断（你第 8 条策略的最后一句）</h3>
+<table>
+<tr><th>现状</th><th>改后</th></tr>
+<tr><td>压缩失败（非 <code>BadRequest</code>）自动重试，最多 3 次（<code>agent.rs:24</code>）；<code>BadRequest</code> 不重试。<br>3 次都失败 → 事件流报错终止，本轮任务废掉</td><td>① 3 次失败后<b>不再重试</b>，记一条 <code>compaction_failed</code> 标记 + 本次输入快照（可恢复状态，<b>不动会话 JSONL</b>）；<br>② 降级路径：把最旧的一批 Tool 消息硬截到 200 token（本地操作，必成功）→ 继续本轮；<br>③ 给用户一条可读提示（「压缩失败，已降级：N 条工具结果被截断，可用 read 恢复」）；<br>④ 同一 session 连续 2 轮熔断 → 停止自动压缩，只在超窗时提示用户（人工处理）</td></tr>
+<tr><td>失败后工作集保持原样（这点是对的，保留）</td><td>保持：<code>compact_context</code> 只在接受可用摘要后才替换 <code>self.messages</code></td></tr>
+</table>
+
+<h2>5. 指标与评估：怎么证明「分层花费 &lt; 直接摘要」</h2>
+<h3>5.1 前置：先让数字存在</h3>
+<p>现在的日志 718 条里 <b>0 条含 <code>usage</code></b>。<code>Usage</code> 结构已经带着 <code>cached_input_tokens</code> 和
+<code>cache_reported_input_tokens</code>（<code>message/mod.rs:260-264</code>），<code>cache_hit_rate()</code> 也能算（<code>:287</code>），
+但会话层只在内存里存 <code>last_usage / total_usage / context_usage</code>（<code>interface/session/mod.rs:123-125</code>）。
+<b>不落盘就没有 r、没有 f̂、没有 P̂，后面所有成本判断都只能是假设。</b></p>
+<table>
+<tr><th>要落什么</th><th>字段</th><th>为什么</th><th>落到哪</th></tr>
+<tr><td>每次模型响应的 usage</td><td><code>usage_total</code>、<code>cached_input_tokens</code>、<code>cache_reported_input_tokens</code>、<code>input</code>、<code>output</code>、<code>reasoning</code>（若 provider 给）</td><td>算 r、f̂、P̂；算 C1–C5 全部费用指标</td><td>会话 sidecar（如 <code>&lt;name&gt;.usage.jsonl</code>，与 <code>.title</code> 同级——不污染 Message-only 的 JSONL）</td></tr>
+<tr><td>每次压缩的记录</td><td><code>trigger_used</code>、<code>pre/post</code> 本地估算、<code>tocomp</code>、<code>remain</code>、<code>summary_tokens</code>、<code>retry_count</code>、<code>stage</code>（L0/L1/L2/L3 各清了多少）、<code>outcome</code>（成功/失败/熔断）</td><td>算 F1–F3、S（失败率）、L（延迟）、§4.2 的 Δ₁ 预测 vs 实际</td><td>同上 sidecar</td></tr>
+<tr><td>静态前缀一次快照</td><td><code>count_text(system)</code>、<code>count_tools(...)</code>、常驻注入各项</td><td>当 P̂ 的初值；排查 P̂ 漂移</td><td>启动时打印一行日志</td></tr>
+</table>
+<p class="small">注：落盘只<b>追加</b>，不参与 Agent 逻辑；<code>SessionStore</code> 的 JSONL 契约不变（这是 SDK / 应用层现在的分工，见 <code>docs/session.md</code>）。</p>
+
+<h3>5.2 指标分四组（对应你要的三件事）</h3>
+<table>
+<tr><th>你的 eval 目标</th><th>指标</th><th>定义</th><th>数据来源</th><th>基线值（本次日志）</th></tr>
+<tr><td rowspan="3"><b>① 压缩频率是否降低</b></td><td>F1 次数 / 助手轮</td><td>压缩次数 ÷ assistant 轮数</td><td>日志回放 / usage sidecar</td><td>27/331 = 0.082（每 11.2 轮一次）</td></tr>
+<tr><td>F2 次数 / 100k token</td><td>压缩次数 ÷ 总发送 token × 100k</td><td>同上</td><td>待真 usage</td></tr>
+<tr><td>F3 单次释放量</td><td>tocomp 均值 / provider 口径</td><td>同上</td><td>22,780 本地（≈41–53k 当量）</td></tr>
+<tr><td rowspan="5"><b>② 费用是否降低</b></td><td>C1 输入费（分 cached / uncached）</td><td>各占多少</td><td>usage + 价目（<b>待核实</b>）</td><td>未知（无 usage）</td></tr>
+<tr><td>C2 输出费（含 reasoning）</td><td>—</td><td>同上</td><td>—</td></tr>
+<tr><td>C3 $/任务</td><td>总花费 ÷ 任务数</td><td>同上</td><td>—</td></tr>
+<tr><td>C4 压缩自身占比</td><td>压缩调用花费 ÷ 总花费</td><td>同 §3.1 公式</td><td>估算 ≈ 每次 207k 当量（r=0.10）</td></tr>
+<tr><td>C5 缓存命中率</td><td><code>cache_hit_rate()</code></td><td>usage 已有字段</td><td>未知</td></tr>
+<tr><td rowspan="4"><b>③ 任务质量</b></td><td>Q1 任务通过率</td><td>—</td><td>eval 报告三层（L1 保真 / L2 端到端）</td><td>—</td></tr>
+<tr><td>Q2 约束合规</td><td>是否遵守用户指定约束</td><td>同</td><td>—</td></tr>
+<tr><td>Q3 事实召回</td><td>关键事实在压缩后仍能答对</td><td>L1 断言集（30–50 条事实/约束）</td><td>—</td></tr>
+<tr><td>Q4 pass^k</td><td>同任务重复 k 次都通过</td><td>端到端</td><td>—</td></tr>
+<tr><td rowspan="2">护栏</td><td>S 压缩失败率</td><td>失败次数 ÷ 尝试次数</td><td>sidecar <code>outcome</code></td><td>当前不可见（重试最多 3 次）</td></tr>
+<tr><td>L 延迟 p50/p95</td><td>压缩调用耗时</td><td>sidecar</td><td>—</td></tr>
+</table>
+<p><b>合入判据</b>（沿用 eval 报告的三条）：质量非劣（2pp margin）＋ 费用 ↓ ≥ 20% ＋ 频率 ↓ ≥ 50%。</p>
+
+<h3>5.3 「分层花费 &lt; 直接摘要」的可判定形式</h3>
+<figure><svg viewBox="0 0 940 340" width="100%" role="img" aria-label="三种压缩动作的一次性成本对照（provider 输入 token 当量）" style="max-width:940px;display:block;margin:0 auto;font-family:ui-sans-serif,system-ui,-apple-system,sans-serif">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#6b7280"/></marker></defs>
+<text x="198" y="70" font-size="12" fill="#374151" text-anchor="end" font-weight="normal">L1a 生成时封顶</text>
+<rect x="210" y="50" width="2" height="32" fill="#16a34a" stroke="none" rx="6"/>
+<text x="220" y="71" font-size="12" fill="#16a34a" text-anchor="start" font-weight="600">0</text>
+<text x="214" y="98" font-size="10.5" fill="#6b7280" text-anchor="start" font-weight="normal">0（不重写历史，只让新消息变小）</text>
+<text x="198" y="132" font-size="12" fill="#374151" text-anchor="end" font-weight="normal">L0+L1b 合并重写</text>
+<rect x="210" y="112" width="469.7315181818182" height="32" fill="#7c3aed" stroke="none" rx="6"/>
+<text x="687.7315181818183" y="133" font-size="12" fill="#7c3aed" text-anchor="start" font-weight="600">154,240</text>
+<text x="214" y="160" font-size="10.5" fill="#6b7280" text-anchor="start" font-weight="normal">154,240（只付一次重建）</text>
+<text x="198" y="194" font-size="12" fill="#374151" text-anchor="end" font-weight="normal">L3 交接摘要（现状）</text>
+<rect x="210" y="174" width="630.9198136363636" height="32" fill="#b91c1c" stroke="none" rx="6"/>
+<text x="848.9198136363636" y="195" font-size="12" fill="#b91c1c" text-anchor="start" font-weight="600">207,168</text>
+<text x="214" y="222" font-size="10.5" fill="#6b7280" text-anchor="start" font-weight="normal">20,972 + 31,956 + 154,240</text>
+<text x="210" y="286" font-size="11.5" fill="#6b7280" text-anchor="start" font-weight="normal">参数：r=0.10、C_in=209,715、C_out=7,989、p_out=4×p_in、S_new=171,378（P=30k/f=2.34 支）。r 与真实价目均待实测。</text>
+<text x="210" y="308" font-size="11.5" fill="#b91c1c" text-anchor="start" font-weight="normal">差值：L3 − L1b = r·C_in + p_out·C_out = 52,928 当量 —— 这就是「省掉一次 L3」的边际价值，也是分层判据的分母。</text>
+</svg><figcaption>图 4 · 按 r=0.10 假设的一次性成本对照（provider 输入 token 当量）。L1b 与 L3 都要付一次重建 <code>(1−r)·S_new</code>，<br>差别在「L3 还要付 <code>r·C_in + p_out·C_out</code>」——这就是省掉一次 L3 的边际价值（图中红字）。</figcaption></figure>
+<div class="formula">
+<code>Cost(L0+L1b) = (1−r)·S_new(L1b)</code><br>
+<code>Cost(L3)     = r·C_in + p_out·C_out + (1−r)·S_new(L3)</code><br>
+<b>判据</b>：当 <code>Δ₁ ≥ used − α_low·window</code>（局部清理就够）时，<b>L0+L1b 严格便宜</b>，省下 <code>r·C_in + p_out·C_out</code>
+</div>
+<p>代数字（r=0.10、C_in=209,715、C_out=7,989、p_out=4×）：省下 <b>52,928 当量/次</b>。
+本次日志 27 次压缩，若 L1a 封顶 400 让其中 7 次不必发生（重放结果 27→20），则
+<b>7 × 207,168 ≈ 1.45M 当量</b> —— 而且这 7 次本来就「在成本上是净亏的」（分析报告 §3：r=0.10 要 39 轮才回本，实际 11.2 轮一次）。</p>
+<div class="note"><b>但这条结论现在是条件句，不是结论。</b>它挂在 r 上，而 r 从未被量过（日志 0 条 usage）。
+所以 §5.1 的落盘是<b>顺序上的第一步</b>：先跑一天拿到 r 与 f̂/P̂，再回来把上面这句变成实测。</div>
+
+<h3>5.4 测量顺序（与 eval 报告的一周最小集对齐）</h3>
+<table>
+<tr><th>步</th><th>做什么</th><th>产出</th><th>能否今天做</th></tr>
+<tr><td>D1</td><td>固化 L0 回放：拿本次日志，28 个 (or 27) 压缩点重放，输出 F1/F3 + Δ₁ 预测</td><td>基线数字（已完成一部分：分析报告 §2/§3 的表）</td><td>能（不需要 usage）</td></tr>
+<tr><td>D2</td><td>写一个只读 runner：订阅 <code>AgentEvent::Usage</code> 落 sidecar</td><td>r、f̂、P̂ 的真值</td><td>能（不改产品逻辑）</td></tr>
+<tr><td>D3</td><td>L1 断言集：27 个压缩点抽 30–50 条事实/约束，压缩后测召回</td><td>Q3 基线</td><td>能</td></tr>
+<tr><td>D4</td><td>配置级 A/B（只改 <code>[compression]</code>）：B1 α=0.35（≈retain 0.06）、B2 + L1a 封顶 400</td><td>F1/F3 + C3</td><td>B1 能；B2 要改码</td></tr>
+<tr><td>D5</td><td>端到端：自建 5–10 个「每任务 ≥5 次压缩」长任务，两臂各 3 次，配对比较</td><td>Q1/Q4 + C3</td><td>要准备</td></tr>
+</table>
+
+<h2>6. 落地顺序与改动点清单</h2>
+<table>
+<tr><th>阶段</th><th>改哪里（文件 / 函数）</th><th>不做什么</th><th>验收</th></tr>
+<tr><td>P0-a 落盘</td><td>新增只读 usage runner（或会话 sidecar 追加）；<code>AgentEvent::Usage</code>/<code>ContextUsage</code> 旁路写入；不改 SDK 公共 API</td><td>不动 <code>SessionStore</code> 的 JSONL 契约</td><td>能算出 r、f̂、P̂、C1/C5</td></tr>
+<tr><td>P0-b 两级账本</td><td><code>token/mod.rs</code>（<code>HeuristicCounter</code> 加 offset、<code>estimate_messages</code> 改仿射、<code>calibrate</code> 双参数）＋ <code>agent.rs:663-666</code>（<code>retain_budget</code> 改 α 语义）＋ <code>settings.rs</code>（<code>[compression] target_ratio</code>）</td><td>不改 <code>should_schedule_compaction</code>；不改切点规则；不改 <code>rebuild</code> 的 shape</td><td>压缩后整轮占用能落进 α 指定的带内；27 次重放行为与预估一致</td></tr>
+<tr><td>P1-a L1a 封顶</td><td>工具结果进入上下文前截断 + spill 落盘（<code>&lt;state&gt;/spill/…</code>）；复用 <code>trim_compaction_tool_outputs</code> 的预算思路</td><td>不改 <code>tool_call_id</code> 与 <code>tool_calls</code> 配对；不写进用户工作区</td><td>重放：压缩 27→20；工具 token −66.7%；Q3 丢弃档断言不退化</td></tr>
+<tr><td>P1-b 熔断</td><td><code>agent.rs:787-811</code> 失败分支：加降级路径 + <code>compaction_failed</code> 标记；不动重试上限 3</td><td>不改 <code>compact_context</code>「接受可用摘要才替换」的语义</td><td>人为让压缩失败 3 次：任务继续，有可读提示</td></tr>
+<tr><td>P2-a 归档档案</td><td><code>domain/</code> 新增 archive provider（<code>ContextProvider</code> 实现）＋ 压缩模板加 stage 块</td><td>不走新通道——必须走 <code>ContextProvider</code> 追加，否则破坏前缀</td><td>摘要长度不再单调膨胀；stage 可追溯</td></tr>
+<tr><td>P2-b 评估</td><td>按 §5.4</td><td>—</td><td>三条合入判据</td></tr>
+</table>
+
+<h2>7. 风险、回滚与开放问题</h2>
+<table>
+<tr><th>风险</th><th>影响</th><th>缓解</th></tr>
+<tr><td>α 设太低 → 保留尾被切太狠</td><td>模型丢关键上下文，任务质量降</td><td>下限 clamp（最近 user 任务 + 最近 N 条）；Q3 断言集把关</td></tr>
+<tr><td>工具结果截断后模型重跑命令</td><td>净亏（多一次调用）</td><td>预览里给路径 + 总行数 + <code>read</code> 用法；观察重复命令率</td></tr>
+<tr><td>f̂ / P̂ 在换模型后失效</td><td>预算算歪</td><td>模型名 / base_url 变化时 reset 到初值</td></tr>
+<tr><td>档案常驻占窗口</td><td>每轮都多送</td><td>cap（参考 memory 的 2,000 字符上限），超了合并最旧 stage</td></tr>
+<tr><td>B 类越加越多，最后又是「单调膨胀」</td><td>回到老问题</td><td>每个 provider 都要有 cap 与合并规则（todo / memory / skills / archive 一视同仁）</td></tr>
+<tr><td>A/B 结论受噪声干扰</td><td>评估不可信</td><td>同任务重复 k=3、配对比较、先写非劣 margin；只改一个变量</td></tr>
+</table>
+<h3>需要你拍板的三件事</h3>
+<ol>
+<li><b>α 起始值取多少</b>：0.35（≈ retain 0.06，激进、压缩次数预估 14–15）还是 0.45（≈ retain 0.10，稳妥、预估 14）还是先只做 L1a 封顶（不改 retain，27→20）？</li>
+<li><b>工具结果封顶阈值</b>：400（省 66.7%）/ 800（省 45.5%）/ 2,000（省 13.1%）——越大越保守，越容易通过 Q3。</li>
+<li><b>是否接受「多一次调用」的两段式摘要</b>（先出档案条目再出摘要）：换来摘要短、可追溯，但压缩成本多 <code>p_out·C_out</code> 一次。</li>
+</ol>
+<h3>仍然缺的数据（本设计不能替它回答）</h3>
+<ul>
+<li>r（缓存命中率 / 缓存价与未缓存价之比）——必需，见 §5.1。</li>
+<li>provider 实际返回的 <code>input_tokens</code>：P̂/f̂ 的真值，也是「20% → 50%」这句话的最终裁判。</li>
+<li>DeepSeek 的缓存/未缓存单价与是否首字节缓存免费——<b>待核实</b>（上一轮搜索只取到标题，没取到价目表）。</li>
+<li>固定前缀的精确 token 构成：<code>prompts/*.md</code> 各多少、<code>count_tools</code> 所有工具 definition 合计多少、todo/子代理/extra_roots 注入多少。</li>
+<li>压缩重试的实际发生次数（现在不可见）。</li>
+</ul>
+<p class="small">本文件只给设计，不改任何代码；所有现状判断可在 <a href="compression-analysis-report.html">分析报告 §6</a> 逐条对到代码行号。</p>
+</div></body></html>
