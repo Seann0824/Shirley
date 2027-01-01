@@ -78,6 +78,8 @@ Note there is no separate `ToolCallDelta`: tool-call increments are aggregated i
 
 Key constraint: **the `Message` ultimately persisted must be exactly the same for streaming and non-streaming**. The current implementation accumulates `content` / `reasoning_content` / `tool_calls` inside `decode_stream_response`, and on receiving `finish_reason` it produces an `AdapterEvent::Finished(ModelResponse)`, after which it goes through exactly the same persistence logic as now. This way compaction, `active_messages`, and `RunResult` do not need to distinguish the two modes.
 
+The same holds for the opaque reasoning receipt (`docs/reasoning-replay.html` §4.1): the Anthropic streaming path accumulates thinking text + `signature_delta` and whole `redacted_thinking` blocks **by content-block `index`** into `ReasoningBlock`, and assembles them into the same receipt shape `decode_content` produces — so a streamed turn and a non-streamed turn leave the same `reasoning_receipt.payload` on disk.
+
 (The standalone `StreamAccumulator` struct proposed in the draft was not extracted separately; the accumulation logic is inlined directly in the streaming decode function.)
 
 **4. Rework of `run_stream` (implemented)**

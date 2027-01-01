@@ -19,7 +19,7 @@ use crate::{
 // of `message::Message` (whose serde form is protocol-agnostic). Each protocol owns its own
 // encoder (`anthropic_messages::encode_messages`, `responses::encode_input`); see
 // docs/sdk-refactor-0.0.3.md for why this stays in the adapter layer.
-fn encode_messages(messages: &[message::Message]) -> Vec<Value> {
+fn encode_messages(messages: &[message::Message], replay_reasoning: bool) -> Vec<Value> {
     let mut out = Vec::with_capacity(messages.len());
     let mut pending_images = Vec::new();
     for msg in messages {
@@ -39,12 +39,13 @@ fn encode_messages(messages: &[message::Message]) -> Vec<Value> {
                 content,
                 reasoning_content,
                 tool_calls,
+                ..
             } => {
                 let mut value = serde_json::json!({
                     "role": "assistant",
                     "content": content,
                 });
-                if let Some(reasoning) = reasoning_content {
+                if replay_reasoning && let Some(reasoning) = reasoning_content {
                     value["reasoning_content"] = serde_json::json!(reasoning);
                 }
                 if !tool_calls.is_empty() {
@@ -140,7 +141,7 @@ pub fn encode_request(
         "model": &config.model,
         // This should convert, right? But it depends: we currently treat ChatCompletions as the
         // sole protocol, and the others are adapted from it.
-        "messages": encode_messages(input.messages),
+        "messages": encode_messages(input.messages, config.replay_without_receipt),
         "tools": encode_tools(input.tools),
         "stream": &config.stream,
     });
@@ -271,6 +272,7 @@ pub fn decode_response(body: serde_json::Value) -> Result<ModelResponse, Adapter
         message: message::Message::Assistant {
             content: content.clone(),
             reasoning_content,
+            reasoning_receipt: None,
             tool_calls,
         },
         finish_reason,
@@ -417,6 +419,7 @@ pub fn decode_stream_response(
             yield AdapterEvent::Finished(ModelResponse {
                 message: message::Message::Assistant {
                     content: (!content.is_empty()).then_some(content),
+                    reasoning_receipt: None,
                     reasoning_content: (!reasoning_content.is_empty()).then_some(reasoning_content),
                     tool_calls,
                 },
@@ -542,6 +545,41 @@ mod tests {
             body.get("thinking").is_none(),
             "null should delete the thinking key, actual: {body}"
         );
+    }
+
+    #[test]
+    fn reasoning_is_replayed_unless_the_switch_is_off() {
+        // ChatCompletions carries no signature: the provider only asks for the field to be
+        // present, so the plain text is sent by default (docs/reasoning-replay.html §4.2).
+        let messages = vec![message::Message::Assistant {
+            content: Some("answer".into()),
+            reasoning_receipt: None,
+            reasoning_content: Some("think first".into()),
+            tool_calls: vec![],
+        }];
+        let tools: Vec<&tool::ToolDefinition> = vec![];
+
+        let body = encode_request(&config(), &request(&messages, &tools))
+            .expect("encoding should succeed")
+            .body;
+        assert_eq!(
+            body["messages"][0]["reasoning_content"],
+            serde_json::json!("think first")
+        );
+
+        // An endpoint that rejects the unknown key can opt out; the text is then dropped while
+        // the rest of the assistant message stays intact.
+        let config = ModelConfig::builder()
+            .protocol(ModelProtocol::ChatCompletions)
+            .base_url("http://localhost/v1/chat/completions")
+            .model("test-model")
+            .replay_without_receipt(false)
+            .build();
+        let body = encode_request(&config, &request(&messages, &tools))
+            .expect("encoding should succeed")
+            .body;
+        assert!(body["messages"][0].get("reasoning_content").is_none());
+        assert_eq!(body["messages"][0]["content"], serde_json::json!("answer"));
     }
 
     #[test]

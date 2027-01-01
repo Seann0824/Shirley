@@ -11,7 +11,7 @@
     reason = "protocol DTO keeps unconsumed fields for wire completeness"
 )]
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// Top-level response object (`object: "response"`).
 ///
@@ -65,16 +65,24 @@ pub struct MessageItem {
     pub content: Option<Content>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ReasoningItem {
+    /// Server-assigned item id (`rs_...`); needed to replay the item as an input item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     /// Reasoning summary (the `summary_text` block). OpenAI-family reasoning models return only
     /// this by default; `content` (the raw `CoT`) is usually empty — see `ReasoningItem.summary`
     /// (a `required` field in the schema).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<Content>,
     /// Raw reasoning text (the `reasoning_text` block). Some implementations (e.g. `DeepSeek`) use this.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content: Option<Content>,
+    /// Opaque encrypted reasoning, returned only when the request asked for
+    /// `include: ["reasoning.encrypted_content"]`. It is the only thing that lets a stateless
+    /// (`store: false`) request replay the item (`docs/reasoning-replay.html` §4.4 M5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encrypted_content: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -92,7 +100,7 @@ pub struct FunctionCallItem {
 ///
 /// Decoding only cares about text, so only each block's `text` is extracted; non-text blocks
 /// naturally yield an empty string.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum Content {
     Text(String),
@@ -108,8 +116,12 @@ impl Content {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ContentPart {
+    /// Block discriminator (`summary_text` / `reasoning_text` …). Kept so a decoded block can be
+    /// written back into a replayed reasoning item with its original type.
+    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     #[serde(default)]
     pub text: String,
 }

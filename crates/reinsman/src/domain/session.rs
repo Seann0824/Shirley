@@ -1349,6 +1349,7 @@ mod tests {
         store
             .append(&Message::Assistant {
                 content: Some("reply".into()),
+                reasoning_receipt: None,
                 reasoning_content: None,
                 tool_calls: Vec::new(),
             })
@@ -1589,6 +1590,7 @@ mod tests {
         let messages = vec![
             Message::Assistant {
                 content: Some("hi".into()),
+                reasoning_receipt: None,
                 reasoning_content: None,
                 tool_calls: Vec::new(),
             },
@@ -1607,6 +1609,7 @@ mod tests {
         assert!(
             first_user_message(&[Message::Assistant {
                 content: Some("x".into()),
+                reasoning_receipt: None,
                 reasoning_content: None,
                 tool_calls: Vec::new(),
             }])
@@ -1653,6 +1656,7 @@ mod tests {
         std::fs::create_dir_all(&sessions_dir).unwrap();
         let assistant = Message::Assistant {
             content: Some("assistant reply ".repeat(30)),
+            reasoning_receipt: None,
             reasoning_content: None,
             tool_calls: Vec::new(),
         };

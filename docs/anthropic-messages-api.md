@@ -32,7 +32,7 @@ from the spec -- several points differ from "textbook Anthropic", and are noted 
 | tool arguments | JSON **string** | JSON **string** | JSON **object** |
 | tool schema | `function.parameters` | `parameters` | `input_schema` |
 | thinking | `reasoning_content` | a `reasoning` item | a `thinking` block (with `signature`) |
-| thinking send-back | optional | not sent back | can be sent back (**server does not verify signature**, see 2.4) |
+| thinking send-back | plain text (`replay_without_receipt`, see `docs/reasoning-replay.html`) | encrypted item replay behind a default-off switch | **opaque receipt** replayed only when the prefix digest matches (see 2.4) |
 | finish reason | `finish_reason` | no field, look at output | `stop_reason` |
 | streaming end | `data: [DONE]` | `response.completed` | `message_stop` (no `[DONE]`) |
 | streaming tool args | aggregate by `index` | final state carries the complete value | `input_json_delta` **fragment aggregation** |
@@ -79,15 +79,18 @@ The three most critical:
 | --- | --- |
 | `System` / `ContextSummary` | lifted to the top-level `system` |
 | `User{content}` | `{role:"user", content:[{type:"text", text}]}` |
-| `Assistant{content, reasoning_content, tool_calls}` | `{role:"assistant", content:[thinking?, text?, tool_use...]}` |
+| `Assistant{content, reasoning_receipt, reasoning_content, tool_calls}` | `{role:"assistant", content:[thinking?/redacted_thinking?, text?, tool_use...]}` |
 | `Tool{tool_call_id, content}` | **`{role:"user", content:[{type:"tool_result", tool_use_id, content}]}`** |
 
-**assistant block order**: `thinking` (if `reasoning_content` is non-empty) -> `text` (if content is
+**assistant block order**: replayed thinking blocks (see below) -> `text` (if content is
 non-empty) -> each `tool_use`. Order matters: thinking must come first.
 
-**thinking send-back**: when `reasoning_content` is non-empty, produce
-`{"type":"thinking","thinking": <reasoning_content>}`.
-**No `signature` is needed** -- see 2.4 (this was judged wrong at first, and corrected by measurement).
+**thinking send-back is a receipt, not plain text**: the earlier text is rebuilt verbatim from the
+`thinking` / `redacted_thinking` blocks of the previous response, carried by
+`Message::Assistant.reasoning_receipt`, and replayed **only** when its `origin` is
+`AnthropicMessages` and its `prefix_digest` still matches the prefix being encoded. The plain
+`reasoning_content` text is **never** sent as a thinking block: without a `signature` the official
+API rejects it (`docs/reasoning-replay.html` §4.1-§4.2).
 
 **Tool result**: a `Tool` message is encoded as a **`role:"user"`** message (Anthropic has no tool
 role). Multiple consecutive Tool messages can be merged into the multiple `tool_result` blocks of one
@@ -104,7 +107,7 @@ one** (simple to implement, and the order is naturally correct).
 Yet another confirmation: JSON Schema is the cross-protocol intermediate representation; all three
 protocols consume it directly.
 
-**2.4 The thinking signature: no send-back needed (conclusion corrected)**
+**2.4 The thinking signature: an opaque receipt (conclusion corrected twice)
 
 Real traffic capture:
 - Non-streaming: the `thinking` block directly carries a `signature` field (DeepSeek gives a UUID-like string).
@@ -114,8 +117,9 @@ Real traffic capture:
 signature, otherwise 400", based on having captured `400 The content[].thinking in the thinking mode
 must be passed back to the API.`.
 
-**Corrected by measurement**: that 400 **has nothing to do with the signature**. Reproduced item by item
-(same endpoint, same model):
+**Second conclusion (measured)**: against the DeepSeek Anthropic-compatible endpoint
+(`https://api.deepseek.com/anthropic/v1/messages`) that 400 **had nothing to do with the signature**.
+Reproduced item by item (same endpoint, same model):
 
 | The assistant sent back | Result |
 | --- | --- |
@@ -125,26 +129,40 @@ must be passed back to the API.`.
 | a hand-forged fake id `call_1` + **thinking not sent back** | **400** (that exact error) |
 | a hand-forged fake id `call_1` + thinking sent back (signature written arbitrarily) | **200** |
 
-The criterion is the **shape of `tool_use.id`** (length / prefix), not the signature: the original 400
-was because during the capture a fake id `call_1` was **hand-forged**, the server could not match it,
-and only then returned that misleading hint.
-As long as the id is genuinely issued by the server (always the case on the agent path), **sending
-thinking back or not is both 200**.
+So on **that endpoint** the criterion is the **shape of `tool_use.id`**, not the signature.
 
-**Therefore**: the signature **does not go into `Message`**, and does not need to be stored in the
-adapter layer. `reasoning_content` (plain text) is everything needed for thinking -- it is both the
-text of the "thinking block" and the content when sending back.
-This version briefly added `Message::Assistant.thinking_signature`, which has been removed:
+**What that evidence does NOT cover**: the official Anthropic API. Its documentation is explicit the
+other way round (`docs/reasoning-replay.html` §3 has the quotes): the `signature` is verified
+(`Invalid signature` / `Missing signature` are both 400), a `thinking` block from a previous turn
+must be preserved and only modified by the API itself, and the block is prefix-checked -- changing
+the `system` prompt, the tool definitions or an earlier message invalidates it. **The two evidence
+sets come from two different endpoints**; the adapter has to satisfy the stricter one, which is what
+"replay only when the prefix still matches" implements.
 
-- It violates the layering -- even if the signature really needed to be sent back, that would be the
-  **adapter layer's session state** ("the previous round's original thinking block"), a protocol
-  implementation detail, and should not be borne by `Message`.
-- And it is not even "technically necessary", so there is even less reason to pollute `Message`.
+**Therefore** (current implementation):
+- The signature still does **not** become a typed `Message` field. It rides in
+  `Message::Assistant.reasoning_receipt` -- an **opaque, machine-only** struct
+  (`{ origin, prefix_digest, payload }`, `docs/reasoning-replay.html` §4.1). The **human-facing**
+  text stays `reasoning_content`; nothing new is displayed anywhere.
+- Decoding rebuilds the original blocks (`thinking` + `signature`, `redacted_thinking` + `data`) into
+  the receipt. `prefix_digest` is empty right after decode (a pure function cannot know the request
+  prefix); the runtime stamps it in the `Finished` branch with
+  `adapter::trailing_prefix_digest` over `{ system, tools, encoded prefix messages }`.
+- Encoding replays the blocks verbatim **only if** the receipt's `origin` is `AnthropicMessages` and
+  its `prefix_digest` equals the digest of the prefix encoded so far (`encode_messages(messages,
+  tools)` needs `tools` for exactly this reason). A mismatch -- model switch, endpoint switch, edited
+  tool definition, changed system prompt, compaction, rewind -- drops the block, which is the same
+  thing the API would demand. A receipt from another protocol never replays.
+- `redacted_thinking` blocks are first-class (`dto::ContentBlock::RedactedThinking { data }`) and are
+  carried/replayed the same way; they never had a plain-text form.
+- Older session logs (written before the receipt existed) simply have no receipt: they decode and
+  encode exactly as before, minus the thinking block.
 
 > Lesson: error messages can lie. `content[].thinking must be passed back` points the finger at
 > thinking, but the real cause was the id. Locating protocol problems requires **isolating variables**
-> (change only one factor at a time), rather than copying the server's error wording -- otherwise an
-> adapter-layer detail gets promoted to a core model field.
+> (change only one factor at a time), rather than copying the server's error wording. And a
+> measurement only speaks for **the endpoint it was taken on** -- a compatible endpoint being lax
+> says nothing about the official one.
 
 **2.5 max_tokens**
 
@@ -180,8 +198,9 @@ This way it also works against real Anthropic. For what default to use, see "ope
 ```
 
 **3.1 Synthesize one assistant**: iterate over `content[]`, dispatch by `type` --
-`thinking`->`reasoning_content` (+signature), `text`->`content` (concatenated),
-`tool_use`->`ToolCall`. `input` is a **JSON object**, which needs `to_string()` into
+`thinking`->`reasoning_content` plus its original block into the receipt, `text`->`content` (concatenated),
+`tool_use`->`ToolCall`. `redacted_thinking` has no plain text: it only lands in the receipt.
+`input` is a **JSON object**, which needs `to_string()` into
 `ToolCall.arguments` (the internal contract is a string). Multiple `text` blocks are concatenated directly.
 
 **3.2 stop_reason -> ModelFinishReason**
@@ -250,8 +269,12 @@ effectiveness". v0 takes the former (only `cache_read`).
 | --- | --- | --- |
 | `text_delta` | `text` | -> `ContentDelta` |
 | `thinking_delta` | `thinking` | -> `ReasoningDelta` |
-| `signature_delta` | `signature` | **ignore** (server does not verify, see 2.4) |
+| `signature_delta` | `signature` | append to the current block's signature (it ends up in the receipt, see 2.4) |
 | `input_json_delta` | `partial_json` | **append to the current tool_use block's arguments string** |
+
+Thinking blocks are accumulated **by content-block `index`** (thinking text + signature deltas
+concatenated, `redacted_thinking` taken whole) so the streaming path produces the exact same receipt
+shape as `decode_content` (`ReasoningBlock { Thinking { thinking, signature } | Redacted { data } }`).
 
 **4.3 Tool-argument fragment aggregation (the key difference from Responses)**
 
@@ -284,9 +307,12 @@ produces a single `Finished(ModelResponse)`.
 **5.3 Reuse**: `adapter::sse` (framing + extracting `data:`) is reused directly, shared with Responses.
 
 **5.4 Shared code that needs changing**:
-- ~~`message/mod.rs` adds `thinking_signature`~~ -- **ultimately not changed** (see 2.4;
-  the signature does not need to be sent back, `Message` stays as-is, which is what the layered
-  architecture should be).
+- `message/mod.rs` adds `Message::Assistant.reasoning_receipt` (the opaque receipt of 2.4) --
+  **added later**, when the reasoning-replay plan landed (`docs/reasoning-replay.html` §4). It is
+  machine data (`origin` / `prefix_digest` / `payload`), skipped from the wire when empty, so old
+  session logs keep their byte shape.
+- `adapter/mod.rs`: `stable_digest` + `trailing_prefix_digest`, `replays_reasoning` -- the shared
+  policy table for the three protocols.
 - `settings.rs`: the aliases are already in place (`anthropic_messages` / `anthropic` / `messages`).
 
 **5.5 Request headers**: Anthropic uses **`x-api-key`** (not `Authorization: Bearer`)
@@ -299,7 +325,8 @@ protocols.
 
 1. **Encoding**: system / ContextSummary -> top-level `system`, not into `messages`.
 2. **Encoding**: `Tool` -> a `tool_result` block in a `role:"user"` message (**not** a tool role).
-3. **Encoding**: assistant block order = thinking -> text -> tool_use; thinking **without signature**.
+3. **Encoding**: assistant block order = replayed thinking blocks -> text -> tool_use; thinking comes
+   from the receipt (only with a matching `prefix_digest`), never from plain `reasoning_content`.
 4. **Encoding**: tool schema uses the `input_schema` key name, with the same value as `parameters`.
 5. **Encoding**: the `thinking` object shape; `reasoning_effort` is ignored rather than forced in.
 6. **Decoding**: the three types of `content[]` blocks synthesize one assistant; `input` object -> `arguments` string.
@@ -307,7 +334,7 @@ protocols.
 8. **Decoding (usage)**: `input_tokens` **plus** `cache_read`; hit-rate denominator = total input.
 9. **Decoding (usage)**: missing `cache_read` -> `cached_input_tokens == None` (not 0).
 10. **Streaming**: `text_delta`->ContentDelta, `thinking_delta`->ReasoningDelta,
-    `signature_delta` ignored.
+    `signature_delta` appended into the receipt (by block index).
 11. **Streaming**: `input_json_delta` aggregated by index into the complete arguments.
 12. **Streaming**: merge the two usage sources `message_start` + `message_delta`; `message_stop` finalizes.
 13. **Streaming**: `Finished` is produced correctly even **without `[DONE]`**.
@@ -322,10 +349,10 @@ All three have been run successfully against `https://api.deepseek.com/anthropic
 
 **7. Decision record (decided at implementation time)**
 
-1. ~~**`thinking_signature` into `Message`**~~ -- **revoked**. Measurement shows the signature needs no
-   send-back (see 2.4), and even if it did, that would be the adapter layer's session state, and should
-   not be borne by `Message`.
-   `Message` stays as-is, and `reasoning_content` is everything needed for thinking.
+1. ~~**`thinking_signature` into `Message`**~~ -- **revoked as a typed field**, and the reasoning
+   replay plan later added `Message::Assistant.reasoning_receipt` instead: the signature is machine
+   data that belongs in an opaque receipt (`{ origin, prefix_digest, payload }`), not in a display
+   field, and `reasoning_content` stays the only human-facing reasoning text (see 2.4).
 2. **`max_tokens` default** -- **adopted 4096** (`DEFAULT_MAX_TOKENS`).
 3. **`cache_creation_input_tokens` not counted in the denominator** -- **adopted** (v0 only counts `cache_read`).
 4. **tool_result sent one by one** (each Tool message as one user message) -- **adopted**.
@@ -344,7 +371,8 @@ All three have been run successfully against `https://api.deepseek.com/anthropic
   same as Bearer.
 
 **Implementation landing point**: `crates/reinsman-sdk/src/adapter/anthropic_messages/{mod.rs,dto.rs}`;
-`adapter::codec` adds a branch. **`Message` is unchanged** -- all protocol differences converge in the
-adapter layer, which is exactly the purpose of layering. All three protocols are now implemented, and
+`adapter::codec` adds a branch. All protocol differences converge in the
+adapter layer; the only core-model addition is the opaque `reasoning_receipt`
+(`docs/reasoning-replay.html` §4.1). All three protocols are now implemented, and
 the `codec`'s `UnsupportedProtocol` fallback branch is no longer reachable (the variant is kept for
 future protocols).

@@ -200,17 +200,12 @@ pub fn part_for(artifact: &Artifact, name: &str, bytes: u64) -> serde_json::Valu
 /// The path is the stable identity of "which file is this", which is what dedupe and the turn's
 /// product list key on. Image parts keep no path -- they are not listed as documents.
 #[must_use]
-pub fn part_for_path(
-    artifact: &Artifact,
-    path: &str,
-    name: &str,
-    bytes: u64,
-) -> serde_json::Value {
+pub fn part_for_path(artifact: &Artifact, path: &str, name: &str, bytes: u64) -> serde_json::Value {
     let mut value = part_for(artifact, name, bytes);
-    if let Some(object) = value.as_object_mut() {
-        if object.get("kind").and_then(serde_json::Value::as_str) == Some("file") {
-            object.insert("path".to_owned(), serde_json::json!(path));
-        }
+    if let Some(object) = value.as_object_mut()
+        && object.get("kind").and_then(serde_json::Value::as_str) == Some("file")
+    {
+        object.insert("path".to_owned(), serde_json::json!(path));
     }
     value
 }

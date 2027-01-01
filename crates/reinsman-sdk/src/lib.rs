@@ -22,5 +22,8 @@ pub use runtime::{
     Agent, AgentError, AgentEvent, CompactParts, CompactionConfig, ContextProvider, CutPlan,
     RunResult, StopReason, SystemPrompt, SystemPromptContext, plan_cut,
 };
-pub use token::{HeuristicCounter, TokenCounter, count_message, count_messages, count_text};
+pub use token::{
+    HeuristicCounter, ReasoningCount, TokenCounter, count_message, count_message_with,
+    count_messages, count_messages_with, count_text,
+};
 pub use tool::*;

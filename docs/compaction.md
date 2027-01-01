@@ -9,8 +9,8 @@ answering three questions: **why today's compaction loses the task, what compact
 58 command invocations without ever entering the fix phase. The following implementation points were corrected:
 
 - The new summary input includes the old summary, the conversation to be compacted, the original current task, and a task-ledger snapshot; the output is still a single summary.
-- Tool results are no longer all cleared before the summary; when over budget, first remove lengthy reasoning drafts from the summary request,
-  then trim the middle of large tool results, keeping the body, head/tail evidence, and the original call ID.
+- Tool results are no longer all cleared before the summary; when over budget, first trim the middle of large tool results keeping the body,
+  head/tail evidence and the original call ID. **Reasoning is stripped unconditionally** from the summary request (`reasoning_content` and `reasoning_receipt` are cleared on the local copy, never on `self.messages`) — a summary is a rewrite of the facts, the draft is useless, and keeping it would only change the request body for nothing (see `docs/reasoning-replay.html` §4.2).
 - Compaction after restoring a log and normal execution share the "latest summary + subsequent messages" working set, and must not compact already-archived history again.
   The original log is not rewritten by the choice of working set; the current task is restored from the archived prefix when necessary.
 - `trigger_ratio` is only used to trigger compaction. The summary input budget is computed as the window minus the output reservation;

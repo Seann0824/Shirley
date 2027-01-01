@@ -509,6 +509,7 @@ mod tests {
             },
             Message::Assistant {
                 content: Some("earlier answer".into()),
+                reasoning_receipt: None,
                 reasoning_content: None,
                 tool_calls: vec![],
             },

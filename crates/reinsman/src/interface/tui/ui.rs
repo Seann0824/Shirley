@@ -1299,6 +1299,7 @@ mod tests {
                 content: Some(format!(
                     "This is a very long reply number {i}, used to test wrapping and occlusion, abcdefghijklmnopqrstuvwxyz0123456789"
                 )),
+                reasoning_receipt: None,
                 reasoning_content: None,
                 tool_calls: vec![],
             });

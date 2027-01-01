@@ -6,7 +6,10 @@
 //!
 //! Three critical differences from the other two protocols:
 //! 1. **Tool results go in a `user` message** (Anthropic has no tool role), as a `tool_result` block;
-//! 2. thinking is carried via `reasoning_content` (`signature` need not be echoed back; in practice it isn't validated);
+//! 2. thinking is carried via `reasoning_content` and replayed from the opaque receipt
+//!    (`docs/reasoning-replay.html` §4.2): a thinking block is only re-sent when the receipt
+//!    that produced it still matches the request prefix, because Anthropic validates both the
+//!    signature and the prefix;
 //! 3. **`input_tokens` does not include cache reads** (opposite of `OpenAI`); add `cache_read` back when mapping.
 
 mod dto;
@@ -20,7 +23,7 @@ use serde_json::Value;
 use crate::{
     ModelConfig,
     adapter::{
-        AdapterError, AdapterEvent, ModelFinishReason, ModelRequest, ModelResponse,
+        AdapterError, AdapterEvent, ModelFinishReason, ModelProtocol, ModelRequest, ModelResponse,
         PreparedRequest, sse,
     },
     message, tool,
@@ -35,12 +38,16 @@ const ANTHROPIC_VERSION: &str = "2023-06-01";
 /// missing value, but real Anthropic does not), so provide a default for cross-provider portability.
 const DEFAULT_MAX_TOKENS: u32 = 4096;
 
-/// Messages -> `(system, messages)`.
+/// Messages -> `(system parts, encoded messages)`.
 ///
 /// `System` / `ContextSummary` are lifted to the top-level `system`; the rest become content-block messages.
+///
+/// `tools` is passed in because the reasoning prefix digest covers system + tools + the messages
+/// encoded so far (see [`prefix_digest`]).
 fn encode_messages(
     messages: &[message::Message],
-) -> Result<(Option<String>, Vec<Value>), AdapterError> {
+    tools: &[Value],
+) -> Result<(Vec<String>, Vec<Value>), AdapterError> {
     let mut system: Vec<String> = Vec::new();
     let mut encoded: Vec<Value> = Vec::new();
 
@@ -58,15 +65,24 @@ fn encode_messages(
             // Block order: thinking -> text -> tool_use. thinking must come first.
             message::Message::Assistant {
                 content,
-                reasoning_content,
+                reasoning_content: _,
+                reasoning_receipt,
                 tool_calls,
             } => {
                 let mut blocks: Vec<Value> = Vec::new();
-                if let Some(reasoning) = reasoning_content {
-                    blocks.push(serde_json::json!({
-                        "type": "thinking",
-                        "thinking": reasoning,
-                    }));
+                // Reasoning blocks are replayed **only** from a receipt that is still valid for
+                // this exact prefix. Two independent reasons:
+                //   - Anthropic checks the thinking signature *and* re-derives it from the prefix
+                //     (system + tools + earlier messages); a stale block is a 400, not a soft miss;
+                //   - an unsigned thinking block is rejected outright, so the plain
+                //     `reasoning_content` text must never be sent on its own.
+                // A receipt issued by another protocol is dropped rather than reinterpreted: its
+                // signature / ids belong to the issuer and have no meaning here.
+                if let Some(receipt) = reasoning_receipt
+                    && receipt.origin == ModelProtocol::AnthropicMessages
+                    && receipt.prefix_digest == prefix_digest(&system, tools, &encoded)
+                {
+                    blocks.extend(replay_blocks(&receipt.payload));
                 }
                 if let Some(content) = content
                     && !content.is_empty()
@@ -124,12 +140,95 @@ fn encode_messages(
         }
     }
 
-    let system = if system.is_empty() {
-        None
-    } else {
-        Some(system.join("\n\n"))
-    };
     Ok((system, encoded))
+}
+
+/// Digested view of everything that precedes the assistant message being encoded: the lifted
+/// system text, the tool definitions, and the messages encoded so far.
+///
+/// Anthropic re-validates a replayed thinking signature against exactly this prefix, so any change
+/// (another model / endpoint, an edited system prompt, a new tool, a compaction that replaced the
+/// head with a summary, a rewind) invalidates the receipt. The digest turns "should this block be
+/// sent?" into a mechanical comparison (`docs/reasoning-replay.html` §4.1).
+fn prefix_digest(system: &[String], tools: &[Value], encoded: &[Value]) -> String {
+    let system = if system.is_empty() {
+        Value::Null
+    } else {
+        Value::String(system.join("\n\n"))
+    };
+    let canonical = serde_json::json!({
+        "system": system,
+        "tools": tools,
+        "messages": encoded,
+    });
+    super::stable_digest(canonical.to_string().as_bytes())
+}
+
+/// Digest of the prefix the *next* assistant message will be appended to.
+///
+/// The runtime stamps this onto a freshly decoded receipt: decode is a pure function with no
+/// knowledge of the request prefix, so it can only leave the field empty (which never matches,
+/// and therefore never gets replayed).
+pub(crate) fn trailing_prefix_digest(
+    messages: &[message::Message],
+    tools: &[&tool::ToolDefinition],
+) -> Result<String, AdapterError> {
+    let tools = encode_tools(tools);
+    let (system, encoded) = encode_messages(messages, &tools)?;
+    Ok(prefix_digest(&system, &tools, &encoded))
+}
+
+/// The reasoning blocks to re-send, taken from a receipt verbatim.
+///
+/// Only `thinking` / `redacted_thinking` blocks are ever re-sent: the payload is stored text, and
+/// letting it inject e.g. a `text` or `tool_use` block would silently rewrite history.
+fn replay_blocks(payload: &str) -> Vec<Value> {
+    serde_json::from_str::<Vec<Value>>(payload)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|block| {
+            matches!(
+                block.get("type").and_then(Value::as_str),
+                Some("thinking" | "redacted_thinking")
+            )
+        })
+        .collect()
+}
+
+/// Wrap replayed reasoning blocks into a receipt (`prefix_digest` is stamped by the runtime).
+fn reasoning_receipt(blocks: &[Value]) -> Option<message::ReasoningReceipt> {
+    if blocks.is_empty() {
+        return None;
+    }
+    Some(message::ReasoningReceipt {
+        origin: ModelProtocol::AnthropicMessages,
+        prefix_digest: String::new(),
+        payload: serde_json::to_string(blocks).ok()?,
+    })
+}
+
+/// Aggregation state for one streamed reasoning block (by `index`).
+///
+/// Split by kind because the two carry different payloads: a `thinking` block has text + a
+/// signature fragment stream, a redacted one is a single opaque `data` blob.
+#[derive(Debug)]
+enum ReasoningBlock {
+    Thinking { thinking: String, signature: String },
+    Redacted { data: String },
+}
+
+/// One `thinking` block, keeping whatever signature the server attached.
+fn thinking_block(thinking: &str, signature: Option<&str>) -> Value {
+    let mut block = serde_json::json!({ "type": "thinking", "thinking": thinking });
+    if let Some(signature) = signature.filter(|signature| !signature.is_empty()) {
+        block["signature"] = Value::String(signature.to_owned());
+    }
+    block
+}
+
+/// One `redacted_thinking` block (opaque `data` blob, echoed as-is).
+fn redacted_block(data: &str) -> Value {
+    serde_json::json!({ "type": "redacted_thinking", "data": data })
 }
 
 /// Tool definition -> Anthropic format (`input_schema` is just JSON Schema).
@@ -168,13 +267,19 @@ pub fn encode_request(
         headers.insert("x-api-key", api_key_header);
     }
 
-    let (system, messages) = encode_messages(input.messages)?;
+    let encoded_tools = encode_tools(input.tools);
+    let (system, messages) = encode_messages(input.messages, &encoded_tools)?;
+    let system = if system.is_empty() {
+        None
+    } else {
+        Some(system.join("\n\n"))
+    };
     let mut body = serde_json::json!({
         "model": &config.model,
         // Anthropic's `max_tokens` is required; use the fallback when unconfigured.
         "max_tokens": config.max_output_tokens.unwrap_or(DEFAULT_MAX_TOKENS),
         "messages": messages,
-        "tools": encode_tools(input.tools),
+        "tools": encoded_tools,
         "stream": &config.stream,
     });
 
@@ -225,20 +330,28 @@ fn apply_extra_body(body: &mut Value, extra: &Value) {
 
 /// `content[]` -> internal assistant message.
 ///
-/// Multiple blocks combine into one: thinking -> `reasoning_content`,
+/// Multiple blocks combine into one: thinking -> `reasoning_content` **and** an opaque receipt
+/// (the blocks exactly as the server sent them, so they can be replayed verbatim),
 /// text -> `content` (concatenated), `tool_use` -> `ToolCall`.
 fn decode_content(content: &[dto::ContentBlock]) -> message::Message {
     let mut text = String::new();
     let mut thinking = String::new();
+    let mut reasoning_blocks: Vec<Value> = Vec::new();
     let mut tool_calls = Vec::new();
 
     for block in content {
         match block {
             dto::ContentBlock::Text { text: chunk } => text.push_str(chunk),
-            // signature is not echoed back (the server doesn't validate it in practice; see docs/anthropic-messages-api.md).
             dto::ContentBlock::Thinking {
-                thinking: chunk, ..
-            } => thinking.push_str(chunk),
+                thinking: chunk,
+                signature,
+            } => {
+                thinking.push_str(chunk);
+                reasoning_blocks.push(thinking_block(chunk, signature.as_deref()));
+            }
+            dto::ContentBlock::RedactedThinking { data } => {
+                reasoning_blocks.push(redacted_block(data));
+            }
             dto::ContentBlock::ToolUse { id, name, input } => {
                 if id.is_empty() {
                     continue;
@@ -256,6 +369,7 @@ fn decode_content(content: &[dto::ContentBlock]) -> message::Message {
 
     message::Message::Assistant {
         content: (!text.is_empty()).then_some(text),
+        reasoning_receipt: reasoning_receipt(&reasoning_blocks),
         reasoning_content: (!thinking.is_empty()).then_some(thinking),
         tool_calls,
     }
@@ -324,6 +438,9 @@ where
         // In-stream aggregation state.
         let mut text = String::new();
         let mut thinking = String::new();
+        // Reasoning blocks by content-block `index`, kept exactly as streamed so the receipt can
+        // re-send them verbatim (thinking fragments and signature fragments concatenate).
+        let mut reasoning: Vec<(usize, ReasoningBlock)> = Vec::new();
         // Aggregate tool arguments by content block `index` (concatenating input_json_delta fragments).
         let mut tools: Vec<(usize, String, String, String)> = Vec::new(); // (index, id, name, args)
         // usage is given in two places: message_start for the input side, message_delta for the output side.
@@ -351,8 +468,24 @@ where
                         input_usage = message.usage;
                     }
                     dto::StreamEvent::ContentBlockStart { index, content_block } => {
-                        if let dto::ContentBlock::ToolUse { id, name, .. } = content_block {
-                            tools.push((index, id, name, String::new()));
+                        match content_block {
+                            dto::ContentBlock::ToolUse { id, name, .. } => {
+                                tools.push((index, id, name, String::new()));
+                            }
+                            dto::ContentBlock::Thinking {
+                                thinking,
+                                signature,
+                            } => reasoning.push((
+                                index,
+                                ReasoningBlock::Thinking {
+                                    thinking,
+                                    signature: signature.unwrap_or_default(),
+                                },
+                            )),
+                            dto::ContentBlock::RedactedThinking { data } => {
+                                reasoning.push((index, ReasoningBlock::Redacted { data }));
+                            }
+                            dto::ContentBlock::Text { .. } | dto::ContentBlock::Other => {}
                         }
                     }
                     dto::StreamEvent::ContentBlockDelta { index, delta } => match delta {
@@ -362,10 +495,23 @@ where
                         }
                         dto::Delta::Thinking { thinking: chunk } => {
                             thinking.push_str(&chunk);
+                            if let Some((_, ReasoningBlock::Thinking { thinking, .. })) =
+                                reasoning.iter_mut().find(|(i, ..)| *i == index)
+                            {
+                                thinking.push_str(&chunk);
+                            }
                             yield AdapterEvent::ReasoningDelta(chunk);
                         }
-                        // signature is not echoed back; ignore it (the server doesn't validate it in practice).
-                        dto::Delta::Signature { .. } | dto::Delta::Other => {}
+                        // The signature arrives as its own fragment stream; it belongs to the
+                        // block's receipt, not to the text the user sees.
+                        dto::Delta::Signature { signature } => {
+                            if let Some((_, ReasoningBlock::Thinking { signature: target, .. })) =
+                                reasoning.iter_mut().find(|(i, ..)| *i == index)
+                            {
+                                target.push_str(&signature);
+                            }
+                        }
+                        dto::Delta::Other => {}
                         dto::Delta::InputJson { partial_json } => {
                             if let Some(entry) = tools.iter_mut().find(|(i, ..)| *i == index) {
                                 entry.3.push_str(&partial_json);
@@ -381,6 +527,7 @@ where
                         let response = assemble_stream_response(
                             &text,
                             &thinking,
+                            &reasoning,
                             &tools,
                             stop_reason.as_deref(),
                             input_usage.as_ref(),
@@ -399,6 +546,7 @@ where
 fn assemble_stream_response(
     text: &str,
     thinking: &str,
+    reasoning: &[(usize, ReasoningBlock)],
     tools: &[(usize, String, String, String)],
     stop_reason: Option<&str>,
     input_usage: Option<&dto::Usage>,
@@ -413,8 +561,20 @@ fn assemble_stream_response(
         })
         .collect();
 
+    let blocks: Vec<Value> = reasoning
+        .iter()
+        .map(|(_, block)| match block {
+            ReasoningBlock::Thinking {
+                thinking,
+                signature,
+            } => thinking_block(thinking, Some(signature)),
+            ReasoningBlock::Redacted { data } => redacted_block(data),
+        })
+        .collect();
+
     let assistant = message::Message::Assistant {
         content: (!text.is_empty()).then(|| text.to_owned()),
+        reasoning_receipt: reasoning_receipt(&blocks),
         reasoning_content: (!thinking.is_empty()).then(|| thinking.to_owned()),
         tool_calls,
     };
@@ -474,7 +634,6 @@ pub fn decode_stream_response(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ModelProtocol;
 
     fn config() -> ModelConfig {
         ModelConfig::builder()
@@ -576,8 +735,19 @@ mod tests {
 
     #[test]
     fn assistant_block_order_is_thinking_text_tool_use() {
+        // A thinking block is only replayed from a receipt that matches the prefix it was issued
+        // under, and the block (including its signature) is echoed verbatim.
+        let prefix_digest = trailing_prefix_digest(&[], &[]).expect("digest is computable");
         let messages = vec![message::Message::Assistant {
             content: Some("let me check".into()),
+            reasoning_receipt: Some(message::ReasoningReceipt {
+                origin: ModelProtocol::AnthropicMessages,
+                prefix_digest,
+                payload: serde_json::json!([
+                    { "type": "thinking", "thinking": "think first", "signature": "sig-1" }
+                ])
+                .to_string(),
+            }),
             reasoning_content: Some("think first".into()),
             tool_calls: vec![message::ToolCall {
                 id: "call_1".into(),
@@ -590,12 +760,153 @@ mod tests {
         assert_eq!(blocks.len(), 3);
         assert_eq!(blocks[0]["type"], serde_json::json!("thinking"));
         assert_eq!(blocks[0]["thinking"], serde_json::json!("think first"));
-        // signature is not echoed back (the server doesn't validate it in practice); it should not appear in the encoding.
-        assert!(blocks[0].get("signature").is_none());
+        assert_eq!(blocks[0]["signature"], serde_json::json!("sig-1"));
         assert_eq!(blocks[1]["type"], serde_json::json!("text"));
         assert_eq!(blocks[2]["type"], serde_json::json!("tool_use"));
         // input must be a JSON object, not a string.
         assert_eq!(blocks[2]["input"], serde_json::json!({"command": "ls"}));
+    }
+
+    #[test]
+    fn thinking_without_receipt_is_not_sent() {
+        // The plain text is for humans; without a receipt (old logs, a turn that was not
+        // thinking, a switch of model/endpoint) there is no signature to replay, and an unsigned
+        // thinking block is rejected.
+        let messages = vec![message::Message::Assistant {
+            content: Some("answer".into()),
+            reasoning_receipt: None,
+            reasoning_content: Some("think first".into()),
+            tool_calls: vec![],
+        }];
+        let body = body(&config(), &messages);
+        let blocks = body["messages"][0]["content"].as_array().unwrap();
+        assert_eq!(blocks.len(), 1, "only the text block goes out");
+        assert_eq!(blocks[0]["type"], serde_json::json!("text"));
+    }
+
+    #[test]
+    fn stale_receipt_is_dropped_when_prefix_digest_mismatches() {
+        // Prefix changed (a tool was registered, the system prompt was edited, compaction
+        // replaced the head, …): replaying would be a 400, so the receipt is simply not used.
+        let messages = vec![
+            message::Message::User {
+                content: "hello".into(),
+            },
+            message::Message::Assistant {
+                content: Some("answer".into()),
+                reasoning_receipt: Some(message::ReasoningReceipt {
+                    origin: ModelProtocol::AnthropicMessages,
+                    prefix_digest: "00".repeat(16),
+                    payload: serde_json::json!([
+                        { "type": "thinking", "thinking": "think", "signature": "sig-1" }
+                    ])
+                    .to_string(),
+                }),
+                reasoning_content: Some("think".into()),
+                tool_calls: vec![],
+            },
+        ];
+        let body = body(&config(), &messages);
+        let blocks = body["messages"][1]["content"].as_array().unwrap();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0]["type"], serde_json::json!("text"));
+    }
+
+    #[test]
+    fn receipt_matching_prefix_replays_and_redacted_block_survives() {
+        let prefix = vec![message::Message::User {
+            content: "hello".into(),
+        }];
+        let prefix_digest = trailing_prefix_digest(&prefix, &[]).expect("digest is computable");
+        let mut messages = prefix;
+        messages.push(message::Message::Assistant {
+            content: Some("answer".into()),
+            reasoning_receipt: Some(message::ReasoningReceipt {
+                origin: ModelProtocol::AnthropicMessages,
+                prefix_digest,
+                payload: serde_json::json!([
+                    { "type": "redacted_thinking", "data": "opaque" },
+                    { "type": "thinking", "thinking": "t", "signature": "s" },
+                    // A payload is data, not a hole in the block list: non-reasoning types are
+                    // filtered out, so a tampered receipt cannot inject text.
+                    { "type": "text", "text": "injected" }
+                ])
+                .to_string(),
+            }),
+            reasoning_content: Some("t".into()),
+            tool_calls: vec![],
+        });
+        let body = body(&config(), &messages);
+        let blocks = body["messages"][1]["content"].as_array().unwrap();
+        let types: Vec<_> = blocks.iter().map(|b| b["type"].clone()).collect();
+        assert_eq!(
+            types,
+            vec![
+                serde_json::json!("redacted_thinking"),
+                serde_json::json!("thinking"),
+                serde_json::json!("text"),
+            ]
+        );
+        assert_eq!(blocks[0]["data"], serde_json::json!("opaque"));
+    }
+
+    #[test]
+    fn receipt_from_another_protocol_is_never_replayed() {
+        let prefix_digest = trailing_prefix_digest(&[], &[]).expect("digest is computable");
+        let messages = vec![message::Message::Assistant {
+            content: None,
+            reasoning_receipt: Some(message::ReasoningReceipt {
+                origin: ModelProtocol::ChatCompletions,
+                prefix_digest,
+                payload: serde_json::json!([
+                    { "type": "thinking", "thinking": "t", "signature": "s" }
+                ])
+                .to_string(),
+            }),
+            reasoning_content: Some("t".into()),
+            tool_calls: vec![],
+        }];
+        let body = body(&config(), &messages);
+        // Nothing left to send: an assistant turn with no blocks is not emitted at all.
+        assert_eq!(body["messages"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn decode_collects_thinking_and_redacted_blocks_into_receipt() {
+        let body = serde_json::json!({
+            "content": [
+                { "type": "thinking", "thinking": "think", "signature": "sig-1" },
+                { "type": "redacted_thinking", "data": "opaque" },
+                { "type": "text", "text": "answer" }
+            ],
+            "stop_reason": "end_turn",
+            "usage": { "input_tokens": 1, "output_tokens": 1 }
+        });
+        let response = decode_response(body).unwrap();
+        let message::Message::Assistant {
+            reasoning_content,
+            reasoning_receipt,
+            ..
+        } = response.message
+        else {
+            panic!("expected assistant");
+        };
+        // Only the visible thinking text lands in `reasoning_content`; the redacted block has
+        // no text to show.
+        assert_eq!(reasoning_content.as_deref(), Some("think"));
+        let receipt = reasoning_receipt.expect("decode must carry a receipt");
+        assert_eq!(receipt.origin, ModelProtocol::AnthropicMessages);
+        // The decoder has no view of the request prefix, so the digest stays empty (never
+        // matches) until the runtime stamps it.
+        assert!(receipt.prefix_digest.is_empty());
+        let blocks: Value = serde_json::from_str(&receipt.payload).unwrap();
+        assert_eq!(
+            blocks,
+            serde_json::json!([
+                { "type": "thinking", "thinking": "think", "signature": "sig-1" },
+                { "type": "redacted_thinking", "data": "opaque" }
+            ])
+        );
     }
 
     #[test]

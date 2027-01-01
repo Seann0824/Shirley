@@ -1,3 +1,4 @@
+use crate::adapter::ModelProtocol;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -16,6 +17,14 @@ pub enum Message {
         reasoning_content: Option<String>,
         #[serde(default)]
         tool_calls: Vec<ToolCall>,
+        /// Opaque, protocol-owned receipt: what the server handed us so a later request can
+        /// replay this turn's reasoning blocks verbatim (`docs/reasoning-replay.html` §4).
+        ///
+        /// Machine data only -- the human-facing reasoning stays [`Self::reasoning_content`].
+        /// Absent on every historical log line, and never written when a protocol has nothing to
+        /// hand back, so existing session files keep their exact bytes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reasoning_receipt: Option<ReasoningReceipt>,
     },
     Tool {
         tool_call_id: String,
@@ -28,6 +37,28 @@ pub enum Message {
     ContextSummary {
         content: String,
     },
+}
+
+/// An opaque receipt for replaying reasoning, bound to the protocol that issued it.
+///
+/// Nothing here can be converted into another protocol: a signature is signed with a server key,
+/// an encrypted item is bound to an account, an item id is a server-side reference. All three are
+/// one-way, so the only thing that travels across protocols is the plain text in
+/// [`Message::Assistant::reasoning_content`]; a receipt whose [`Self::origin`] does not match the
+/// request's protocol is dropped (`docs/reasoning-replay.html` §4.1).
+///
+/// [`Self::prefix_digest`] pins the exact request prefix (system + tools + the messages before this
+/// assistant turn) the receipt was produced under. Replaying re-hashes that prefix and sends the
+/// receipt only if it still matches, so switching model/endpoint, editing the system prompt, or
+/// rewriting history automatically drops it instead of tripping a provider's prefix check.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct ReasoningReceipt {
+    /// The protocol that produced [`Self::payload`]; a different protocol must not interpret it.
+    pub origin: ModelProtocol,
+    /// Digest of the request prefix this receipt is valid under (see the type docs).
+    pub prefix_digest: String,
+    /// The provider's own encoding of the reasoning blocks, verbatim (JSON text).
+    pub payload: String,
 }
 
 /// Message content: text, or a mix of text and images.
@@ -336,6 +367,7 @@ impl fmt::Display for Message {
                 content,
                 reasoning_content,
                 tool_calls,
+                ..
             } => {
                 if let Some(reasoning) = reasoning_content {
                     writeln!(f, "\u{1f9e0} Thinking: {reasoning}")?;

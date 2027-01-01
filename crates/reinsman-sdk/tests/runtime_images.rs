@@ -352,6 +352,7 @@ async fn a_tool_screenshot_reaches_the_model_as_an_image_not_an_id() {
 fn parallel_image_history(image_mask: u32) -> Vec<Message> {
     let calls = |ids: &[&str]| Message::Assistant {
         content: None,
+        reasoning_receipt: None,
         reasoning_content: None,
         tool_calls: ids
             .iter()

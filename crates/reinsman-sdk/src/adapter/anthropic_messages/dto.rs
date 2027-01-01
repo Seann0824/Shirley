@@ -45,6 +45,12 @@ pub enum ContentBlock {
         #[serde(default)]
         signature: Option<String>,
     },
+    /// Redacted thinking block: the server keeps the reasoning encrypted and only hands back an
+    /// opaque `data` blob that must be echoed verbatim (no text, no signature).
+    RedactedThinking {
+        #[serde(default)]
+        data: String,
+    },
     /// Tool call. `input` is a **JSON object** (not a string).
     ToolUse {
         #[serde(default)]
@@ -54,7 +60,7 @@ pub enum ContentBlock {
         #[serde(default)]
         input: serde_json::Value,
     },
-    /// Other block types (`tool_result` appears on the request side, `redacted_thinking`, etc.) are ignored.
+    /// Other block types (`tool_result` appears on the request side, etc.) are ignored.
     #[serde(other)]
     Other,
 }

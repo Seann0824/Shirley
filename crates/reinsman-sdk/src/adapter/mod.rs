@@ -9,12 +9,14 @@ pub use tool_calling::ToolCallingMode;
 
 use futures::StreamExt;
 use reqwest::header::{HeaderMap, HeaderValue};
+use serde::{Deserialize, Serialize};
 use std::{format, pin::Pin};
 
 use crate::error::{ErrorKind, SdkError};
 use crate::{message, tool};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
 pub enum ModelProtocol {
     ChatCompletions,
     Responses,
@@ -48,6 +50,23 @@ pub struct ModelConfig {
     /// image unless the application has explicitly opted in.
     #[builder(default)]
     pub supports_images: bool,
+    /// Whether the plain `reasoning_content` text may be sent back to the model **without** a
+    /// protocol receipt.
+    ///
+    /// Only `ChatCompletions` needs this: it carries no signature, the provider just wants the
+    /// field present on history turns. Defaults to `true` — `DeepSeek` requires the field on every
+    /// history turn when tools are in play, and ignores it otherwise. A non-DeepSeek compatible
+    /// endpoint may reject the unknown key, so turning this off drops the field entirely
+    /// (`docs/reasoning-replay.html` §4.4 M3).
+    #[builder(default = true)]
+    pub replay_without_receipt: bool,
+    /// Whether `Responses` replays encrypted reasoning items (`docs/reasoning-replay.html` §4.4
+    /// M5). Defaults to `false`: enabling it sends `store: false` +
+    /// `include: ["reasoning.encrypted_content"]` and replays the stored items, which some
+    /// compatible endpoints reject (second-hand reports of `Item ... not found`). Leaving it off
+    /// keeps the Responses request exactly as it was.
+    #[builder(default)]
+    pub replay_encrypted_reasoning: bool,
     /// `tool_choice` is passed through as-is (`"auto"` / `"none"` / `"required"` or an object).
     ///
     /// Uses [`serde_json::Value`] rather than an enum: providers vary in shape, and an enum would
@@ -267,6 +286,68 @@ fn codec(protocol: ModelProtocol) -> (Encoder, Decoder, StreamDecoder) {
             anthropic_messages::decode_response,
             anthropic_messages::decode_stream_response,
         ),
+    }
+}
+
+/// Stable 128-bit FNV-1a digest, rendered as 32 hex characters.
+///
+/// A receipt's prefix digest is written to disk and compared on a later run, so it must be
+/// reproducible from the same bytes forever. `std`'s hashers explicitly promise nothing across
+/// releases, and the SDK carries no crypto dependency, so this is a fixed-spec hash instead.
+/// It is a change detector, not a security primitive: receipts are local data, and a collision
+/// only costs a rejected (or wrongly accepted) replay of our own history.
+pub(crate) fn stable_digest(bytes: &[u8]) -> String {
+    const OFFSET_BASIS: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+    const PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
+    let mut hash = OFFSET_BASIS;
+    for byte in bytes {
+        hash ^= u128::from(*byte);
+        hash = hash.wrapping_mul(PRIME);
+    }
+    format!("{hash:032x}")
+}
+
+/// Whether assistant reasoning text is replayed to the model, i.e. whether it occupies tokens in
+/// the request.
+///
+/// The token estimator reads this so an estimate counts only what the encoder actually sends.
+/// The three protocols differ on purpose (`docs/reasoning-replay.html` §4.2):
+///
+/// - `ChatCompletions` sends the plain text on the assistant message (no signing at all), which
+///   is what `replay_without_receipt` gates;
+/// - `AnthropicMessages` replays the raw blocks from the receipt — the same text, plus a
+///   signature that is not estimated;
+/// - `Responses` sends encrypted reasoning items back only behind the default-off switch, so it
+///   is off unless the application opted in.
+pub(crate) fn replays_reasoning(config: &ModelConfig) -> bool {
+    match config.protocol {
+        ModelProtocol::ChatCompletions => config.replay_without_receipt,
+        ModelProtocol::AnthropicMessages => true,
+        ModelProtocol::Responses => config.replay_encrypted_reasoning,
+    }
+}
+
+/// Digest of the request prefix the **next** assistant message will be appended to.
+///
+/// `None` means the protocol does not re-check the prefix, so a fresh receipt is left unstamped
+/// -- an empty digest never matches anything, which is exactly the "do not replay" we want.
+///
+/// The digest is computed from the persisted view the encoder will see (`messages`), so it covers
+/// changing the model or endpoint, editing the system prompt or project guide, registering or
+/// removing a tool, compaction replacing the head with a summary, and rewinding/editing history.
+pub(crate) fn trailing_prefix_digest(
+    config: &ModelConfig,
+    messages: &[message::Message],
+    tools: &[&tool::ToolDefinition],
+) -> Option<String> {
+    match config.protocol {
+        ModelProtocol::AnthropicMessages => {
+            anthropic_messages::trailing_prefix_digest(messages, tools).ok()
+        }
+        ModelProtocol::Responses => config
+            .replay_encrypted_reasoning
+            .then(|| responses::trailing_prefix_digest(messages, tools)),
+        ModelProtocol::ChatCompletions => None,
     }
 }
 

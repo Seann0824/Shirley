@@ -70,6 +70,7 @@ fn is_unsendable(message: &Message) -> bool {
         content,
         reasoning_content,
         tool_calls,
+        ..
     } = message
     else {
         return false;
@@ -1512,6 +1513,7 @@ mod tests {
             },
             Message::Assistant {
                 content: None,
+                reasoning_receipt: None,
                 reasoning_content: None,
                 tool_calls: vec![ToolCall {
                     id: "c1".into(),

@@ -262,6 +262,7 @@ pub fn day_messages(sample: &Sample, day: &Day) -> Vec<Message> {
         } else {
             messages.push(Message::Assistant {
                 content: Some(text),
+                reasoning_receipt: None,
                 reasoning_content: None,
                 tool_calls: Vec::new(),
             });

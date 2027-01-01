@@ -245,6 +245,7 @@ impl Agent {
         if !content.is_empty() || !reasoning.is_empty() {
             added.push(message::Message::Assistant {
                 content: (!content.is_empty()).then_some(content),
+                reasoning_receipt: None,
                 reasoning_content: (!reasoning.is_empty()).then_some(reasoning),
                 tool_calls: Vec::new(),
             });
@@ -438,6 +439,7 @@ impl Agent {
                 if self.max_steps != 0 && steps >= self.max_steps {
                     let notice = message::Message::Assistant {
                         content: Some(format!("Reached the execution limit for this turn ({} model calls); the task is not yet complete. The current conversation and tool results have been kept; review the existing conclusions and decide whether to continue.", self.max_steps)),
+                        reasoning_receipt: None,
                         reasoning_content: None,
                         tool_calls: Vec::new(),
                     };
@@ -476,7 +478,10 @@ impl Agent {
                     });
                 }
                 let tools = self.tools.definitions();
-                let estimated = token::count_messages(&active_messages) + token::count_tools(&tools);
+                let estimated = token::count_messages_with(
+                    &active_messages,
+                    reasoning_count(&self.model_config),
+                ) + token::count_tools(&tools);
                 let model_request = ModelRequest {
                     messages: &active_messages,
                     tools: &tools,
@@ -511,7 +516,15 @@ impl Agent {
                             self.pending_reasoning.clear();
                             total_usage = total_usage + response.usage;
                             self.compaction_pending = self.should_schedule_compaction(&response.usage);
-                            let response_message = response.message;
+                            let mut response_message = response.message;
+                            // The receipt arrives unstamped from the decoder (decode has no view of the
+                            // request prefix); a mismatch is a dropped receipt, never a wrong replay.
+                            stamp_reasoning_receipt(
+                                &mut response_message,
+                                &self.model_config,
+                                &self.active_history(),
+                                &tools,
+                            );
                             self.messages.push(response_message.clone());
                             yield AgentEvent::MessageAdded(response_message.clone());
                             if let Some(limit_tokens) = self.model_config.context_window_tokens.filter(|&limit| limit > 0) {
@@ -886,6 +899,23 @@ impl Agent {
             adapter::content::IMAGE_OMITTED_FOR_SUMMARY,
         );
 
+        // The summary request never carries reasoning: it is a draft of what was already said,
+        // useless for producing a summary, and the most expensive part of a long conversation
+        // (docs/reasoning-replay.html §4.4 M4). Only the summary request's copy is touched; the
+        // original record and the retained tail keep their reasoning, and their receipts simply
+        // stop matching the rebuilt prefix and are dropped at encode time.
+        for message in &mut messages {
+            if let message::Message::Assistant {
+                reasoning_content,
+                reasoning_receipt,
+                ..
+            } = message
+            {
+                *reasoning_content = None;
+                *reasoning_receipt = None;
+            }
+        }
+
         // The compaction trigger ratio is not the capacity limit of the summary request. Reserve
         // output space from the window; estimation only decides how to shrink the request, not
         // replace the server's real token validation.
@@ -895,19 +925,7 @@ impl Agent {
                 .max_output_tokens
                 .map_or_else(|| (window / 10).max(1), u64::from);
             let budget = window.saturating_sub(reserve);
-            // Prefer removing the repetitive, verbose reasoning drafts, keeping the text, the
-            // ledger, and the tool evidence. Only the summary request's copy is touched; the
-            // original record and retained tail are unaffected.
-            if self.token_counter.estimate_messages(&messages) > budget {
-                for message in &mut messages {
-                    if let message::Message::Assistant {
-                        reasoning_content, ..
-                    } = message
-                    {
-                        *reasoning_content = None;
-                    }
-                }
-            }
+            // Prefer trimming the verbose tool evidence now that reasoning is gone.
             trim_compaction_tool_outputs(&mut messages, budget, &self.token_counter);
         }
 
@@ -958,8 +976,10 @@ impl Agent {
                     //    estimation basis must match the request: to-compress segment + task +
                     //    instruction. Excludes system / tool schema — this compaction request
                     //    didn't carry them either.
-                    self.token_counter
-                        .calibrate(usage.input_tokens, token::count_messages(&messages));
+                    self.token_counter.calibrate(
+                        usage.input_tokens,
+                        token::count_messages_with(&messages, token::ReasoningCount::Skipped),
+                    );
 
                     return Ok((usage, Some(summary_message)));
                 }
@@ -993,7 +1013,8 @@ fn trim_compaction_tool_outputs(
     counter: &token::HeuristicCounter,
 ) {
     let raw_budget = (budget as f64 / counter.factor()) as u64;
-    let mut total = token::count_messages(messages);
+    // Reasoning is stripped from the summary request before this runs, so it is not counted.
+    let mut total = token::count_messages_with(messages, token::ReasoningCount::Skipped);
     let mut tools: Vec<_> = messages
         .iter()
         .enumerate()
@@ -1197,11 +1218,47 @@ fn repair_tool_pairing(messages: &mut Vec<message::Message>) {
     }
 }
 
+/// Stamp a fresh receipt with the digest of the prefix it was produced under
+/// (`docs/reasoning-replay.html` §4.1).
+///
+/// Decoding cannot know the request prefix, so it leaves the digest empty; this is the one place
+/// that can fill it in. The prefix is the **persisted** history the encoder will see up to this
+/// message -- per-round injections are appended after it, so they never move the head. A protocol
+/// that does not re-check the prefix leaves the digest empty, which never matches anything and
+/// therefore never replays.
+fn stamp_reasoning_receipt(
+    message: &mut message::Message,
+    model_config: &adapter::ModelConfig,
+    history: &[message::Message],
+    tools: &[&tool::ToolDefinition],
+) {
+    let message::Message::Assistant {
+        reasoning_receipt: Some(receipt),
+        ..
+    } = message
+    else {
+        return;
+    };
+    receipt.prefix_digest =
+        adapter::trailing_prefix_digest(model_config, history, tools).unwrap_or_default();
+}
+
+/// The token estimator must count only what the encoder will send, so it reads the same
+/// protocol policy the encoders do (`adapter::replays_reasoning`).
+fn reasoning_count(config: &adapter::ModelConfig) -> token::ReasoningCount {
+    if adapter::replays_reasoning(config) {
+        token::ReasoningCount::Replayed
+    } else {
+        token::ReasoningCount::Skipped
+    }
+}
+
 fn is_unsendable_assistant(message: &message::Message) -> bool {
     let message::Message::Assistant {
         content,
         reasoning_content,
         tool_calls,
+        ..
     } = message
     else {
         return false;

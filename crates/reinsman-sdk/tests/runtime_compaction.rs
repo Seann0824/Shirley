@@ -22,6 +22,7 @@ fn user(text: &str) -> Message {
 fn assistant_calls(ids: &[&str]) -> Message {
     Message::Assistant {
         content: None,
+        reasoning_receipt: None,
         reasoning_content: None,
         tool_calls: ids
             .iter()

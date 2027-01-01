@@ -654,6 +654,7 @@ pub(crate) fn encode_messages_for_content(
                 content,
                 reasoning_content,
                 tool_calls,
+                ..
             } => {
                 for call in tool_calls {
                     id_to_name.insert(call.id.as_str(), call.name.as_str());
@@ -670,6 +671,7 @@ pub(crate) fn encode_messages_for_content(
                 } else {
                     out.push(Message::Assistant {
                         content: Some(text),
+                        reasoning_receipt: None,
                         reasoning_content: None,
                         tool_calls: Vec::new(),
                     });
@@ -757,7 +759,9 @@ pub(crate) fn parse_content_response(
     let Message::Assistant {
         content,
         reasoning_content,
+        reasoning_receipt,
         tool_calls,
+        ..
     } = message
     else {
         return message;
@@ -766,6 +770,7 @@ pub(crate) fn parse_content_response(
         return Message::Assistant {
             content,
             reasoning_content,
+            reasoning_receipt,
             tool_calls,
         };
     }
@@ -773,6 +778,7 @@ pub(crate) fn parse_content_response(
         return Message::Assistant {
             content,
             reasoning_content,
+            reasoning_receipt,
             tool_calls,
         };
     };
@@ -783,6 +789,7 @@ pub(crate) fn parse_content_response(
         let detail = document.errors.join("；");
         return Message::Assistant {
             content: document.description,
+            reasoning_receipt: None,
             reasoning_content: merge_reasoning(reasoning_content, document.thinking),
             tool_calls: vec![protocol_error_call(&detail)],
         };
@@ -807,6 +814,7 @@ pub(crate) fn parse_content_response(
     Message::Assistant {
         content,
         // Thinking-source priority (Step 5): native reasoning wins; `<thinking>` only fills a gap.
+        reasoning_receipt: None,
         reasoning_content: merge_reasoning(reasoning_content, document.thinking),
         tool_calls: calls,
     }
@@ -1495,6 +1503,7 @@ mod tests {
     fn calls_from_separate_responses_have_distinct_ids() {
         let response = || Message::Assistant {
             content: Some("<tool><name>bash</name><params>{}</params></tool>".into()),
+            reasoning_receipt: None,
             reasoning_content: None,
             tool_calls: vec![],
         };
@@ -1574,6 +1583,7 @@ mod tests {
                 )
                 .into(),
             ),
+            reasoning_receipt: None,
             reasoning_content: None,
             tool_calls: Vec::new(),
         };
@@ -1678,6 +1688,7 @@ mod tests {
         // Parse error -> synthesize one `__protocol__` feedback call; execute no real tool (Step 5).
         let message = Message::Assistant {
             content: Some("<tool><params>{}</params></tool>".into()),
+            reasoning_receipt: None,
             reasoning_content: None,
             tool_calls: Vec::new(),
         };
@@ -1697,6 +1708,7 @@ mod tests {
             content: Some(
                 "<thinking>tag thinking</thinking><description>answer</description>".into(),
             ),
+            reasoning_receipt: None,
             reasoning_content: Some("native thinking".into()),
             tool_calls: Vec::new(),
         };
@@ -1713,6 +1725,7 @@ mod tests {
             content: Some(
                 "<thinking>tag thinking</thinking><description>answer</description>".into(),
             ),
+            reasoning_receipt: None,
             reasoning_content: None,
             tool_calls: Vec::new(),
         };
@@ -1971,6 +1984,7 @@ mod tests {
             },
             Message::Assistant {
                 content: Some("I'm here".into()),
+                reasoning_receipt: None,
                 reasoning_content: Some("think a bit".into()),
                 tool_calls: Vec::new(),
             },
@@ -2007,6 +2021,7 @@ mod tests {
         let messages = vec![
             Message::Assistant {
                 content: Some("take a look".into()),
+                reasoning_receipt: None,
                 reasoning_content: None,
                 tool_calls: vec![ToolCall {
                     id: "content_call_0".into(),
@@ -2048,6 +2063,7 @@ mod tests {
         let messages = vec![
             Message::Assistant {
                 content: None,
+                reasoning_receipt: None,
                 reasoning_content: None,
                 tool_calls: vec![
                     ToolCall {

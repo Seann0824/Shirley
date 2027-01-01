@@ -24,6 +24,7 @@ fn main() {
         },
         Message::Assistant {
             content: Some("5".into()),
+            reasoning_receipt: None,
             reasoning_content: None,
             tool_calls: Vec::new(),
         },

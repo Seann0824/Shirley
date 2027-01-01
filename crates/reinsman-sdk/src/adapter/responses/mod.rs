@@ -22,7 +22,7 @@ use reqwest::header::HeaderValue;
 use serde_json::Value;
 
 use crate::{
-    ModelConfig,
+    ModelConfig, ModelProtocol,
     adapter::{
         AdapterError, AdapterEvent, ModelFinishReason, ModelRequest, ModelResponse,
         PreparedRequest, sse,
@@ -49,7 +49,18 @@ use crate::{
 ///
 /// **One-to-many**: an assistant with text + `tool_calls` produces "a text item + several
 /// `function_call` items".
-fn encode_input(messages: &[message::Message]) -> Vec<Value> {
+///
+/// `replay_reasoning` enables the stateless (encrypted) reasoning replay of
+/// `docs/reasoning-replay.html` §4.4 M5: an assistant carrying a `Responses` receipt whose
+/// `prefix_digest` matches the prefix encoded so far gets its stored `reasoning` items emitted
+/// right before its own items. Anything else (another protocol's receipt, a stale digest, the
+/// switch off) drops the receipt — the plain `reasoning_content` text is never replayed here,
+/// because only the encrypted item is accepted on a stateless request.
+fn encode_input(
+    messages: &[message::Message],
+    tools: &[Value],
+    replay_reasoning: bool,
+) -> Vec<Value> {
     let mut input: Vec<Value> = Vec::new();
     let mut pending_images = Vec::new();
 
@@ -73,14 +84,22 @@ fn encode_input(messages: &[message::Message]) -> Vec<Value> {
                 "content": super::content::responses_content(content),
             })),
 
-            // Historical reasoning (reasoning_content) is deliberately not echoed back: the server
-            // accepts reasoning items, but feeding old reasoning back has no benefit; use
-            // extra_body if needed.
+            // Historical reasoning text is not echoed back as text: only the encrypted receipt
+            // item can be replayed, and only behind the default-off switch (`M5`).
             message::Message::Assistant {
                 content,
+                reasoning_receipt,
                 reasoning_content: _,
                 tool_calls,
             } => {
+                if replay_reasoning
+                    && let Some(receipt) = reasoning_receipt.as_ref()
+                    && receipt.origin == ModelProtocol::Responses
+                    && receipt.prefix_digest == prefix_digest(tools, &input)
+                {
+                    input.extend(replay_items(&receipt.payload));
+                }
+
                 // Text and tool calls are sibling items, pushed separately.
                 //
                 // Historical assistant text uses **plain string** content: OpenAI's
@@ -173,13 +192,22 @@ pub fn encode_request(
     }
     super::attach_local_session_header(&mut headers, &config.base_url, input.session_id)?;
 
-    let items = encode_input(input.messages);
+    let tools = encode_tools(input.tools);
+    let items = encode_input(input.messages, &tools, config.replay_encrypted_reasoning);
     let mut body = serde_json::json!({
         "model": &config.model,
         "input": items,
-        "tools": encode_tools(input.tools),
+        "tools": tools,
         "stream": &config.stream,
     });
+
+    if config.replay_encrypted_reasoning {
+        // Stateless replay: the server must not retain the turn, and it has to hand back the
+        // encrypted reasoning form so the item can be sent again next turn. Both keys are set
+        // before `extra_body` so an application can still override them.
+        body["store"] = serde_json::json!(false);
+        body["include"] = serde_json::json!(["reasoning.encrypted_content"]);
+    }
 
     if let Some(temperature) = config.temperature {
         body["temperature"] = serde_json::json!(temperature);
@@ -227,6 +255,83 @@ fn apply_extra_body(body: &mut Value, extra: &Value) {
     }
 }
 
+/// Prefix digest the Responses encoder compares a receipt against: the tool definitions plus the
+/// encoded input items that precede the assistant message being encoded.
+///
+/// System messages live inside `input` for this protocol, so the item prefix already covers the
+/// system prompt / project guide (`docs/reasoning-replay.html` §4.1).
+fn prefix_digest(tools: &[Value], input: &[Value]) -> String {
+    let canonical = serde_json::json!({
+        "tools": tools,
+        "input": input,
+    });
+    super::stable_digest(canonical.to_string().as_bytes())
+}
+
+/// Digest of the prefix the *next* assistant message will be appended to (replay enabled).
+///
+/// Same role as the Anthropic counterpart: the runtime stamps it onto a freshly decoded receipt,
+/// because decode is a pure function with no view of the request prefix.
+pub(crate) fn trailing_prefix_digest(
+    messages: &[message::Message],
+    tools: &[&tool::ToolDefinition],
+) -> String {
+    let tools = encode_tools(tools);
+    let items = encode_input(messages, &tools, true);
+    prefix_digest(&tools, &items)
+}
+
+/// Stored reasoning items to re-send, verbatim, taken from a receipt payload.
+///
+/// Only `reasoning` items are ever replayed: the payload is stored text, and letting it inject a
+/// `message` / `function_call` item would silently rewrite history.
+fn replay_items(payload: &str) -> Vec<Value> {
+    serde_json::from_str::<Vec<Value>>(payload)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|item| matches!(item.get("type").and_then(Value::as_str), Some("reasoning")))
+        .collect()
+}
+
+/// Wrap decoded reasoning items into a receipt (`prefix_digest` is stamped by the runtime).
+///
+/// Only items carrying `encrypted_content` are kept: without it the item cannot be replayed on a
+/// stateless request, so storing it would only bloat the session log. That is also what keeps the
+/// log unchanged while the default-off switch is off (the request then never asks for
+/// `include: ["reasoning.encrypted_content"]`).
+fn reasoning_receipt(items: &[Value]) -> Option<message::ReasoningReceipt> {
+    if items.is_empty() {
+        return None;
+    }
+    Some(message::ReasoningReceipt {
+        origin: ModelProtocol::Responses,
+        prefix_digest: String::new(),
+        payload: serde_json::to_string(items).ok()?,
+    })
+}
+
+/// One decoded reasoning item as the input item shape the server accepts back.
+fn replayable_reasoning_item(reasoning: &dto::ReasoningItem) -> Option<Value> {
+    let encrypted_content = reasoning
+        .encrypted_content
+        .as_deref()
+        .filter(|value| !value.is_empty())?;
+    let mut item = serde_json::json!({
+        "type": "reasoning",
+        "encrypted_content": encrypted_content,
+    });
+    if let Some(id) = &reasoning.id {
+        item["id"] = serde_json::json!(id);
+    }
+    if let Some(summary) = &reasoning.summary {
+        item["summary"] = serde_json::json!(summary);
+    }
+    if let Some(content) = &reasoning.content {
+        item["content"] = serde_json::json!(content);
+    }
+    Some(item)
+}
+
 /// Flatten `output[]` into one internal assistant message.
 ///
 /// Many-to-one: the three item kinds reasoning / message / `function_call` combine into
@@ -234,6 +339,7 @@ fn apply_extra_body(body: &mut Value, extra: &Value) {
 fn decode_output(response: &dto::Response) -> ModelResponse {
     let mut content = String::new();
     let mut reasoning_content = String::new();
+    let mut reasoning_items: Vec<Value> = Vec::new();
     let mut tool_calls = Vec::new();
 
     for item in &response.output {
@@ -244,6 +350,9 @@ fn decode_output(response: &dto::Response) -> ModelResponse {
                 }
             }
             dto::OutputItem::Reasoning(reasoning) => {
+                if let Some(item) = replayable_reasoning_item(reasoning) {
+                    reasoning_items.push(item);
+                }
                 // OpenAI-family reasoning models return only `summary` by default (`content` is the
                 // raw CoT, usually empty); implementations like DeepSeek use `content`. Take the
                 // non-empty one, each as the other's fallback.
@@ -281,6 +390,7 @@ fn decode_output(response: &dto::Response) -> ModelResponse {
     ModelResponse {
         message: message::Message::Assistant {
             content: (!content.is_empty()).then_some(content),
+            reasoning_receipt: reasoning_receipt(&reasoning_items),
             reasoning_content: (!reasoning_content.is_empty()).then_some(reasoning_content),
             tool_calls,
         },
@@ -469,7 +579,6 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ModelProtocol;
 
     fn config() -> ModelConfig {
         ModelConfig::builder()
@@ -568,6 +677,7 @@ mod tests {
             },
             message::Message::Assistant {
                 content: Some("ok".into()),
+                reasoning_receipt: None,
                 reasoning_content: None,
                 tool_calls: vec![],
             },
@@ -595,6 +705,7 @@ mod tests {
     fn assistant_with_text_and_tool_calls_expands_to_siblings() {
         let messages = vec![message::Message::Assistant {
             content: Some("let me check".into()),
+            reasoning_receipt: None,
             reasoning_content: Some("thinking".into()),
             tool_calls: vec![message::ToolCall {
                 id: "call_1".into(),
@@ -1299,6 +1410,175 @@ mod tests {
         assert!(
             !reasoning.is_empty(),
             "streaming should produce reasoning deltas"
+        );
+    }
+
+    fn encrypted_reasoning_body() -> Value {
+        serde_json::json!({
+            "id": "resp_1",
+            "status": "completed",
+            "output": [
+                {
+                    "type": "reasoning",
+                    "id": "rs_1",
+                    "summary": [{ "type": "summary_text", "text": "thought" }],
+                    "encrypted_content": "opaque-1"
+                },
+                { "type": "message", "role": "assistant",
+                  "content": [{ "type": "output_text", "text": "answer" }] }
+            ],
+            "usage": { "input_tokens": 1, "output_tokens": 1 }
+        })
+    }
+
+    #[test]
+    fn encrypted_reasoning_becomes_a_responses_receipt() {
+        let response = decode_response(encrypted_reasoning_body()).unwrap();
+        let message::Message::Assistant {
+            reasoning_receipt, ..
+        } = &response.message
+        else {
+            panic!("expected assistant");
+        };
+        let receipt = reasoning_receipt
+            .as_ref()
+            .expect("encrypted reasoning is worth keeping");
+        assert_eq!(receipt.origin, ModelProtocol::Responses);
+        assert!(
+            receipt.prefix_digest.is_empty(),
+            "decode cannot know the prefix; the runtime stamps the digest"
+        );
+        let items: Vec<Value> = serde_json::from_str(&receipt.payload).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["type"], serde_json::json!("reasoning"));
+        assert_eq!(items[0]["id"], serde_json::json!("rs_1"));
+        assert_eq!(items[0]["encrypted_content"], serde_json::json!("opaque-1"));
+        assert_eq!(
+            items[0]["summary"][0]["type"],
+            serde_json::json!("summary_text"),
+            "the summary block keeps its type so the server accepts the item back"
+        );
+    }
+
+    #[test]
+    fn reasoning_without_encrypted_content_leaves_no_receipt() {
+        let body = serde_json::json!({
+            "id": "resp_1",
+            "status": "completed",
+            "output": [
+                { "type": "reasoning", "summary": [{ "type": "summary_text", "text": "thought" }] },
+                { "type": "message", "role": "assistant",
+                  "content": [{ "type": "output_text", "text": "answer" }] }
+            ],
+            "usage": { "input_tokens": 1, "output_tokens": 1 }
+        });
+        let response = decode_response(body).unwrap();
+        match response.message {
+            message::Message::Assistant {
+                reasoning_receipt,
+                reasoning_content,
+                ..
+            } => {
+                assert!(
+                    reasoning_receipt.is_none(),
+                    "nothing replayable means nothing stored, so the log is unchanged while the switch is off"
+                );
+                assert_eq!(reasoning_content.as_deref(), Some("thought"));
+            }
+            other => panic!("expected assistant, actual: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn encrypted_reasoning_item_is_replayed_only_with_switch_on_and_matching_digest() {
+        let prefix = vec![
+            message::Message::System {
+                content: "instructions".into(),
+            },
+            message::Message::User {
+                content: "hello".into(),
+            },
+        ];
+        let tools: Vec<&tool::ToolDefinition> = vec![];
+        let digest = trailing_prefix_digest(&prefix, &tools);
+        let receipt = message::ReasoningReceipt {
+            origin: ModelProtocol::Responses,
+            prefix_digest: digest,
+            payload: serde_json::json!([
+                { "type": "reasoning", "id": "rs_1", "encrypted_content": "opaque-1" },
+                { "type": "message", "role": "assistant", "content": "forged" }
+            ])
+            .to_string(),
+        };
+        let mut messages = prefix.clone();
+        messages.push(message::Message::Assistant {
+            content: Some("answer".into()),
+            reasoning_receipt: Some(receipt),
+            reasoning_content: Some("thought".into()),
+            tool_calls: vec![],
+        });
+        messages.push(message::Message::User {
+            content: "next".into(),
+        });
+
+        let enabled = ModelConfig::builder()
+            .protocol(ModelProtocol::Responses)
+            .base_url("http://localhost/responses")
+            .model("deepseek-flash")
+            .replay_encrypted_reasoning(true)
+            .build();
+        let encoded = body(&enabled, &messages);
+        assert_eq!(encoded["store"], serde_json::json!(false));
+        assert_eq!(
+            encoded["include"],
+            serde_json::json!(["reasoning.encrypted_content"])
+        );
+        let input = encoded["input"].as_array().unwrap();
+        let position = input
+            .iter()
+            .position(|item| item["type"] == serde_json::json!("reasoning"))
+            .expect("the receipt item is replayed");
+        assert_eq!(
+            input[position]["encrypted_content"],
+            serde_json::json!("opaque-1")
+        );
+        assert_eq!(
+            input[position + 1]["role"],
+            serde_json::json!("assistant"),
+            "the reasoning item stays in front of the assistant it belongs to"
+        );
+        assert!(
+            input
+                .iter()
+                .all(|item| item != &serde_json::json!({"type": "message", "role": "assistant", "content": "forged"})),
+            "only reasoning items are replayed from the stored payload"
+        );
+
+        // Default off: request unchanged, receipt dropped.
+        let encoded = body(&config(), &messages);
+        assert!(encoded.get("store").is_none());
+        assert!(encoded.get("include").is_none());
+        assert!(
+            encoded["input"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|item| item["type"] != serde_json::json!("reasoning"))
+        );
+
+        // Editing the prefix invalidates the receipt.
+        let mut edited = messages.clone();
+        edited[0] = message::Message::System {
+            content: "changed instructions".into(),
+        };
+        let encoded = body(&enabled, &edited);
+        assert!(
+            encoded["input"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|item| item["type"] != serde_json::json!("reasoning")),
+            "a stale digest must not replay"
         );
     }
 }

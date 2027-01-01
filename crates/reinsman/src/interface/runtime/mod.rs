@@ -212,10 +212,10 @@ fn resolve_reference(roots: &[PathBuf], reference: &str) -> Option<(PathBuf, Str
 
 /// The file name of a workspace-relative path, falling back to the whole path.
 fn file_name_of(relative: &str) -> String {
-    Path::new(relative)
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| relative.to_owned())
+    Path::new(relative).file_name().map_or_else(
+        || relative.to_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    )
 }
 
 /// An artifact handed over as text: what an interactive renderer needs to run it.
@@ -1827,6 +1827,7 @@ fn trajectory_entry(index: usize, message: &Message) -> TrajectoryEntryWire {
             content,
             reasoning_content,
             tool_calls,
+            ..
         } => TrajectoryEntryWire::Assistant {
             index,
             content: content.clone(),

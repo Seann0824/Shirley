@@ -471,6 +471,7 @@ fn interrupted_tools_get_paired_results_without_overwriting_finished_tools() {
             },
             Message::Assistant {
                 content: None,
+                reasoning_receipt: None,
                 reasoning_content: None,
                 tool_calls: ["a", "b"]
                     .into_iter()
@@ -514,6 +515,7 @@ async fn orphan_tool_call_is_paired_in_the_outbound_request() {
             },
             Message::Assistant {
                 content: None,
+                reasoning_receipt: None,
                 reasoning_content: None,
                 tool_calls: vec![ToolCall {
                     id: "ghost".into(),
@@ -727,6 +729,7 @@ async fn successive_compactions_inherit_findings_evidence_and_ledger() {
         },
         Message::Assistant {
             content: None,
+            reasoning_receipt: None,
             reasoning_content: None,
             tool_calls: vec![ToolCall {
                 id: "history".into(),
@@ -912,6 +915,7 @@ async fn restored_archive_compacts_only_latest_working_set() {
         },
         Message::Assistant {
             content: Some("obsolete archived response".into()),
+            reasoning_receipt: None,
             reasoning_content: Some("obsolete archived reasoning ".repeat(100_000)),
             tool_calls: vec![],
         },
@@ -922,6 +926,7 @@ async fn restored_archive_compacts_only_latest_working_set() {
     for i in 0..3 {
         history.push(Message::Assistant {
             content: Some("read source".into()),
+            reasoning_receipt: None,
             reasoning_content: None,
             tool_calls: vec![ToolCall {
                 id: format!("history-{i}"),
@@ -972,6 +977,7 @@ async fn over_budget_scratchpad_is_removed_before_tool_evidence() {
         },
         Message::Assistant {
             content: Some("confirmed conclusion".into()),
+            reasoning_receipt: None,
             reasoning_content: Some("scratchpad ".repeat(20_000)),
             tool_calls: vec![ToolCall {
                 id: "history".into(),
@@ -986,6 +992,7 @@ async fn over_budget_scratchpad_is_removed_before_tool_evidence() {
         // Keep another complete tool group at the tail so the reasoning-bearing history group falls into the to-compress region.
         Message::Assistant {
             content: None,
+            reasoning_receipt: None,
             reasoning_content: None,
             tool_calls: vec![ToolCall {
                 id: "recent".into(),
@@ -1019,4 +1026,72 @@ async fn over_budget_scratchpad_is_removed_before_tool_evidence() {
             .to_string()
             .contains("confirmed conclusion")
     );
+}
+
+/// The summary request drops reasoning unconditionally, not only when it overflows the window:
+/// reasoning is a draft of what was already said, so it never helps write a summary
+/// (`docs/reasoning-replay.html` §4.4 M4). Here the history is well under the budget, so the old
+/// "only strip when over budget" rule would have kept the text in the request.
+#[tokio::test]
+async fn summary_request_strips_reasoning_even_within_budget() {
+    let server = Server::new(vec![
+        reply(None, Some("run"), 8000),
+        reply(Some("confirmed finding"), None, 0),
+        reply(Some("done"), None, 5),
+    ]);
+    let mut model = config(&server.url, false);
+    model.context_window_tokens = Some(10_000);
+    let history = vec![
+        Message::User {
+            content: "original task".into(),
+        },
+        Message::Assistant {
+            content: Some("confirmed conclusion".into()),
+            reasoning_receipt: None,
+            reasoning_content: Some("short scratchpad".into()),
+            tool_calls: vec![ToolCall {
+                id: "history".into(),
+                name: "evidence".into(),
+                arguments: "{}".into(),
+            }],
+        },
+        Message::Tool {
+            tool_call_id: "history".into(),
+            content: Some("important evidence must remain".into()),
+        },
+        // Keep another complete tool group at the tail so the reasoning-bearing group is in the
+        // to-compress region.
+        Message::Assistant {
+            content: None,
+            reasoning_receipt: None,
+            reasoning_content: None,
+            tool_calls: vec![ToolCall {
+                id: "recent".into(),
+                name: "evidence".into(),
+                arguments: "{}".into(),
+            }],
+        },
+        Message::Tool {
+            tool_call_id: "recent".into(),
+            content: Some("recent result".into()),
+        },
+    ];
+    let mut agent = Agent::builder()
+        .model_config(model)
+        .messages(history)
+        .compaction_instruction("Preserve findings")
+        .tools(evidence_tools())
+        .build()
+        .unwrap();
+    agent.run("continue").await.unwrap();
+    let requests = server.requests.lock().unwrap();
+    let summary = requests[1]["messages"].as_array().unwrap();
+    assert!(
+        summary.iter().all(|m| m.get("reasoning_content").is_none()),
+        "the summary request must not carry reasoning: {}",
+        requests[1]["messages"]
+    );
+    let text = requests[1]["messages"].to_string();
+    assert!(text.contains("confirmed conclusion"));
+    assert!(text.contains("important evidence must remain"));
 }

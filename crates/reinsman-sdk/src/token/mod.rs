@@ -120,11 +120,31 @@ pub fn count_content(content: &message::MessageContent) -> u64 {
 
 /// Estimate how many tokens a single message occupies (uncalibrated).
 ///
-/// Only counts fields that are **actually serialized into the request**: `reasoning_content`
-/// is also written out in `encode_messages`, so it must be counted, otherwise assistant
-/// messages with reasoning would be systematically underestimated.
+/// Counts every field the message carries, including `reasoning_content`. Whether the reasoning
+/// is actually sent back is a protocol decision — use [`count_message_with`] when the estimate must
+/// match a specific request (see [`ReasoningCount`]).
 #[must_use]
 pub fn count_message(message: &message::Message) -> u64 {
+    count_message_with(message, ReasoningCount::Replayed)
+}
+
+/// Whether the assistant's reasoning text takes part in the estimate.
+///
+/// The estimate exists to predict the real request, so it must count only what the encoder sends.
+/// Reasoning is the one field whose presence is decided by the protocol
+/// (`adapter::replays_reasoning`): `ChatCompletions` sends the plain text, `AnthropicMessages`
+/// replays the blocks from the receipt, `Responses` never sends it back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReasoningCount {
+    /// The protocol replays the reasoning, so it occupies request tokens.
+    Replayed,
+    /// The protocol does not replay it, so counting it would overstate the request.
+    Skipped,
+}
+
+/// Like [`count_message`], but keeps the reasoning text out when the request will not carry it.
+#[must_use]
+pub fn count_message_with(message: &message::Message, reasoning: ReasoningCount) -> u64 {
     match message {
         message::Message::System { content } | message::Message::ContextSummary { content } => {
             count_text(content) + ROLE_OVERHEAD
@@ -134,12 +154,15 @@ pub fn count_message(message: &message::Message) -> u64 {
             content,
             reasoning_content,
             tool_calls,
+            ..
         } => {
             let mut total = ROLE_OVERHEAD;
             if let Some(content) = content {
                 total += count_text(content);
             }
-            if let Some(reasoning) = reasoning_content {
+            if reasoning == ReasoningCount::Replayed
+                && let Some(reasoning) = reasoning_content
+            {
                 total += count_text(reasoning);
             }
             for call in tool_calls {
@@ -160,9 +183,18 @@ pub fn count_message(message: &message::Message) -> u64 {
     }
 }
 
-/// Estimate a batch of messages (uncalibrated).
+/// Estimate a batch of messages (uncalibrated), counting every field.
+///
 pub fn count_messages(messages: &[message::Message]) -> u64 {
     messages.iter().map(count_message).sum()
+}
+
+/// Like [`count_messages`], but follows the protocol's reasoning policy.
+pub fn count_messages_with(messages: &[message::Message], reasoning: ReasoningCount) -> u64 {
+    messages
+        .iter()
+        .map(|message| count_message_with(message, reasoning))
+        .sum()
 }
 
 /// Estimate the fixed overhead of tool schemas (uncalibrated).
@@ -341,17 +373,29 @@ mod tests {
     fn assistant_reasoning_is_counted() {
         let plain = Message::Assistant {
             content: Some("answer".into()),
+            reasoning_receipt: None,
             reasoning_content: None,
             tool_calls: vec![],
         };
         let with_reasoning = Message::Assistant {
             content: Some("answer".into()),
+            reasoning_receipt: None,
             reasoning_content: Some("let me think".into()),
             tool_calls: vec![],
         };
         assert!(
             count_message(&with_reasoning) > count_message(&plain),
             "reasoning_content must be counted in the estimate"
+        );
+        // The estimate must match what the request actually carries: a protocol that never
+        // replays reasoning must not have it counted either.
+        assert_eq!(
+            count_message_with(&with_reasoning, ReasoningCount::Skipped),
+            count_message(&plain)
+        );
+        assert_eq!(
+            count_message_with(&with_reasoning, ReasoningCount::Replayed),
+            count_message(&with_reasoning)
         );
     }
 
@@ -361,11 +405,13 @@ mod tests {
     fn tool_call_arguments_are_counted() {
         let no_call = Message::Assistant {
             content: None,
+            reasoning_receipt: None,
             reasoning_content: None,
             tool_calls: vec![],
         };
         let one_call = Message::Assistant {
             content: None,
+            reasoning_receipt: None,
             reasoning_content: None,
             tool_calls: vec![ToolCall {
                 id: "call_1".into(),

@@ -21,6 +21,12 @@ Responses and ChatCompletions are **two different wire protocols, not aliases of
 > reasoning uses `summary` primarily and `content` as a fallback; streaming additionally recognizes
 > `response.reasoning_summary_text.delta`; non-streaming `failed` turns into `AdapterError` just like streaming;
 > historical assistant text uses plain-string content.
+>
+> **Reasoning replay** (section 2.4, `docs/reasoning-replay.html` §4): **optional and off by default**
+> (`ModelConfig.replay_encrypted_reasoning`). When off, a reasoning item is decoded into
+> `reasoning_content` only and nothing is stored in the log beyond that; when on, the request adds
+> `store: false` + `include: ["reasoning.encrypted_content"]` and the reasoning items are carried in
+> `Message::Assistant.reasoning_receipt` for replay under a matching prefix digest.
 
 ---
 
@@ -78,6 +84,7 @@ Under this protocol `encode_messages` must produce an item sequence. Mapping rul
 | `Assistant` (with text) | `{type:"message", role:"assistant", content:"<plain string>"}` (historical text uses a string; `output_text` belongs only to **output** items, and the input side's `EasyInputMessage` does not accept it) |
 | `Assistant` (with tool_calls) | each call produces a `{type:"function_call", call_id, name, arguments}` item |
 | `Assistant` (both text and tool_calls) | a text item + several `function_call` items (sibling relationship) |
+| `Assistant` (with a replayed receipt) | the reasoning items from the receipt, **before** the message item of the same assistant (see 2.4) |
 | `Tool` | `{type:"function_call_output", call_id, output: <string>}` |
 
 **Key points**:
@@ -89,6 +96,41 @@ Under this protocol `encode_messages` must produce an item sequence. Mapping rul
   Our `Message::Tool` already carries `tool_call_id`, used directly as `call_id`.
 - When a single assistant has both text and tool calls, it is **split into multiple items** -- this is the most fundamental
   structural difference from ChatCompletions, and the encoder must be able to expand one-to-many.
+
+**2.4 Reasoning replay (optional, default off)**
+
+Why it is off: the second-hand evidence (`bifrost` issue #5410, `goose` PR #13222) says some endpoints
+answer `400` when a request sends `store: false` together with an input reasoning item carrying
+`encrypted_content` ("Item ... not found"). We have not reproduced it against the endpoint we use, so
+this stays a **projection switch**, not a default behavior: `ModelConfig.replay_encrypted_reasoning`
+(also drives `adapter::replays_reasoning`, so the token estimator counts reasoning exactly when it is
+sent).
+
+When the switch is **on**:
+
+- **Request body**: `store: false` + `include: ["reasoning.encrypted_content"]`, written **before**
+  `apply_extra_body`, so the application can still override them through `extra_body` (official
+  `migrate-to-responses` guidance: default `store: true`, ZDR needs `store: false` + encrypted items).
+- **Decoding**: each `reasoning` output item that carries `encrypted_content` is kept verbatim (as a
+  JSON value, together with its `id` / `summary` / `content`) into
+  `Message::Assistant.reasoning_receipt { origin: Responses, prefix_digest, payload }`. An item
+  **without** `encrypted_content` produces no receipt, which is exactly why a log written with the
+  switch off keeps its byte shape unchanged.
+- **Prefix digest**: the digest covers `{ tools, input }` (the encoded prefix items, i.e. everything
+  before this assistant). The Responses `system` lives inside `input`, so the system prompt is
+  already covered. `prefix_digest` is left empty right after decoding and stamped by the runtime in
+  the `Finished` branch (`adapter::trailing_prefix_digest` ->
+  `responses::trailing_prefix_digest(messages, tools)`), the same mechanism as Anthropic.
+- **Replay**: before the assistant's own message items, the receipt's `payload` items are appended
+  **only if** `origin == Responses` and the digest still matches. `replay_items` accepts only
+  `type == "reasoning"` -- anything else in the payload (a forged `message` or `function_call`) is
+  dropped, so a tampered receipt cannot inject conversation items.
+- **Padding**: `ContentPart` carries an optional `type` (`"summary_text"`) so the replayed summary
+  block keeps its wire shape instead of losing the discriminator.
+- **Streaming**: assembled through the same `reasoning` items of the terminal `response.completed`;
+  delta-only reasoning (no item with `encrypted_content`) produces no receipt.
+
+---
 
 **2.3 Tool definitions**
 
